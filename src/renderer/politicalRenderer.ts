@@ -63,14 +63,18 @@ export function overlayKeys(h: History, year: number, mode: OverlayMode): { key:
 }
 
 /** その年の政治オーバーレイ（透明背景の 2048×1024 キャンバス） */
-export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'nation'): HTMLCanvasElement {
+/**
+ * visible: 表示の絞り込み（国家表示だけ）。含まれない国は灰色で薄く塗り、国境も細くする。visKey はキャッシュの区別に使う
+ */
+export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'nation', visible: Set<number> | null = null, visKey = ''): HTMLCanvasElement {
   const snap = snapshotAt(h, year);
+  if (mode !== 'nation') visible = null;
   let m = canvasCache.get(h);
   if (!m) {
     m = new Map();
     canvasCache.set(h, m);
   }
-  const ck = `${mode}:${snap.year}`;
+  const ck = `${mode}:${snap.year}:${visible ? visKey : ''}`;
   const hit = m.get(ck);
   if (hit) return hit;
   const W = RENDER_W, H = RENDER_H;
@@ -102,7 +106,14 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
         else if (pp[q] !== prov) provBorder = true;
       }
       const o = p * 4;
-      if (s >= 0) {
+      if (s >= 0 && visible && !visible.has(s)) {
+        // 絞り込みで隠す国: 灰色で薄く（国の境だけ淡く残す）
+        if (border) {
+          d[o] = 90; d[o + 1] = 80; d[o + 2] = 70; d[o + 3] = 110;
+        } else {
+          d[o] = 150; d[o + 1] = 145; d[o + 2] = 135; d[o + 3] = 55;
+        }
+      } else if (s >= 0) {
         const c = color(s);
         if (border) {
           d[o] = c[0] * 0.35; d[o + 1] = c[1] * 0.3; d[o + 2] = c[2] * 0.3; d[o + 3] = 235;
@@ -178,4 +189,51 @@ export function provincePixel(h: History, prov: number): [number, number] {
   const W = h.world.width, Hh = h.world.height;
   const c = h.map.provinces[prov].center;
   return [((c % W) + 0.5) / W * RENDER_W, (Math.floor(c / W) + 0.5) / Hh * RENDER_H];
+}
+
+/** 区画（州）の輪郭（分岐の対象を地図で示す）。画素の外接矩形だけの小さな画像と、その左上の地図画素座標 */
+const outlineCache = new WeakMap<History, Map<number, { canvas: HTMLCanvasElement; x0: number; y0: number } | null>>();
+export function provinceOutline(h: History, prov: number): { canvas: HTMLCanvasElement; x0: number; y0: number } | null {
+  let m = outlineCache.get(h);
+  if (!m) {
+    m = new Map();
+    outlineCache.set(h, m);
+  }
+  if (m.has(prov)) return m.get(prov)!;
+  const pp = pixelProvinces(h);
+  const W = RENDER_W, H = RENDER_H;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  // 東西の継ぎ目をまたぐ区画は、中心の経度を基準に画素を並べ直す
+  const [cx] = provincePixel(h, prov);
+  const unwrap = (x: number) => (x - cx > W / 2 ? x - W : cx - x > W / 2 ? x + W : x);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (pp[y * W + x] !== prov) continue;
+    const ux = unwrap(x);
+    if (ux < x0) x0 = ux;
+    if (ux > x1) x1 = ux;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
+  }
+  if (x1 < 0) {
+    m.set(prov, null);
+    return null;
+  }
+  const cw = x1 - x0 + 3, ch = y1 - y0 + 3;
+  const img = new ImageData(cw, ch);
+  const d = img.data;
+  const at = (ux: number, y: number) => y >= 0 && y < H && pp[y * W + (((ux % W) + W) % W)] === prov;
+  for (let y = y0 - 1; y <= y1 + 1; y++) for (let ux = x0 - 1; ux <= x1 + 1; ux++) {
+    if (!at(ux, y)) continue;
+    const edge = !at(ux + 1, y) || !at(ux - 1, y) || !at(ux, y + 1) || !at(ux, y - 1);
+    const o = ((y - y0 + 1) * cw + (ux - x0 + 1)) * 4;
+    if (edge) { d[o] = 255; d[o + 1] = 70; d[o + 2] = 40; d[o + 3] = 255; }
+    else { d[o] = 255; d[o + 1] = 120; d[o + 2] = 60; d[o + 3] = 60; }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  canvas.getContext('2d')!.putImageData(img, 0, 0);
+  const out = { canvas, x0: x0 - 1, y0: y0 - 1 };
+  m.set(prov, out);
+  return out;
 }

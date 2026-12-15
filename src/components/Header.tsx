@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   CloudSun,
   Dices,
@@ -12,7 +12,7 @@ import {
   Sparkles,
   type LucideIcon,
 } from 'lucide-react';
-import { useWorldStore } from '../store/useWorldStore';
+import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
 import type { LayerId } from '../renderer/mapRenderer';
 
 interface LayerDef {
@@ -51,6 +51,9 @@ export function Header() {
   const deepTime = useWorldStore((s) => s.deepTime);
   const setLayer = useWorldStore((s) => s.setLayer);
   const phase = useWorldStore((s) => s.phase);
+  const saveStatus = useWorldStore((s) => s.saveStatus);
+  // この大陸の保存した歴史（フェーズ 1 から再開の導線を出す）。進めるたびに保存が変わるので saveStatus でも読み直す
+  const saved = useMemo(() => (world ? loadSessionSave(world) : null), [world, phase, saveStatus]);
   const startPhase2 = useWorldStore((s) => s.startPhase2);
   const backToPhase1 = useWorldStore((s) => s.backToPhase1);
   const [seedText, setSeedText] = useState(seed);
@@ -133,9 +136,10 @@ export function Header() {
           type="button"
           disabled={!world || !!busy || phase === 2}
           onClick={() => startPhase2(true)}
+          title={saved ? `この大陸の保存した歴史（${saved.year} 年・選択 ${saved.choices.length} 回）から再開します` : 'この大陸で歴史を始めます'}
           className={`rounded px-2 py-1 ${phase === 2 ? 'bg-amber-600 text-slate-950' : 'border border-amber-700/70 text-amber-200 hover:bg-amber-900/40'}`}
         >
-          2 歴史
+          2 歴史{phase === 1 && saved ? `（続き ${saved.year} 年から再開）` : ''}
         </button>
       </div>
 

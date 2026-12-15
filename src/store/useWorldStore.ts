@@ -3,6 +3,8 @@ import { DEFAULT_PARAMS, type World, type WorldParams } from '../types/world';
 import { advanceDeepTime, generateWorld, recalibrateWorld } from '../engine/world';
 import type { LayerId } from '../renderer/mapRenderer';
 import type { History } from '../engine/history';
+import type { MapFilter } from '../engine/mapStatus';
+import { provincePixel } from '../renderer/politicalRenderer';
 import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec';
 import { HistorySession, parseSave, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
@@ -63,6 +65,26 @@ interface WorldState {
   deepTime: () => void;
   setLayer: (l: LayerId) => void;
   select: (s: Selection | null) => void;
+  /** 1 ターン戻す（止まっているカードがあれば、そのターンの初めへ） */
+  stepBack: () => void;
+  /** index 番目の選択の直前に戻り、そのカードをもう一度出す */
+  backToChoice: (index: number) => void;
+  /** 全自動: 手動の設定を変えずに、すべての分岐点を乱数に任せて 3000 年まで進める（少しずつ、止められる） */
+  autoRun: { from: number; stop: boolean } | null;
+  startAutoRun: () => void;
+  stopAutoRun: () => void;
+  /** 自動保存の状態（失敗を黙殺しない） */
+  saveStatus: SaveStatus | null;
+  /** 地図の絞り込み（国家表示） */
+  mapFilter: MapFilter;
+  setMapFilter: (f: MapFilter) => void;
+  /** 地図をこの位置へ動かす要求（地図画素座標、rev が変わるたびに動かす） */
+  focus: { x: number; y: number; zoom: number; rev: number } | null;
+  /** その区画へ地図を動かす（zoom を省くと拡大はせず移動だけ） */
+  focusProvince: (prov: number, zoom?: number) => void;
+  /** 選択カードを畳む */
+  cardsCollapsed: boolean;
+  setCardsCollapsed: (v: boolean) => void;
   /** 地点の記録（セル → 記録）。世界の seed ごとに localStorage へ保存 */
   records: Record<number, PointRecord>;
   saveRecord: (r: PointRecord) => void;
@@ -79,11 +101,27 @@ export function loadSessionSave(w: World): SessionSave | null {
     return null;
   }
 }
-function storeSession(s: HistorySession) {
+export interface SaveStatus {
+  ok: boolean;
+  /** 保存した（しようとした）時刻 */
+  at: number;
+  /** 保存した年・選択の数 */
+  year: number;
+  choices: number;
+  bytes: number;
+  error?: string;
+}
+/** ブラウザに自動保存する。失敗しても進行は続けるが、状態を返して画面に出す */
+function storeSession(s: HistorySession): SaveStatus {
+  const save = s.save();
+  const base = { at: Date.now(), year: Math.max(0, save.year), choices: save.choices.length };
   try {
-    localStorage.setItem(saveKey(s.world), JSON.stringify(s.save()));
-  } catch {
-    // 保存できなくても進行は続ける（容量超過など）
+    const json = JSON.stringify(save);
+    localStorage.setItem(saveKey(s.world), json);
+    return { ok: true, ...base, bytes: json.length };
+  } catch (e) {
+    const err = e as Error;
+    return { ok: false, ...base, bytes: 0, error: err.name === 'QuotaExceededError' ? 'ブラウザの保存容量が足りない' : err.message || String(e) };
   }
 }
 
@@ -132,8 +170,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       if (!w) return set({ busy: null });
       const s = save ? HistorySession.restore(w, save) : new HistorySession(w, phase1);
       if (!save) s.advance({ turns: 1 });
-      storeSession(s);
-      set({ phase: 2, layer: 'political', session: s, history: s.history, year: Math.max(0, s.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
+      set({ saveStatus: storeSession(s), phase: 2, layer: 'political', session: s, history: s.history, year: Math.max(0, s.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
     });
   },
 
@@ -141,12 +178,11 @@ export const useWorldStore = create<WorldState>((set, get) => ({
 
   advanceHistory: (limit) => {
     const s = get().session;
-    if (!s || s.pending) return;
+    if (!s || s.pending || get().autoRun) return;
     set({ busy: '歴史を進めています…' });
     defer(() => {
       const r = s.advance(limit);
-      storeSession(s);
-      set({ history: s.history, year: Math.max(0, s.year), busy: null, sessionRev: get().sessionRev + 1, lastAdvance: r });
+      set({ saveStatus: storeSession(s), history: s.history, year: Math.max(0, s.year), busy: null, sessionRev: get().sessionRev + 1, lastAdvance: r });
     });
   },
 
@@ -154,8 +190,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     const s = get().session;
     if (!s || !s.pending) return;
     s.resolve(keys);
-    storeSession(s);
-    set({ sessionRev: get().sessionRev + 1 });
+    set({ saveStatus: storeSession(s), sessionRev: get().sessionRev + 1 });
   },
 
   restartHistory: (year) => {
@@ -165,8 +200,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     defer(() => {
       const r = s.rewind(year);
       if (r.year < 0) r.advance({ turns: 1 });
-      storeSession(r);
-      set({ session: r, history: r.history, year: Math.max(0, r.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
+      set({ saveStatus: storeSession(r), session: r, history: r.history, year: Math.max(0, r.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
     });
   },
 
@@ -174,8 +208,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     const s = get().session;
     if (!s) return;
     s.policy = { ...s.policy, ...p };
-    storeSession(s);
-    set({ sessionRev: get().sessionRev + 1 });
+    set({ saveStatus: storeSession(s), sessionRev: get().sessionRev + 1 });
   },
 
   toggleWatch: (id) => {
@@ -190,13 +223,76 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     defer(() => {
       const w = buildPhase1(save.phase1);
       const s = HistorySession.restore(w, save);
-      storeSession(s);
       set({
-        world: w, params: { ...save.phase1.params }, phase1: save.phase1, phase: 2, layer: 'political', session: s, history: s.history,
+        saveStatus: storeSession(s), world: w, params: { ...save.phase1.params }, phase1: save.phase1, phase: 2, layer: 'political', session: s, history: s.history,
         year: Math.max(0, s.year), busy: null, selected: null, polity: null, records: loadRecords(worldKey(w)), sessionRev: get().sessionRev + 1, lastAdvance: null,
       });
     });
   },
+
+  stepBack: () => {
+    const s = get().session;
+    if (!s || get().autoRun) return;
+    set({ busy: '1 ターン戻すため、それまでの選択を再生中…' });
+    defer(() => {
+      const r = s.stepBack();
+      if (r.year < 0) r.advance({ turns: 1 });
+      set({ saveStatus: storeSession(r), session: r, history: r.history, year: Math.max(0, r.year), busy: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
+    });
+  },
+
+  backToChoice: (index) => {
+    const s = get().session;
+    if (!s || get().autoRun) return;
+    const c = s.choices[index];
+    if (!c) return;
+    set({ busy: `${c.year} 年の分岐（${c.title}）へ戻るため、それまでの選択を再生中…` });
+    defer(() => {
+      const r = s.backTo(index);
+      set({ saveStatus: storeSession(r), session: r, history: r.history, year: Math.max(0, r.year), busy: null, sessionRev: get().sessionRev + 1, lastAdvance: r.pending ? 'card' : null, cardsCollapsed: false });
+    });
+  },
+
+  autoRun: null,
+  startAutoRun: () => {
+    const s = get().session;
+    if (!s || s.done || get().autoRun) return;
+    set({ autoRun: { from: Math.max(0, s.year), stop: false } });
+    // 止まっているカードがあれば、それも乱数に任せる
+    if (s.pending) s.resolve([]);
+    const step = () => {
+      const st = get();
+      const cur = st.session;
+      if (!st.autoRun || cur !== s) return;
+      if (st.autoRun.stop) {
+        set({ autoRun: null, saveStatus: storeSession(s), history: s.history, year: Math.max(0, s.year), sessionRev: st.sessionRev + 1, lastAdvance: 'limit' });
+        return;
+      }
+      // 5 ターン（50 年）ずつ進めて、画面に進捗を出す
+      const r = s.advance({ turns: 5 }, { auto: true });
+      const done = r === 'done';
+      set({ history: s.history, year: Math.max(0, s.year), sessionRev: get().sessionRev + 1, ...(done ? { autoRun: null, saveStatus: storeSession(s), lastAdvance: r } : {}) });
+      if (!done) setTimeout(step, 0);
+    };
+    defer(step);
+  },
+  stopAutoRun: () => {
+    const a = get().autoRun;
+    if (a) set({ autoRun: { ...a, stop: true } });
+  },
+
+  saveStatus: null,
+  mapFilter: 'all',
+  setMapFilter: (mapFilter) => set({ mapFilter }),
+  focus: null,
+  focusProvince: (prov, zoom = 0) => {
+    const h = get().history;
+    if (!h) return;
+    const [x, y] = provincePixel(h, prov);
+    set({ focus: { x, y, zoom, rev: (get().focus?.rev ?? 0) + 1 } });
+  },
+  cardsCollapsed: false,
+  setCardsCollapsed: (cardsCollapsed) => set({ cardsCollapsed }),
 
   setYear: (year) => set({ year }),
   selectPolity: (polity) => set({ polity }),

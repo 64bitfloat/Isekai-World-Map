@@ -29,7 +29,8 @@ import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
 import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
-import { politicalCanvas, polityLabels, provincePixel } from '../renderer/politicalRenderer';
+import { politicalCanvas, polityLabels, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
+import { visiblePolities } from '../engine/mapStatus';
 import { polityTiers } from '../engine/mapStatus';
 import { Timeline } from './Timeline';
 import { DecisionCards } from './DecisionCards';
@@ -337,8 +338,13 @@ export function MapCanvas() {
 
     // 政治: 国の塗り分けと国境（河川・ラベルより下）
     const hist = historyRef.current && historyRef.current.world === wld ? historyRef.current : null;
+    // 表示の絞り込み（国家表示）: 提示中のカードに関わる国は常に表示する
+    const st = useWorldStore.getState();
+    const pend = st.session?.pending && hist ? st.session.pending : null;
+    const visible = lyr === 'political' && hist && modeRef.current === 'nation' ? visiblePolities(hist, yearRef.current, st.mapFilter, pend?.polities ?? []) : null;
+    const visKey = `${st.mapFilter}:${pend?.id ?? ''}`;
     if (lyr === 'political' && hist) {
-      const ov = politicalCanvas(hist, yearRef.current, modeRef.current);
+      const ov = politicalCanvas(hist, yearRef.current, modeRef.current, visible, visKey);
       for (const x of tiles) ctx.drawImage(ov, x, top, tw, th);
     }
 
@@ -534,6 +540,7 @@ export function MapCanvas() {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const L of labels) {
+        if (visible && !visible.has(L.id)) continue;
         const tier = tiers?.get(L.id);
         const size = Math.min(mode === 'nation' ? (tier === 'major' ? 40 : 30) : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5 * (tier === 'major' ? 1.2 : tier === 'minor' ? 0.85 : 1));
         if (size < 10 || (L.provinces < 3 && size < 13) || (tier === 'minor' && k < 1.3)) continue;
@@ -559,7 +566,7 @@ export function MapCanvas() {
       ctx.font = `${Math.max(9, Math.min(16, 7 * k))}px serif`;
       const counts = new Map(labels.map((L) => [L.id, L.provinces]));
       snap.capital.forEach((cap, id) => {
-        if (mode !== 'nation' || cap < 0 || ((counts.get(id) ?? 0) < 3 && k < 1.3)) return;
+        if (mode !== 'nation' || cap < 0 || ((counts.get(id) ?? 0) < 3 && k < 1.3) || (visible && !visible.has(id))) return;
         const [px, py] = provincePixel(hist, cap);
         for (const x0 of tiles) {
           const sx = x0 + px * k;
@@ -608,6 +615,32 @@ export function MapCanvas() {
       ctx.textBaseline = 'alphabetic';
     }
 
+    // 提示中の分岐点の対象地域: 輪郭と目印（カードを出している間、地図で場所がわかるように）
+    if (pend && hist) {
+      const ol = provinceOutline(hist, pend.province);
+      const [px, py] = provincePixel(hist, pend.province);
+      for (const x0 of tiles) {
+        if (ol) ctx.drawImage(ol.canvas, x0 + ol.x0 * s, top + ol.y0 * s, ol.canvas.width * s, ol.canvas.height * s);
+        const sx = x0 + px * s, sy = top + py * s;
+        if (sx < -40 || sx > w + 40) continue;
+        for (const [r, c, lw] of [[14, 'rgba(255,255,255,0.95)', 4], [14, '#e11d48', 2], [5, '#e11d48', 2]] as const) {
+          ctx.strokeStyle = c;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.font = '700 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+        ctx.strokeText('分岐の対象', sx, sy - 20);
+        ctx.fillStyle = '#be123c';
+        ctx.fillText('分岐の対象', sx, sy - 20);
+        ctx.textAlign = 'start';
+      }
+    }
+
     // 選択地点
     const sel = selRef.current;
     if (sel) {
@@ -653,7 +686,24 @@ export function MapCanvas() {
   }, [world, layer, requestDraw]);
 
   useEffect(() => requestDraw(), [selected, records, requestDraw]);
-  useEffect(() => requestDraw(), [history, year, polity, showTrade, politicalMode, requestDraw]);
+  const mapFilter = useWorldStore((s) => s.mapFilter);
+  const sessionRev = useWorldStore((s) => s.sessionRev);
+  const focus = useWorldStore((s) => s.focus);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, politicalMode, mapFilter, sessionRev, requestDraw]);
+  // 「対象地域を見る」: その地点を中心に拡大する
+  useEffect(() => {
+    if (!focus) return;
+    // 右に選択カード、下に年表があるので、見えている範囲（左寄り・上寄り）の中央に対象を置く
+    const zoom = Math.max(camRef.current.zoom, focus.zoom);
+    const { w, h } = sizeRef.current;
+    const sc = viewScale(zoom, h, RENDER_H);
+    const st = useWorldStore.getState();
+    const cardsOpen = !!st.session?.pending && !st.cardsCollapsed;
+    const sx = cardsOpen ? (w * 0.54) / 2 : w / 2;
+    const sy = h * 0.32;
+    camRef.current = { cx: focus.x + (w / 2 - sx) / sc, cy: focus.y + (h / 2 - sy) / sc, zoom };
+    requestDraw();
+  }, [focus, requestDraw]);
 
   // リサイズ
   useEffect(() => {

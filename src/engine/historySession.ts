@@ -110,7 +110,7 @@ export class HistorySession {
   private forced = new Map<string, string>();
   /** 再生中は止めない */
   private replaying = false;
-  /** 再開: この id の分岐点では、手動の条件によらず止める（保存時に止まっていたカード） */
+  /** 再開: この id の分岐点では、手動の条件によらず止める（保存時に止まっていたカード）。ほかの分岐点では止めない */
   private stopAt: string | null = null;
   /** random を選んだ分岐点（結果を記録するため） */
   private awaitingResult: ChoiceRecord | null = null;
@@ -189,8 +189,50 @@ export class HistorySession {
     return this.tierCache.tiers;
   }
 
-  /** 進める。止まった理由を返す: card = 分岐点で応答待ち / limit = 指定の分だけ進んだ / done = 3000 年に達した */
-  advance(limit: AdvanceLimit): AdvanceResult {
+  /** 全自動: 手動の設定によらず、すべての分岐点を乱数に任せる（advance の auto で一時的に立てる） */
+  private autoAll = false;
+
+  /**
+   * 進める。止まった理由を返す: card = 分岐点で応答待ち / limit = 指定の分だけ進んだ / done = 3000 年に達した。
+   * auto なら、手動の設定（Policy）を変えずに、すべての分岐点を乱数に任せて止まらない
+   */
+  advance(limit: AdvanceLimit, opts: { auto?: boolean } = {}): AdvanceResult {
+    this.autoAll = !!opts.auto;
+    try {
+      return this.advanceInner(limit);
+    } finally {
+      this.autoAll = false;
+    }
+  }
+
+  /** 進行の末尾（最後に終わったターンの年。止まっているカードがあれば、そのターンの途中） */
+  get frontierYear(): number {
+    return this.pending ? this.pending.year : Math.max(0, this.year);
+  }
+
+  /**
+   * 1 ターン戻す。分岐点で止まっている（ターンの途中）なら、そのターンの初め（最後に終わったターン）に戻す。
+   * そうでなければ、最後に終わったターンを取り消す。そのターンの選択は消え、それより前の選択は残る
+   */
+  stepBack(): HistorySession {
+    const partial = this.pending || this.choices.some((c) => c.year > this.year);
+    return this.rewind(partial ? this.year + HISTORY_STEP : this.year);
+  }
+
+  /**
+   * index 番目の選択の直前に戻り、そのカードをもう一度出す（同じ年に分岐が複数あっても、id で特定する）。
+   * それより前の選択は再生し、index 以降の選択は消える
+   */
+  backTo(index: number): HistorySession {
+    const target = this.choices[index];
+    if (!target) throw new Error('その選択はない');
+    const s = new HistorySession(this.world, this.phase1, this.policy);
+    s.mismatch = this.mismatch;
+    s.replay(this.choices.slice(0, index), target.year - HISTORY_STEP, target.id);
+    return s;
+  }
+
+  private advanceInner(limit: AdvanceLimit): AdvanceResult {
     if (this.done) return 'done';
     if (this.pending) return 'card';
     const startYear = this.year;
@@ -224,7 +266,8 @@ export class HistorySession {
         this.reply = forced === '' ? undefined : { key: forced, mode: 'pick' };
         continue;
       }
-      if (!this.replaying && (d.id === this.stopAt || this.shouldAsk(d))) {
+      const ask = this.stopAt !== null ? d.id === this.stopAt : !this.autoAll && this.shouldAsk(d);
+      if (!this.replaying && ask) {
         this.pending = d;
         return 'card';
       }

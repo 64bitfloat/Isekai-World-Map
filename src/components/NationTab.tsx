@@ -2,22 +2,38 @@
 import { ChevronLeft, Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
-import { eraName } from './Timeline';
+import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
 import { loadSessionSave } from '../store/useWorldStore';
-import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, type PolityTier } from '../engine/mapStatus';
+import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, type PolityTier } from '../engine/mapStatus';
+import { CELL_NOTE, fmtArea, term } from './terms';
 
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
 const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown } as const;
+
+/** 国の陸の面積 [km²] */
+function areaOf(h: History, owner: ArrayLike<number>, id: number): number {
+  const A = provinceAreas(h);
+  let a = 0;
+  for (let i = 0; i < owner.length; i++) if (owner[i] === id) a += A[i];
+  return a;
+}
+/** 国の面積が陸地全体に占める割合 */
+function landPct(h: History, owner: ArrayLike<number>, id: number): string {
+  const A = provinceAreas(h);
+  const land = A.reduce((x, y) => x + y, 0);
+  const v = areaOf(h, owner, id) / Math.max(1, land) * 100;
+  return `${v < 1 ? v.toFixed(2) : v.toFixed(1)}%`;
+}
 
 export function Chain({ chain }: { chain: string[] }) {
   return (
     <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
       {chain.map((c, k) => (
         <li key={k} className={c.startsWith('→') ? 'text-slate-200' : c.startsWith('能力') || c.startsWith('勢力均衡') ? 'text-sky-300' : 'text-slate-400'}>
-          {c}
+          {term(c)}
         </li>
       ))}
     </ol>
@@ -28,7 +44,7 @@ function fmtVal(f: Fact): string {
   if (!Number.isFinite(f.value)) return '未計算';
   const a = Math.abs(f.value);
   const v = a >= 1000 ? Math.round(f.value).toLocaleString() : Number.isInteger(f.value) ? String(f.value) : a < 0.01 ? f.value.toPrecision(3) : f.value.toFixed(2);
-  return f.unit ? `${v} ${f.unit}` : v;
+  return f.unit ? `${v} ${term(f.unit)}` : v;
 }
 
 /** 計算した根拠（保存値から再現できる入力値・比較・閾値） */
@@ -39,9 +55,9 @@ export function Facts({ facts }: { facts: Fact[] }) {
         {facts.map((f, k) => (
           <tr key={k} className="align-top">
             <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
-            <td className="pr-1 text-slate-400">{f.label}</td>
+            <td className="pr-1 text-slate-400">{term(f.label)}</td>
             <td className="whitespace-nowrap pr-1 text-right font-mono text-slate-200">{fmtVal(f)}</td>
-            <td className="text-slate-500">{f.test ?? ''}</td>
+            <td className="text-slate-500">{term(f.test ?? '')}</td>
           </tr>
         ))}
       </tbody>
@@ -57,7 +73,7 @@ function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean })
       <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
         <Icon className={`h-3 w-3 shrink-0 ${e.kind === 'war' ? 'text-rose-400' : e.kind === 'found' ? 'text-amber-300' : 'text-slate-400'}`} />
         <span className="font-mono text-[10px] text-slate-500">{e.year}年</span>
-        <span className="truncate">{e.title}</span>
+        <span className="truncate">{term(e.title)}</span>
         {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
       </summary>
       {e.motives && (
@@ -171,7 +187,7 @@ function GroupList({ h, snap, mode }: { h: History; snap: Snapshot; mode: 'cultu
             <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
               <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${g.color.join(',')})` }} />
               <span className="truncate">{g.name}</span>
-              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.n}州 {fmtPop(v.pop)}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.n} 区画 {fmtPop(v.pop)}</span>
             </summary>
             <div className="mt-1 text-[10px] text-slate-500">
               {g.founded} 年成立{mode === 'religion' ? ` ・ ${RELIGION_KIND[h.religions[k].kind]}` : parent ? ` ・ ${parent}から分化` : ''}
@@ -193,6 +209,10 @@ export function NationTab() {
   const selectPolity = useWorldStore((s) => s.selectPolity);
   const startPhase2 = useWorldStore((s) => s.startPhase2);
   const session = useWorldStore((s) => s.session);
+  const loadSave = useWorldStore((s) => s.loadSave);
+  const backToChoice = useWorldStore((s) => s.backToChoice);
+  const busy = useWorldStore((s) => s.busy);
+  const autoRun = useWorldStore((s) => s.autoRun);
   useWorldStore((s) => s.sessionRev);
   const toggleWatch = useWorldStore((s) => s.toggleWatch);
 
@@ -212,9 +232,10 @@ export function NationTab() {
           </button>
           {saved && (
             <button type="button" onClick={() => startPhase2(true)} className="rounded border border-amber-600 px-3 py-1.5 text-amber-200 hover:bg-amber-900/40">
-              保存した続きから再開（{saved.year} 年・選択 {saved.choices.length} 回）
+              保存した続きから再開（{saved.year} 年・選択 {saved.choices.length} 回{saved.pending ? '・分岐点で停止中' : ''}）
             </button>
           )}
+          <LoadSaveButton className="rounded border border-slate-600 px-3 py-1.5 text-slate-200 hover:bg-slate-800" onLoad={loadSave} />
         </div>
       </div>
     );
@@ -247,7 +268,7 @@ export function NationTab() {
         <div className="text-[11px] text-slate-400">
           建国 {p.founded} 年{p.fell !== null && p.fell <= year ? ` ・ 滅亡 ${p.fell} 年` : ''}
           {parent && ` ・ ${parent.name}から独立`}
-          {cur ? ` ・ ${cur.provinces} 州 ・ 人口 ${fmtPop(cur.population)} ・ 富 ${snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 ${snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 ${snap.magiWealth[polity]?.toFixed(1) ?? '0'}）` : year < p.founded ? '（まだ存在しない）' : ''}
+          {cur ? ` ・ 面積 ${fmtArea(areaOf(history, snap.owner, polity))}（陸の ${landPct(history, snap.owner, polity)}、${cur.provinces} 区画）・ 人口 ${fmtPop(cur.population)} ・ 富 ${snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 ${snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 ${snap.magiWealth[polity]?.toFixed(1) ?? '0'}）` : year < p.founded ? '（まだ存在しない）' : ''}
           {snap.capital[polity] < 0 && year >= p.founded && '（この年には存在しない）'}
         </div>
         <div>
@@ -290,15 +311,16 @@ export function NationTab() {
   const tiers = polityTiers(history, year);
   const k = majorCount(list.length);
   const TIER_NOTE: Record<PolityTier, string> = {
-    major: `人口か州の数が上位 ${k} 位以内（国の数の 1 割、最低 5・最大 12）`,
+    major: `人口か区画の数が上位 ${k} 位以内（国の数の 1 割、最低 5・最大 12）`,
     middle: '主要国でも小国でもない国',
-    minor: `主要国でなく、州が ${MINOR_PROVINCES} 以下`,
+    minor: `主要国でなく、区画が ${MINOR_PROVINCES} 以下`,
   };
   return (
     <div className="space-y-3">
       <div className="text-[11px] text-slate-400">
         農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length} ・ 地図の国をクリックで詳細
       </div>
+      <div className="text-[10px] text-slate-500">{CELL_NOTE}</div>
       {mode !== 'nation' && <GroupList h={history} snap={snap} mode={mode} />}
       <div className={`max-h-72 space-y-0.5 overflow-y-auto pr-1 ${mode !== 'nation' ? 'hidden' : ''}`}>
         {(['major', 'middle', 'minor'] as PolityTier[]).map((tier) => {
@@ -318,7 +340,7 @@ export function NationTab() {
                 >
                   <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
                   <span className="truncate">{polityTitle(history, x.id, year)}</span>
-                  <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">{x.provinces}州 {fmtPop(x.population)} 富{(snap.wealth[x.id] ?? 0).toFixed(1)}</span>
+                  <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">陸の{landPct(history, snap.owner, x.id)} {fmtPop(x.population)} 富{(snap.wealth[x.id] ?? 0).toFixed(1)}</span>
                 </button>
               ))}
             </div>
@@ -337,15 +359,25 @@ export function NationTab() {
         <div>
           <h4 className="mb-1 text-xs font-semibold text-slate-300">選択の履歴（{session.choices.length} 回・新しい順）</h4>
           <div className="space-y-1">
-            {session.choices.slice(-15).reverse().map((c) => {
+            {session.choices.map((c, idx) => ({ c, idx })).slice(-15).reverse().map(({ c, idx }) => {
+              const sameYear = session.choices.filter((x) => x.year === c.year);
               const res = c.mode === 'random'
                 ? `ランダム → ${c.outcome === 'happened' ? '起きた' : c.outcome === 'none' ? '起きなかった' : '判定待ち'}`
                 : `${c.mode === 'multi' ? `${c.selected.length} 枚から確率で` : '選択'} → ${c.options.find((o) => o.key === c.result)?.title ?? c.result}`;
               return (
                 <details key={c.id} className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[11px]">
                   <summary className="cursor-pointer">
-                    <span className="font-mono text-amber-200">{c.year}</span> {c.title} <span className="text-slate-400">{res}</span>
+                    <span className="font-mono text-amber-200">{c.year}</span>
+                    {sameYear.length > 1 && <span className="text-slate-500">（同じ年の {sameYear.indexOf(c) + 1}/{sameYear.length}）</span>} {term(c.title)} <span className="text-slate-400">{term(res)}</span>
                   </summary>
+                  <button
+                    type="button"
+                    disabled={!!busy || !!autoRun}
+                    onClick={() => window.confirm(`${c.year} 年の分岐「${term(c.title)}」に戻り、カードをもう一度出しますか？ これ以降の選択（${session.choices.length - idx} 回）は消えます。`) && backToChoice(idx)}
+                    className="mt-0.5 rounded border border-slate-600 px-1.5 text-[10px] text-sky-200 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    この分岐に戻る
+                  </button>
                   <ul className="mt-0.5 pl-3 text-slate-400">
                     {c.options.map((o) => (
                       <li key={o.key} className={o.key === c.result ? 'text-amber-100' : ''}>

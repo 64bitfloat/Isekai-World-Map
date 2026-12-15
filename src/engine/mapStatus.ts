@@ -1,5 +1,6 @@
 // 地図の見せ方のための分類（第 3 ラウンド §6・§7）。どちらも履歴のスナップショットから計算するだけで、歴史の計算には影響しない。
-import { STATE_POP, politiesAt, snapshotAt, type History } from './history';
+import { HISTORY_STEP, STATE_POP, politiesAt, snapshotAt, type History } from './history';
+import { getGrid } from './sphere';
 
 // ------------------------------------------------------------------ §6 空白地帯の内訳
 /**
@@ -34,14 +35,41 @@ export function blankStatus(h: History, year: number): (BlankKind | null)[] {
   });
 }
 
-export function blankCounts(h: History, year: number): Record<BlankKind, { provinces: number; population: number }> {
+/** 区画（州）の陸の面積 [km²]。区画は計算のための土地の区切りで、大きさがまちまちなので、割合は面積で出す */
+const areaCache = new WeakMap<History, Float64Array>();
+export function provinceAreas(h: History): Float64Array {
+  const hit = areaCache.get(h);
+  if (hit) return hit;
+  const g = getGrid();
+  const R2 = 4 * Math.PI * 6371 * 6371; // grid.area は球面全体を 1 とした割合
+  const out = Float64Array.from(h.map.provinces.map((p) => p.cells.reduce((s, c) => s + g.area[c] * R2, 0)));
+  areaCache.set(h, out);
+  return out;
+}
+
+export interface BlankCount {
+  /** 区画の数（計算単位。参考） */
+  provinces: number;
+  population: number;
+  /** 陸の面積 [km²] */
+  area: number;
+  /** 陸の面積に占める割合 */
+  landShare: number;
+}
+
+export function blankCounts(h: History, year: number): Record<BlankKind, BlankCount> {
   const s = snapshotAt(h, year);
-  const out = { empty: { provinces: 0, population: 0 }, forager: { provinces: 0, population: 0 }, pending: { provinces: 0, population: 0 }, stateless: { provinces: 0, population: 0 } };
+  const A = provinceAreas(h);
+  const land = A.reduce((x, y) => x + y, 0);
+  const z = (): BlankCount => ({ provinces: 0, population: 0, area: 0, landShare: 0 });
+  const out = { empty: z(), forager: z(), pending: z(), stateless: z() };
   blankStatus(h, year).forEach((k, i) => {
     if (!k) return;
     out[k].provinces++;
     out[k].population += s.population[i];
+    out[k].area += A[i];
   });
+  for (const k of Object.keys(out) as BlankKind[]) out[k].landShare = land > 0 ? out[k].area / land : 0;
   return out;
 }
 
@@ -68,3 +96,33 @@ export function polityTiers(h: History, year: number): Map<number, PolityTier> {
 }
 
 export const TIER_NAME: Record<PolityTier, string> = { major: '主要国', middle: '中規模の国', minor: '小国' };
+
+// ------------------------------------------------------------------ 表示の絞り込み
+export type MapFilter = 'all' | 'major' | 'conflict';
+export const MAP_FILTER_NAME: Record<MapFilter, string> = { all: 'すべての国', major: '主要国だけ', conflict: 'いざこざのある国だけ' };
+/** 「いざこざがある」とみなす期間（表示年から遡る年数） */
+export const CONFLICT_WINDOW = 50;
+
+/**
+ * いざこざ（戦争・独立・併合・滅亡、または提示中の分岐）に、表示年までの CONFLICT_WINDOW 年に関わった国。
+ * extra は提示中のカードに関わる国
+ */
+export function conflictPolities(h: History, year: number, extra: number[] = []): Set<number> {
+  const out = new Set<number>(extra);
+  for (const e of h.events) {
+    if (e.year > year || e.year <= year - CONFLICT_WINDOW - HISTORY_STEP) continue;
+    if (e.kind !== 'war' && e.kind !== 'secession' && e.kind !== 'annex' && e.kind !== 'fall') continue;
+    for (const id of e.polities) out.add(id);
+  }
+  return out;
+}
+
+/** 絞り込みで表示する国（null = すべて） */
+export function visiblePolities(h: History, year: number, filter: MapFilter, extra: number[] = []): Set<number> | null {
+  if (filter === 'all') return null;
+  if (filter === 'major') {
+    const t = polityTiers(h, year);
+    return new Set([...t.entries()].filter(([, v]) => v === 'major').map(([id]) => id).concat(extra));
+  }
+  return conflictPolities(h, year, extra);
+}
