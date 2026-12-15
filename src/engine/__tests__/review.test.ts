@@ -240,3 +240,51 @@ describe('§8 河口争奪・商業共和国は「海に注ぐ河口」と上流
     expect(n).toBeGreaterThan(0);
   });
 });
+
+import { recalibrateWorld } from '../world';
+
+describe('§7 マナは流れ出る水の分だけ下流へ運ばれ、魔石は供給と採掘で増減する', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 流れ出る水のないセルからは下流へ運ばれず、全体収支も閉じる', (seed) => {
+    const w = reviewWorld(seed);
+    const h = w.hydrology;
+    let noOut = 0;
+    for (let i = 0; i < w.elevation.length; i++) {
+      if (w.elevation[i] < 0) continue;
+      if (h.flux[i] === 0 || h.flowTo[i] < 0) {
+        noOut++;
+        expect(w.mana.transported[i]).toBe(0);
+      }
+    }
+    expect(noOut).toBeGreaterThan(0);
+    const b = w.mana.budget;
+    const sinks = b.crustDecay + b.airDecay + b.uptake + b.oceanLoss + b.soil + b.crystal;
+    expect(Math.abs(sinks / b.source - 1)).toBeLessThan(0.005);
+  });
+
+  it.each(['isekai', 'a', 'e'])('seed=%s: 魔石の在庫は 供給 − 採掘 で推移し、枯渇は在庫が 5% を割った年に記録される', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const P = h.map.provinces;
+    const first = h.snapshots[0];
+    for (const s of h.snapshots) for (let i = 0; i < P.length; i++) {
+      expect(s.crystalStock[i]).toBeGreaterThanOrEqual(-1e-12);
+      // 在庫は初期在庫 + 経過年数分の供給を超えない
+      expect(s.crystalStock[i]).toBeLessThanOrEqual(first.crystalStock[i] * (1 + (s.year - first.year + 10) / 3000) + 1e-12);
+    }
+    for (const e of h.events.filter((x) => x.kind === 'deplete')) {
+      const s = h.snapshots.find((x) => x.year === e.year)!;
+      const init = h.snapshots[0].crystalStock[e.province];
+      expect(s.crystalStock[e.province]).toBeLessThanOrEqual(init * 0.05 * 1.01 + 1e-12);
+      const f = e.facts!.find((x) => x.label === '年間採掘量')!;
+      expect(f.met).toBe(true);
+    }
+  });
+
+  it('マナ噴出量を増やすと魔石の供給が増え、枯渇が減る（相対評価で相殺されない）', () => {
+    const base = reviewWorld('a');
+    const rich = recalibrateWorld(base, { manaOutput: 4 });
+    const count = (w: typeof base) => simulateHistory(w).events.filter((e) => e.kind === 'deplete').length;
+    const nb = count(base), nr = count(rich);
+    expect(nb).toBeGreaterThan(0);
+    expect(nr).toBeLessThan(nb);
+  });
+});

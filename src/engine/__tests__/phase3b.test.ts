@@ -1,5 +1,6 @@
 // Phase 3B: マナ物理（保存則・発生源・輸送）→ 魔物 → 地域性 の検証
 import { describe, expect, it } from 'vitest';
+import { Koppen } from '../../types/world';
 import type { World } from '../../types/world';
 import { generateWorld, recalibrateWorld } from '../world';
 import { getGrid } from '../sphere';
@@ -73,7 +74,8 @@ describe('発生源と輸送', () => {
     }
   });
 
-  it.each(SEEDS)('seed=%s: 魔石は湖か河口（川の終点）でだけ結晶化する', (seed) => {
+  // 乾燥地では蒸発で残ったマナが地表で結晶化する（蒸発岩。レビュー §7 で追加）
+  it.each(SEEDS)('seed=%s: 魔石は湖・河口（川の終点）・乾燥地の蒸発岩でだけ結晶化する', (seed) => {
     const w = world(seed);
     const h = w.hydrology;
     let n = 0;
@@ -81,7 +83,8 @@ describe('発生源と輸送', () => {
       if (w.mana.crystal[i] <= 0) continue;
       const j = h.flowTo[i];
       const mouth = j < 0 || w.elevation[j] < 0;
-      expect(h.lake[i] === 1 || mouth).toBe(true);
+      const arid = w.climate.koppen[i] === Koppen.BW || w.climate.koppen[i] === Koppen.BS;
+      expect(h.lake[i] === 1 || mouth || arid).toBe(true);
       if (w.resources.manaCrystal[i] >= DEPOSIT_THRESHOLD) n++;
     }
     expect(n).toBeGreaterThan(5);

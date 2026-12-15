@@ -35,6 +35,8 @@ export interface Province {
   basin: number;
   /** 州都の水が終点まで通る下流の州（近い順） */
   downstream: number[];
+  /** この州が岸として利用する湖のセル（漁・湖底の魔石） */
+  lakeCells: number[];
   resources: ResourceType[];
   traits: Trait[];
   /** 尚武・城塞・魔法・聖地・遊牧の強さ（地域性スコア） */
@@ -141,6 +143,18 @@ export function buildProvinces(world: World): ProvinceMap {
   const P = seeds.length;
   const cellsOf: number[][] = Array.from({ length: P }, () => []);
   for (const i of habitable) if (cellProvince[i] >= 0) cellsOf[cellProvince[i]].push(i);
+  // 湖岸: 湖のセルは隣接する州（最も収容力の高い岸）が利用する（漁・湖底の魔石の採掘）
+  const shoreOf: number[][] = Array.from({ length: seeds.length }, () => []);
+  for (let i = 0; i < N; i++) {
+    if (!world.hydrology.lake[i]) continue;
+    const n = g.neighbors8(i, nb);
+    let best = -1;
+    for (let k = 0; k < n; k++) {
+      const j = nb[k];
+      if (cellProvince[j] >= 0 && (best < 0 || eco.capacity[j] > eco.capacity[best])) best = j;
+    }
+    if (best >= 0) shoreOf[cellProvince[best]].push(i);
+  }
   const hyd = world.hydrology;
   // 水系の終点セル（海への河口、または内陸湖・塩原の底）→ 水系 id
   const endToSystem = new Map<number, number>();
@@ -186,6 +200,7 @@ export function buildProvinces(world: World): ProvinceMap {
       if (sm !== undefined) seaMouths.push(sm);
       for (const r of RESOURCE_TYPES) if (world.resources[r][c] >= DEPOSIT_THRESHOLD) res.add(r);
     }
+    for (const c of shoreOf[id]) if (world.resources.manaCrystal[c] >= DEPOSIT_THRESHOLD) res.add('manaCrystal');
     const traits = regionalTraits(world, center);
     const score = (id: Trait['id']) => {
       let m = 0;
@@ -198,6 +213,7 @@ export function buildProvinces(world: World): ProvinceMap {
     return {
       id, cells, center, areaKm2: area, capacity, coastal, riverMouth: seaMouths.length > 0, seaMouths, basin: basinOfCell(center),
       downstream: downstreamOf(center),
+      lakeCells: shoreOf[id],
       resources: [...res], traits,
       martial: score('martial'), fortress: score('fortress'), arcane: score('arcane'), sanctuary: score('sanctuary'),
       nomadic: eco.pastoral[center] > eco.agriculture[center] && eco.pastoral[center] > 1.5,

@@ -79,7 +79,7 @@ export interface KindCandidate {
   facts: Fact[];
 }
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete';
 
 export interface HistEvent {
   year: number;
@@ -166,6 +166,8 @@ export interface Snapshot {
   culture: Int16Array;
   /** 州 → 宗教（-1 = 祖霊・精霊信仰） */
   religion: Int16Array;
+  /** 州 → 魔石の在庫（マナ量。年間供給で増え、採掘で減る） */
+  crystalStock: Float32Array;
 }
 
 /** 交易網の区間（隣接する 2 州の間） */
@@ -218,6 +220,14 @@ const MAX_SPRING_RELIGIONS = 3;
 const RELIGION_SPREAD = 0.06;
 /** 王位継承争いなどの内政危機の発生率（1 ターン = 10 年あたり） */
 const CRISIS_RATE = 0.06;
+/** 魔石の在庫: 農耕以前に蓄積した年数、枯渇とみなす残量（初期在庫に対する比） */
+const CRYSTAL_ACCUM_YEARS = 3000;
+const DEPLETED = 0.05;
+/**
+ * 魔石の 1 人あたり年間需要 [マナ / 人 / 年]。標準のマナ噴出量（×1）で、
+ * 鉱床のある州の年間供給の中央値（約 1×10⁻⁶）を国家形成規模の人口 2 つ分（30 万人）で使い切る量。
+ */
+const CRYSTAL_DEMAND = 3.5e-12;
 /** 「軍備増強」とみなす兵力の前期比 */
 const ARMAMENT_GROWTH = 1.15;
 /** 青銅器時代の終わり・鉄器時代の始まり（年） */
@@ -290,6 +300,7 @@ function hsl(hue: number, s: number, l: number): [number, number, number] {
 }
 
 // ------------------------------------------------------------------ 本体
+const fmtMana = (v: number) => (v >= 100 ? Math.round(v).toLocaleString() : v.toPrecision(3));
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万` : `${Math.round(v / 1e4)}万`);
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -320,6 +331,16 @@ function runHistory(world: World): History {
   });
   const irrigated = P.map((p) => p.cells.some((c) => eco.irrigable[c] === 1));
   const strategic = P.map((p) => p.resources.filter((r) => STRATEGIC.includes(r)));
+  // ---- 魔石の年間供給と在庫: 川が運んだマナが結晶化する量（マナ / 年）が年間供給。
+  // 農耕以前の CRYSTAL_ACCUM_YEARS 年分が在庫として地中にあり、人口に比例して採掘される。
+  // 採掘が供給を上回れば在庫が減り、やがて枯渇する（相対評価の鉱床フラグとは別の絶対量）。
+  const gArea = getGrid().area;
+  const crystalSupply = P.map((p) => [...p.cells, ...p.lakeCells].reduce((acc, c) => acc + world.mana.crystal[c] * gArea[c], 0));
+  const crystalStock = Float32Array.from(crystalSupply, (v) => v * CRYSTAL_ACCUM_YEARS);
+  const crystalInitial = Float32Array.from(crystalStock);
+  // 1 人あたりの年間需要は世界によらない定数（マナ噴出量を変えると供給だけが変わり、枯渇の起きやすさが変わる）
+  const demandPerPerson = CRYSTAL_DEMAND;
+  const crystalAvail = (i: number) => strategic[i].includes('manaCrystal') && crystalStock[i] > crystalInitial[i] * DEPLETED;
   const regionName = (i: number) => {
     const p = P[i];
     const r = p.riverMouth ? '大河の河口' : irrigated[i] ? '河川沿いの平野' : p.coastal ? '沿岸' : p.nomadic ? '草原' : lat[i] > 0 ? '北方' : '南方';
@@ -634,6 +655,32 @@ function runHistory(world: World): History {
       pop[i] = Math.max(pop[i], 0);
     }
 
+    // ---- 魔石の採掘: 国家の州では人口に比例して掘り、在庫は年間供給で回復する
+    for (let i = 0; i < n; i++) {
+      if (crystalInitial[i] <= 0) continue;
+      const before = crystalStock[i];
+      const supply = crystalSupply[i] * HISTORY_STEP;
+      const mined = owner[i] >= 0 ? Math.min(before + supply, demandPerPerson * pop[i] * HISTORY_STEP) : 0;
+      crystalStock[i] = before + supply - mined;
+      const limit = crystalInitial[i] * DEPLETED;
+      if (strategic[i].includes('manaCrystal') && before > limit && crystalStock[i] <= limit) {
+        const minedYr = mined / HISTORY_STEP;
+        record({
+          year, kind: 'deplete', title: `${regionName(i)}の魔石鉱山が枯渇`, polities: owner[i] >= 0 ? [owner[i]] : [], province: i,
+          chain: [
+            `川が運ぶマナの結晶化は年 ${fmtMana(crystalSupply[i])}、採掘は年 ${fmtMana(minedYr)}（人口 ${fmtPop(pop[i])}）`,
+            '→ 掘る量が結晶化する量を上回り、何千年もかけて溜まった鉱床が減り続ける',
+            '→ 鉱山が枯渇し、魔道具の触媒を他の土地に求めるしかなくなる',
+          ],
+          facts: [
+            fact('年間供給（結晶化量）', crystalSupply[i], undefined, undefined, 'マナ/年'),
+            fact('年間採掘量', minedYr, '> 年間供給', minedYr > crystalSupply[i], 'マナ/年'),
+            fact('在庫 / 初期在庫', crystalStock[i] / crystalInitial[i], `≤ ${DEPLETED}`, true),
+          ],
+        });
+      }
+    }
+
     // ---- 交易網の更新（50 年ごと）と各国の富
     if (year % TRADE_EVERY === 0) computeTrade(year);
     wealthOf.clear();
@@ -838,7 +885,7 @@ function runHistory(world: World): History {
       const famine = myProv.filter((i) => famineUntil[i] > year);
       const famineShare = famine.reduce((s, i) => s + pop[i], 0) / Math.max(1, myProv.reduce((s, i) => s + pop[i], 0));
       const hasRes = new Set<ResourceType>();
-      for (const i of myProv) for (const r of strategic[i]) hasRes.add(r);
+      for (const i of myProv) for (const r of strategic[i]) if (r !== 'manaCrystal' || crystalAvail(i)) hasRes.add(r);
       const hasCoast = myProv.some((i) => P[i].coastal);
       const hasSanct = myProv.some((i) => P[i].sanctuary > 0.5);
       const capBasin = P[capital[a]].basin;
@@ -860,11 +907,13 @@ function runHistory(world: World): History {
           }
           for (const r of strategic[t]) {
             if (hasRes.has(r)) continue;
+            if (r === 'manaCrystal' && !crystalAvail(t)) continue; // 掘り尽くされた鉱山は奪う価値がない
             // 時代によって必要な資源が変わる: 青銅器時代（〜1500年）は銅と錫、鉄器時代（1000年〜）は鉄
             if ((r === 'tin' || r === 'copper') && year >= BRONZE_END) continue;
             if (r === 'iron' && year < IRON_START) continue;
             const w = r === 'manaCrystal' ? 0.6 : r === 'iron' || r === 'tin' ? 0.5 : r === 'salt' ? 0.4 : 0.3;
-            motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
+            motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数${r === 'manaCrystal' ? '（枯渇したものを除く）' : ''}`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true),
+              ...(r === 'manaCrystal' ? [fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true)] : []), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
           }
           // 河口争奪: 相手の州に海への河口があり、自国の州の水がその州を通ってその河口から海へ出る場合だけ
@@ -1102,6 +1151,7 @@ function runHistory(world: World): History {
       population: pop.slice(),
       culture: cultureOf.slice(),
       religion: relOf.slice(),
+      crystalStock: crystalStock.slice(),
     });
   }
 
