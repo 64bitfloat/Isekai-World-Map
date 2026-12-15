@@ -4,7 +4,7 @@ Claude Codeは修正完了時に、この形式で `docs/fix-report.md` を作�
 Codexは再レビュー時にこのファイルと `docs/codex-review-result.md`（前回レビュー）、`docs/claude-code-fix-instructions.md`（修正指示）を突き合わせて検証する。
 
 ## 対象コミット
-- 修正前: e39d6eb
+- 修正前: dc9c200
 - 修正後: （コミットハッシュを記入）
 
 ## 対応した項目（修正指示の群・番号ごと）

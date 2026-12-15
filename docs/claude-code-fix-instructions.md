@@ -1,6 +1,6 @@
 # Claude Code 修正指示（Codexレビュー対応）
 
-対象レビュー：docs/codex-review-result.md（対象コミット e39d6eb）
+対象レビュー：docs/codex-review-result.md（対象コミット dc9c200）
 思想・要件：docs/思想・要件.md
 
 レビュー指摘を優先順に対応してください。各項目で、修正後にレビューが示した再現条件・検証方法で確認し、結果を報告すること。既存テスト（260件）を壊さないこと。地名生成（gazetteer）の作業途中分は docs/WIP.md の再開手順に従い、この修正と混ぜないこと。

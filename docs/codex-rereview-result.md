@@ -1,8 +1,8 @@
 # 異世界マップシミュレーター Codex再レビュー結果
 
 - 実施日: 2026-12-15
-- 対象: 修正後 a22cdbf（報告書コミット 57cba96 時点の main）
-- 前回レビュー: docs/codex-review-result.md（対象 e39d6eb）
+- 対象: 修正後 cac3376（報告書コミット 6f89713 時点の main）
+- 前回レビュー: docs/codex-review-result.md（対象 dc9c200）
 - 修正報告: docs/fix-report.md
 - 実施方法の注記: VM内Codex CLIのツール実行ホストが欠落していたため、対象ファイル一式（docs 4件＋engine主要ソース＋review.test.ts）をプロンプトに添付した静的レビューとして実施。テスト実行・再測定の独立確認は行っていない。添付外ファイル（resources.ts、ecology.ts、NationTab.tsx 等）に関する判定は「不明」と明記されている。
 
