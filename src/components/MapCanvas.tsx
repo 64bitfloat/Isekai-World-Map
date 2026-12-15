@@ -79,6 +79,9 @@ export function MapCanvas() {
   const worldRef = useRef<World | null>(null);
   const layerRef = useRef<LayerId>('atlas');
   const selRef = useRef(selected);
+  const records = useWorldStore((s) => s.records);
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
   const frameRef = useRef(0);
   const history = useWorldStore((s) => s.history);
   const year = useWorldStore((s) => s.year);
@@ -567,6 +570,38 @@ export function MapCanvas() {
       ctx.textBaseline = 'alphabetic';
     }
 
+    // 記録した地点（AI 対話で保存した都市など）
+    const recs = Object.values(recordsRef.current);
+    if (recs.length) {
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.font = '600 12px "Yu Mincho", "Hiragino Mincho ProN", serif';
+      for (const r of recs) {
+        for (const x0 of tiles) {
+          const sx = x0 + ((r.gx + 0.5) / grid.W) * tw;
+          const sy = top + ((r.gy + 0.5) / grid.H) * th;
+          if (sx < -40 || sx > w + 40 || sy < -20 || sy > h + 20) continue;
+          ctx.fillStyle = '#facc15';
+          ctx.strokeStyle = 'rgba(30,20,5,0.9)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.rect(sx - 4, sy - 4, 8, 8);
+          ctx.fill();
+          ctx.stroke();
+          const label = r.fields.name?.value;
+          if (label) {
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(245,235,210,0.9)';
+            ctx.strokeText(label, sx, sy - 6);
+            ctx.fillStyle = 'rgba(40,28,20,0.95)';
+            ctx.fillText(label, sx, sy - 6);
+          }
+        }
+      }
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
+    }
+
     // 選択地点
     const sel = selRef.current;
     if (sel) {
@@ -611,7 +646,7 @@ export function MapCanvas() {
     return () => clearTimeout(id);
   }, [world, layer, requestDraw]);
 
-  useEffect(() => requestDraw(), [selected, requestDraw]);
+  useEffect(() => requestDraw(), [selected, records, requestDraw]);
   useEffect(() => requestDraw(), [history, year, polity, showTrade, politicalMode, requestDraw]);
 
   // リサイズ

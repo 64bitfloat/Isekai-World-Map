@@ -1,0 +1,346 @@
+import { useMemo, useState } from 'react';
+import { KeyRound, Send, Trash2, Check, Sparkles } from 'lucide-react';
+import { useWorldStore } from '../store/useWorldStore';
+import { getGrid } from '../engine/sphere';
+import { buildPointContext, type PointContext } from '../ai/context';
+import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
+import { AiError, MODELS, askClaude, getApiKey, getModel, setApiKey, setModel, type ChatMessage, type CheckedProposal, type ModelId } from '../ai/claude';
+
+/** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
+export function AiPanel() {
+  const world = useWorldStore((s) => s.world);
+  const sel = useWorldStore((s) => s.selected);
+  const history = useWorldStore((s) => s.history);
+  const year = useWorldStore((s) => s.year);
+  const ctx = useMemo(() => (world && sel ? buildPointContext(world, history, sel.gx, sel.gy, year) : null), [world, sel, history, year]);
+  if (!world || !sel || !ctx) return null;
+  return (
+    <div className="space-y-3">
+      <SavedRecord ctx={ctx} />
+      <EvidenceList ctx={ctx} />
+      <Chat key={`${ctx.world}:${ctx.cell}`} ctx={ctx} />
+    </div>
+  );
+}
+
+function EvidenceList({ ctx }: { ctx: PointContext }) {
+  return (
+    <details className="rounded bg-slate-900/60 px-2 py-1.5">
+      <summary className="cursor-pointer text-xs text-slate-200">
+        AI に渡す環境データ（{ctx.evidence.length} 項目{ctx.year === null ? '・歴史は未計算' : ''}）
+      </summary>
+      <ul className="mt-1 space-y-0.5">
+        {ctx.evidence.map((e) => (
+          <li key={e.id} className="text-[11px] leading-snug">
+            <span className="font-mono text-sky-400">{e.id}</span> <span className="text-slate-400">{e.label}:</span> <span className="text-slate-200">{e.value}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function SavedRecord({ ctx }: { ctx: PointContext }) {
+  const rec = useWorldStore((s) => s.records[ctx.cell]);
+  const del = useWorldStore((s) => s.deleteRecord);
+  if (!rec) return null;
+  return (
+    <div className="rounded border border-amber-700/60 bg-amber-950/30 p-2">
+      <div className="mb-1 flex items-center justify-between">
+        <h3 className="text-xs font-semibold text-amber-200">この地点の記録</h3>
+        <button onClick={() => del(ctx.cell)} className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-rose-300" title="記録を削除">
+          <Trash2 className="h-3 w-3" />削除
+        </button>
+      </div>
+      {RECORD_FIELDS.filter((f) => rec.fields[f]).map((f) => {
+        const x = rec.fields[f]!;
+        return (
+          <div key={f} className="border-t border-amber-900/40 py-1 text-[11px] leading-snug">
+            <div>
+              <span className="text-amber-300/80">{RECORD_FIELD_LABEL[f]}:</span> <span className="text-slate-100">{x.value}</span>
+            </div>
+            {x.why && (
+              <div className="text-slate-400">
+                なぜ: {x.why}
+                {x.evidence.length > 0 && <EvidenceChips ids={x.evidence} ctx={ctx} />}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function EvidenceChips({ ids, ctx }: { ids: string[]; ctx: PointContext }) {
+  const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
+  return (
+    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+      {ids.map((id) => {
+        const e = byId.get(id);
+        return (
+          <span key={id} title={e ? `${e.label}: ${e.value}` : '（この地点のデータにない ID）'} className="cursor-help rounded bg-sky-950 px-1 font-mono text-[10px] text-sky-300">
+            {id}
+            {e ? ` ${e.label}` : ''}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+interface Entry {
+  role: 'user' | 'ai' | 'error';
+  text: string;
+  proposals?: CheckedProposal[];
+}
+
+function Chat({ ctx }: { ctx: PointContext }) {
+  const save = useWorldStore((s) => s.saveRecord);
+  const ensureHistory = useWorldStore((s) => s.ensureHistory);
+  const [key, setKey] = useState(getApiKey());
+  const [model, setModelState] = useState<ModelId>(getModel());
+  const [editingKey, setEditingKey] = useState(!getApiKey());
+  const [draftKey, setDraftKey] = useState('');
+  const [log, setLog] = useState<Entry[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [adopted, setAdopted] = useState<Set<string>>(new Set());
+
+  const g = getGrid();
+  const adopt = (p: CheckedProposal, id: string) => {
+    const rec: PointRecord = {
+      world: ctx.world,
+      cell: ctx.cell,
+      gx: ctx.gx,
+      gy: ctx.gy,
+      fields: { [p.field]: { value: p.value, why: p.why, evidence: p.evidence } },
+      savedAt: new Date().toISOString(),
+    };
+    save(rec);
+    setAdopted(new Set(adopted).add(id));
+  };
+
+  async function send(text: string) {
+    if (!text.trim() || sending || !key) return;
+    const next: ChatMessage[] = [...messages, { role: 'user', content: text }];
+    setLog((l) => [...l, { role: 'user', text }]);
+    setInput('');
+    setSending(true);
+    try {
+      const { turn, assistant } = await askClaude(key, model, ctx, next);
+      setMessages([...next, assistant]);
+      setLog((l) => [...l, { role: 'ai', text: turn.reply, proposals: turn.proposals }]);
+    } catch (err) {
+      setLog((l) => [...l, { role: 'error', text: err instanceof AiError ? err.message : `エラー: ${String(err)}` }]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const keyBox = (
+    <div className="space-y-1.5 rounded border border-slate-700 p-2 text-[11px] text-slate-400">
+      <p>
+        AI 対話には Anthropic の API キーが必要です（利用者のキーを使います）。キーはこのブラウザにだけ保存され、リクエストはこのブラウザから Anthropic API へ直接送られます。
+      </p>
+      <input
+        type="password"
+        value={draftKey}
+        onChange={(e) => setDraftKey(e.target.value)}
+        placeholder="sk-ant-..."
+        autoComplete="off"
+        className="w-full rounded bg-slate-950 px-2 py-1 font-mono text-slate-200 outline-none ring-1 ring-slate-700 focus:ring-sky-600"
+      />
+      <div className="flex gap-2">
+        <button
+          onClick={() => {
+            setApiKey(draftKey.trim());
+            setKey(draftKey.trim());
+            setDraftKey('');
+            setEditingKey(!draftKey.trim());
+          }}
+          className="rounded bg-sky-700 px-2 py-0.5 text-slate-100 hover:bg-sky-600"
+        >
+          保存
+        </button>
+        {key && (
+          <button onClick={() => setEditingKey(false)} className="text-slate-400 hover:text-slate-200">
+            キャンセル
+          </button>
+        )}
+      </div>
+      {!key && <p>キーがなくても、上の環境データと「成り立ち」の説明はそのまま使えます。</p>}
+    </div>
+  );
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between">
+        <h3 className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300">
+          <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+          AI 対話
+        </h3>
+        {key && !editingKey && (
+          <div className="flex items-center gap-2 text-[11px]">
+            <select
+              value={model}
+              onChange={(e) => {
+                setModelState(e.target.value as ModelId);
+                setModel(e.target.value as ModelId);
+              }}
+              className="rounded bg-slate-950 px-1 py-0.5 text-slate-300 ring-1 ring-slate-700"
+            >
+              {MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => setEditingKey(true)} className="inline-flex items-center gap-0.5 text-slate-400 hover:text-slate-200" title="API キーの設定">
+              <KeyRound className="h-3 w-3" />
+              キー
+            </button>
+            <button
+              onClick={() => {
+                setApiKey('');
+                setKey('');
+                setEditingKey(true);
+              }}
+              className="text-slate-500 hover:text-rose-300"
+              title="保存したキーを削除"
+            >
+              削除
+            </button>
+          </div>
+        )}
+      </div>
+      {editingKey || !key ? keyBox : null}
+      {ctx.ocean ? (
+        <p className="text-[11px] text-slate-500">海の上です。都市を置くには陸地をクリックしてください。</p>
+      ) : (
+        <>
+          {ctx.year === null && (
+            <button onClick={ensureHistory} className="w-full rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
+              歴史を計算して、支配する国・民族・言語・宗教・交易も AI に渡す
+            </button>
+          )}
+          <div className="space-y-2">
+            {log.map((m, k) =>
+              m.role === 'user' ? (
+                <div key={k} className="ml-6 rounded bg-sky-950/60 px-2 py-1 text-[11px] text-slate-100">
+                  {m.text}
+                </div>
+              ) : m.role === 'error' ? (
+                <div key={k} className="rounded bg-rose-950/60 px-2 py-1 text-[11px] text-rose-200">
+                  {m.text}
+                </div>
+              ) : (
+                <div key={k} className="space-y-1.5 rounded bg-slate-800/70 px-2 py-1.5 text-[11px] text-slate-200">
+                  <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                  {m.proposals?.map((p, j) => (
+                    <ProposalCard key={j} p={p} ctx={ctx} done={adopted.has(`${k}:${j}`)} onAdopt={() => adopt(p, `${k}:${j}`)} />
+                  ))}
+                </div>
+              ),
+            )}
+            {sending && <p className="text-[11px] text-slate-500">考えています…</p>}
+          </div>
+          {key && !editingKey && (
+            <>
+              {log.length === 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {['ここに都市を作るなら？', 'この土地の産業と暮らしは？', 'どんな信仰が根付きそう？', '周りの生態系を教えて'].map((q) => (
+                    <button key={q} onClick={() => send(q)} disabled={sending} className="rounded-full border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800">
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  send(input);
+                }}
+                className="flex gap-1"
+              >
+                <input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="この地点について相談する…"
+                  className="min-w-0 flex-1 rounded bg-slate-950 px-2 py-1 text-[11px] text-slate-200 outline-none ring-1 ring-slate-700 focus:ring-sky-600"
+                />
+                <button type="submit" disabled={sending || !input.trim()} className="rounded bg-sky-700 px-2 text-slate-100 hover:bg-sky-600 disabled:opacity-40" title="送信">
+                  <Send className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            </>
+          )}
+          <ManualEntry ctx={ctx} onSave={save} />
+          <p className="text-[10px] text-slate-600">
+            グリッド ({ctx.gx}, {ctx.gy}) / {g.W}×{g.H}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ProposalCard({ p, ctx, done, onAdopt }: { p: CheckedProposal; ctx: PointContext; done: boolean; onAdopt: () => void }) {
+  return (
+    <div className={`rounded border px-2 py-1 ${p.rejected ? 'border-rose-900/60 opacity-70' : 'border-slate-600'}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <span className="text-slate-400">{RECORD_FIELD_LABEL[p.field] ?? p.field}:</span> <span className="font-semibold text-slate-100">{p.value}</span>
+        </div>
+        {p.rejected ? null : done ? (
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-emerald-400">
+            <Check className="h-3 w-3" />
+            採用済み
+          </span>
+        ) : (
+          <button onClick={onAdopt} className="shrink-0 rounded bg-emerald-800 px-1.5 py-0.5 text-emerald-50 hover:bg-emerald-700">
+            採用して保存
+          </button>
+        )}
+      </div>
+      <div className="mt-0.5 text-slate-400">
+        なぜここで: {p.why}
+        <EvidenceChips ids={p.evidence} ctx={ctx} />
+      </div>
+      {p.rejected && <div className="mt-0.5 text-rose-300">採用できません: {p.rejected}</div>}
+    </div>
+  );
+}
+
+/** キーがなくても記録を残せるように、手入力の欄を用意する */
+function ManualEntry({ ctx, onSave }: { ctx: PointContext; onSave: (r: PointRecord) => void }) {
+  const [field, setField] = useState<RecordField>('name');
+  const [value, setValue] = useState('');
+  return (
+    <details className="rounded bg-slate-900/60 px-2 py-1.5 text-[11px]">
+      <summary className="cursor-pointer text-slate-300">手入力で記録する</summary>
+      <div className="mt-1 flex gap-1">
+        <select value={field} onChange={(e) => setField(e.target.value as RecordField)} className="rounded bg-slate-950 px-1 text-slate-300 ring-1 ring-slate-700">
+          {RECORD_FIELDS.map((f) => (
+            <option key={f} value={f}>
+              {RECORD_FIELD_LABEL[f]}
+            </option>
+          ))}
+        </select>
+        <input value={value} onChange={(e) => setValue(e.target.value)} className="min-w-0 flex-1 rounded bg-slate-950 px-2 py-0.5 text-slate-200 ring-1 ring-slate-700" />
+        <button
+          disabled={!value.trim()}
+          onClick={() => {
+            onSave({ world: ctx.world, cell: ctx.cell, gx: ctx.gx, gy: ctx.gy, fields: { [field]: { value: value.trim(), why: '', evidence: [] } }, savedAt: new Date().toISOString() });
+            setValue('');
+          }}
+          className="rounded bg-slate-700 px-2 text-slate-100 hover:bg-slate-600 disabled:opacity-40"
+        >
+          保存
+        </button>
+      </div>
+    </details>
+  );
+}
+

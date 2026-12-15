@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NationTab } from './NationTab';
+import { AiPanel } from './AiPanel';
 import { Flag, Landmark, MapPin } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { getGrid } from '../engine/sphere';
@@ -49,6 +50,7 @@ function PointTab() {
 
   return (
     <div className="space-y-4">
+      <AiPanel />
       <div>
         <h3 className="mb-1 text-xs font-semibold text-slate-300">地点</h3>
         <Row k="緯度 / 経度" v={`${fmtLat(grid.latDeg(i))} ${fmtLon(grid.lonDeg(i))}`} />
@@ -85,9 +87,6 @@ function PointTab() {
       </div>
       <ClimateSection i={i} />
       <ExplainSection i={i} />
-      <div className="rounded border border-dashed border-slate-700 p-3 text-[11px] leading-relaxed text-slate-500">
-        AI 対話（BYOK: OpenAI / Anthropic / Gemini）は Phase 4 で実装予定です。ここに表示している物理数値がシステムプロンプトに自動注入されます。
-      </div>
     </div>
   );
 }

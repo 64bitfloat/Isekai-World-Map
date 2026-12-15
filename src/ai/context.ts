@@ -1,0 +1,190 @@
+// AI 対話に渡す「地点の環境データ」。すべてシミュレーション値から組み立て、項目ごとに根拠 ID（E1, E2, …）を振る。
+// AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
+import type { World } from '../types/world';
+import { getGrid } from '../engine/sphere';
+import { KOPPEN_INFO } from '../engine/climate';
+import { manaLevel } from '../engine/mana';
+import { RESOURCE_INFO, RESOURCE_TYPES, DEPOSIT_THRESHOLD } from '../engine/resources';
+import { regionalTraits } from '../engine/character';
+import { explainCell, nearestOceanKm } from '../engine/explain';
+import { worldKey } from './records';
+import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
+
+export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '因果';
+
+const GROUP_ORDER: EvidenceGroup[] = ['位置', '地形', '気候', '水', 'マナ・魔物', '資源', '人の営み', '交易', '因果'];
+
+export interface Evidence {
+  id: string;
+  group: EvidenceGroup;
+  label: string;
+  value: string;
+}
+
+export interface PointContext {
+  /** worldKey */
+  world: string;
+  cell: number;
+  gx: number;
+  gy: number;
+  /** 歴史の参照年（歴史が未計算なら null） */
+  year: number | null;
+  ocean: boolean;
+  evidence: Evidence[];
+}
+
+/** 渡す出来事の数（新しい順） */
+const EVENTS_PER_POINT = 5;
+const fmtFact = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : Number(v.toPrecision(3)).toString());
+/** 連鎖の各段をつなぐ（段の先頭に付いた → は取る） */
+const chainText = (chain: string[]) => chain.map((x) => x.replace(/^\s*→\s*/, '')).join(' → ');
+const f0 = (v: number) => Math.round(v).toLocaleString('ja-JP');
+const f1 = (v: number) => v.toFixed(1);
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+const pop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : v >= 1e4 ? `${Math.round(v / 1e4)}万人` : `${Math.round(v)}人`);
+
+/** 最寄りの条件を満たすセルまでの距離 [km]（maxCells 以内になければ null） */
+function nearestKm(i: number, pred: (j: number) => boolean, maxCells: number): number | null {
+  const g = getGrid();
+  const x0 = i % g.W, y0 = Math.floor(i / g.W);
+  const cellKm = (Math.PI * 6371) / g.H;
+  let best: number | null = null;
+  for (let dy = -maxCells; dy <= maxCells; dy++) {
+    const y = y0 + dy;
+    if (y < 0 || y >= g.H) continue;
+    const kx = cellKm * Math.cos(g.rowLat[y]);
+    for (let dx = -maxCells; dx <= maxCells; dx++) {
+      const j = y * g.W + ((((x0 + dx) % g.W) + g.W) % g.W);
+      if (!pred(j)) continue;
+      const d = Math.hypot(dx * kx, dy * cellKm);
+      if (best === null || d < best) best = d;
+    }
+  }
+  return best;
+}
+
+export function buildPointContext(world: World, history: History | null, gx: number, gy: number, year: number): PointContext {
+  const g = getGrid();
+  const i = gy * g.W + gx;
+  const ev: Evidence[] = [];
+  const add = (group: EvidenceGroup, label: string, value: string) => ev.push({ id: `E${ev.length + 1}`, group, label, value });
+  const e = world.elevation[i];
+  const ocean = e < 0;
+  const c = world.climate;
+  const h = world.hydrology;
+
+  add('位置', '緯度・経度', `${f1(g.latDeg(i))}°, ${f1(g.lonDeg(i))}°`);
+  add('地形', '標高', `${f0(e)} m`);
+  if (!ocean) add('地形', '最大勾配', `${f0(world.ecology.slope[i])} m/km`);
+  if (world.ice[i] > 0) add('地形', '氷床厚', `${f0(world.ice[i])} m`);
+
+  add('気候', '年平均気温', `${f1(c.temperature[i])} °C`);
+  if (!ocean) {
+    const t = c.temperature[i], a = c.amplitude[i];
+    add('気候', '最暖月 / 最寒月', `${f1(t + a / 2)} / ${f1(t - a / 2)} °C`);
+    add('気候', '年降水量', `${f0(c.precipitation[i])} mm`);
+    add('気候', 'ケッペン気候区分', h.lake[i] ? '湖' : `${KOPPEN_INFO[c.koppen[i]].code}（${KOPPEN_INFO[c.koppen[i]].name}）`);
+    add('気候', '大陸度', c.continentality[i].toFixed(2));
+  }
+
+  if (!ocean) {
+    add('水', '累積流量', `${f0(h.flux[i])} m³/s`);
+    const seg = h.rivers.find((s) => s.cells.includes(i));
+    if (seg) {
+      const sys = h.systems[seg.system];
+      const end = sys.terminal === 'sea' ? '海へ注ぐ' : sys.terminal === 'lake' ? '内陸の湖に注ぐ' : '内陸で消える（塩原・末端湖）';
+      add('水', '大河川', `水系 #${sys.id}（本流 ${sys.length} セル ≈ ${f0(sys.length * (Math.PI * 6371) / g.H)} km、河口流量 ${f0(sys.mouthFlux)} m³/s、${end}）`);
+    }
+    const b = h.basinOf[i];
+    if (b >= 0) {
+      const B = h.basins[b];
+      add('水', '流域の盆地', B.kind === 'overflow' ? '越流する湖の盆地（淡水湖）' : B.kind === 'closed' ? '閉じた盆地（流出のない塩湖）' : '干上がった盆地（塩原）');
+    }
+    add('水', '灌漑', world.ecology.irrigable[i] ? '川の水で灌漑できる' : '灌漑に使える川の水がない');
+    const sea = nearestOceanKm(world, i, 12);
+    add('水', '海までの距離', sea === null ? '約 1,000 km 以上' : `${f0(sea)} km`);
+    const lake = h.lake[i] ? 0 : nearestKm(i, (j) => h.lake[j] === 1, 12);
+    add('水', '湖までの距離', lake === null ? '約 1,000 km 以上' : `${f0(lake)} km`);
+  }
+
+  const idx = world.mana.index[i];
+  const lv = manaLevel(idx);
+  add('マナ・魔物', '体感マナ', `${idx.toFixed(2)}（${lv.name}: ${lv.note}）`);
+  if (world.mana.ley[i] > 0.2) add('マナ・魔物', '地脈（破砕帯）', world.mana.ley[i].toFixed(2));
+  if (!ocean) {
+    const m = world.monsters;
+    add('マナ・魔物', '魔物の脅威', `${m.threat[i].toFixed(2)}（生息密度 ${m.density[i].toFixed(2)}、攻撃性 ${m.aggression[i].toFixed(2)}）`);
+  }
+
+  if (!ocean) {
+    const eco = world.ecology;
+    add('人の営み', '人口収容力', `${f1(eco.capacity[i])} 人/km²（農耕 ${f1(eco.agriculture[i])}・牧畜 ${f1(eco.pastoral[i])}・漁労 ${f1(eco.fishing[i])}）`);
+    add('人の営み', '土壌肥沃度', eco.fertility[i].toFixed(2));
+    const deposits = RESOURCE_TYPES.filter((r) => world.resources[r][i] >= DEPOSIT_THRESHOLD);
+    add('資源', 'この地点の資源', deposits.length ? deposits.map((r) => RESOURCE_INFO[r].name).join('、') : 'なし（採算の取れる鉱床・資源はない）');
+  }
+
+  if (history && !ocean) {
+    const p = history.map.cellProvince[i];
+    if (p >= 0) {
+      const prov = history.map.provinces[p];
+      const snap = snapshotAt(history, year);
+      add('資源', '州の資源', prov.resources.length ? prov.resources.map((r) => RESOURCE_INFO[r].name).join('、') : 'なし');
+      add('人の営み', '州の人口', `${pop(snap.population[p])}（${year}年）`);
+      const owner = snap.owner[p];
+      add('人の営み', '支配する国', owner >= 0 ? polityTitle(history, owner, year) : '無主地（国家の支配外）');
+      const cu = snap.culture[p];
+      add('人の営み', '民族', cu >= 0 ? history.cultures[cu].name : '狩猟採集民');
+      add('人の営み', '言語', cu >= 0 ? `${history.cultures[cu].name}の言葉（語族 #${history.cultures[cu].family}）` : '狩猟採集民の言葉');
+      const re = snap.religion[p];
+      add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰');
+      add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし');
+      const tr = tradeAt(history, year);
+      const s = tr.salt;
+      const st = s.demand[p] > 0 ? `生産 ${f0(s.prod[p])} t/年・需要 ${f0(s.demand[p])} t/年・輸入 ${f0(s.imported[p])} t/年・輸出 ${f0(s.exported[p])} t/年・輸入後の不足 ${f0(s.deficit[p])} t/年` : '人口がなく需要もない';
+      add('資源', '塩の収支（州）', st);
+      const edges = tr.edges.filter((x) => x.a === p || x.b === p);
+      add('交易', '交易路', edges.length ? `通行量 ${pct(tr.traffic[p])}（世界最大 = 100%）、${edges.length} 区間が接続（${edges.some((x) => x.sea) ? '海路を含む' : '陸路のみ'}）` : '交易路が通っていない');
+      add('交易', '州の立地', [prov.coastal ? '海岸' : '内陸', prov.riverMouth ? '大河の河口' : '', prov.lakeCells.length ? '湖岸' : ''].filter(Boolean).join('・'));
+
+      // 歴史の説明（chain / facts）のうち、この州・支配国・民族・宗教に関係するもの
+      if (owner >= 0) add('因果', `国の成り立ち: ${polityTitle(history, owner, year)}`, chainText(history.polities[owner].origin));
+      if (cu >= 0 && history.cultures[cu].chain.length) add('因果', `民族の成り立ち: ${history.cultures[cu].name}`, chainText(history.cultures[cu].chain));
+      if (re >= 0 && history.religions[re].chain.length) add('因果', `宗教の成り立ち: ${history.religions[re].name}`, chainText(history.religions[re].chain));
+      const events = history.events.filter((x) => x.province === p && x.year <= year).slice(-EVENTS_PER_POINT);
+      for (const x of events) {
+        const facts = (x.facts ?? []).slice(0, 4).map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
+        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain) + (facts ? `（計算値: ${facts}）` : ''));
+      }
+    }
+  }
+
+  if (!ocean) {
+    for (const t of regionalTraits(world, i)) add('因果', `地域性: ${t.name}（${t.score.toFixed(2)}）`, chainText(t.chain));
+    // 地域性は上で連鎖ごと渡しているので、成り立ちからは除く
+    for (const x of explainCell(world, i).filter((x) => !x.topic.startsWith('地域性'))) {
+      const main = x.reasons.slice(0, 4).map((r) => `${r.cause} → ${r.effect}`).join(' / ');
+      add('因果', `成り立ち: ${x.topic}（${x.result}）`, main);
+    }
+  }
+
+  // 分野ごとに並べ替えてから、E1 からの連番を振り直す
+  const sorted = ev
+    .map((x, k) => ({ x, k }))
+    .sort((a, b) => GROUP_ORDER.indexOf(a.x.group) - GROUP_ORDER.indexOf(b.x.group) || a.k - b.k)
+    .map(({ x }, k) => ({ ...x, id: `E${k + 1}` }));
+  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, evidence: sorted };
+}
+
+export function contextToText(ctx: PointContext): string {
+  const lines = [`地点 (${ctx.gx}, ${ctx.gy})${ctx.ocean ? ' — 海' : ''}${ctx.year !== null ? ` / 参照年 ${ctx.year}年` : ' / 歴史は未計算'}`];
+  let group = '';
+  for (const e of ctx.evidence) {
+    if (e.group !== group) {
+      group = e.group;
+      lines.push(`【${group}】`);
+    }
+    lines.push(`${e.id} ${e.label}: ${e.value}`);
+  }
+  return lines.join('\n');
+}

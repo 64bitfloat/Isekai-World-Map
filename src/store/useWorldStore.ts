@@ -3,6 +3,7 @@ import { DEFAULT_PARAMS, type World, type WorldParams } from '../types/world';
 import { advanceDeepTime, generateWorld, recalibrateWorld } from '../engine/world';
 import type { LayerId } from '../renderer/mapRenderer';
 import { HISTORY_YEARS, simulateHistory, type History } from '../engine/history';
+import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
 export type PoliticalMode = 'nation' | 'culture' | 'religion';
 
@@ -38,6 +39,10 @@ interface WorldState {
   deepTime: () => void;
   setLayer: (l: LayerId) => void;
   select: (s: Selection | null) => void;
+  /** 地点の記録（セル → 記録）。世界の seed ごとに localStorage へ保存 */
+  records: Record<number, PointRecord>;
+  saveRecord: (r: PointRecord) => void;
+  deleteRecord: (cell: number) => void;
 }
 
 /** UI に描画の機会を与えてから重い処理を走らせる */
@@ -55,6 +60,12 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   year: HISTORY_YEARS,
   polity: null,
   showTrade: true,
+  records: {},
+  saveRecord: (r) => set({ records: saveRecord(r) }),
+  deleteRecord: (cell) => {
+    const w = get().world;
+    if (w) set({ records: deleteRecord(worldKey(w), cell) });
+  },
   setShowTrade: (showTrade) => set({ showTrade }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),
@@ -79,7 +90,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ params, busy: '新しい世界を生成中…' });
     defer(() => {
       const world = generateWorld(params);
-      set({ world, busy: null, selected: null, history: null, polity: null });
+      set({ world, busy: null, selected: null, history: null, polity: null, records: loadRecords(worldKey(world)) });
       if (get().layer === 'political') get().ensureHistory();
     });
   },
@@ -89,7 +100,8 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     if (!world) return;
     set({ busy: '海面水準を再計算中…' });
     defer(() => {
-      set({ world: recalibrateWorld(world, params), busy: null, history: null, polity: null });
+      const w = recalibrateWorld(world, params);
+      set({ world: w, busy: null, history: null, polity: null, records: loadRecords(worldKey(w)) });
       if (get().layer === 'political') get().ensureHistory();
     });
   },
@@ -99,7 +111,8 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     if (!world) return;
     set({ busy: 'プレートを 5,000万年 移動中…' });
     defer(() => {
-      set({ world: advanceDeepTime(world), busy: null, history: null, polity: null });
+      const w = advanceDeepTime(world);
+      set({ world: w, busy: null, history: null, polity: null, records: loadRecords(worldKey(w)) });
       if (get().layer === 'political') get().ensureHistory();
     });
   },
