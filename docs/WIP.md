@@ -6,7 +6,7 @@
 - Phase 1〜2: プレート・標高・気候・河川
 - Phase 3A/3B: 生態・資源・マナ・魔物
 - Phase 3C: 州・3000 年の歴史（国家の成立・戦争・分裂）、交易と帝国、文化（民族）と宗教
-- テスト 369 件すべて通過（`npx vitest run`、レビュー対応後）、`npm run build` 成功
+- テスト 459 件すべて通過（`npx vitest run`、レビュー第 2 ラウンド対応後）、`npm run build` 成功
 
 ## Codex レビュー対応（2026-12-15、docs/codex-review-result.md）
 §1・§2・§4〜§9 は対応済み（テスト: src/engine/__tests__/review.test.ts）。§3（風と海流の診断値）と §10（都市産業と交易）は未対応。
@@ -18,6 +18,9 @@
 - `RiverSystem.terminal`（'sea' | 'lake' | 'sink'）と `basin`。州の `riverMouth` は海への河口だけ（`seaMouths`）
 - 湖のセルは州に属さず、岸の州の `lakeCells` に入る
 - gazetteer.ts の湖の深さ（`filled - elevation`）と塩湖の判定は、上の `basins`（kind === 'closed' が内陸湖）に置き換える
+- 第 2 ラウンド（docs/claude-code-fix-instructions-2.md）で追加: 州の `drains`（州内の全セルの水系）、
+  `ProvinceMap.mouths`（海への河口の帰属）、盆地の `partialCell` / `partialFrac`（内陸湖の部分的な水面）。
+  川や湖の名前を州に結びつけるときはこれらを使う
 
 ## 進行中: 地名と谷（未公開）
 
