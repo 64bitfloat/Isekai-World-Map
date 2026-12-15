@@ -1,7 +1,7 @@
 // 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
 import { ChevronLeft, Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName } from './Timeline';
 
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
@@ -17,6 +17,30 @@ function Chain({ chain }: { chain: string[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+function fmtVal(f: Fact): string {
+  if (!Number.isFinite(f.value)) return '未計算';
+  const v = Math.abs(f.value) >= 1000 ? Math.round(f.value).toLocaleString() : Number.isInteger(f.value) ? String(f.value) : f.value.toFixed(2);
+  return f.unit ? `${v} ${f.unit}` : v;
+}
+
+/** 計算した根拠（保存値から再現できる入力値・比較・閾値） */
+function Facts({ facts }: { facts: Fact[] }) {
+  return (
+    <table className="mt-0.5 w-full text-[10px] leading-snug">
+      <tbody>
+        {facts.map((f, k) => (
+          <tr key={k} className="align-top">
+            <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
+            <td className="pr-1 text-slate-400">{f.label}</td>
+            <td className="whitespace-nowrap pr-1 text-right font-mono text-slate-200">{fmtVal(f)}</td>
+            <td className="text-slate-500">{f.test ?? ''}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -38,7 +62,25 @@ function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean })
           ))}
         </div>
       )}
+      {(e.facts || e.evidence) && <div className="mt-1 text-[10px] text-slate-500">解釈（地理から立てた仮説）</div>}
       <Chain chain={e.chain} />
+      {(e.facts || e.evidence) && (
+        <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
+          <summary className="cursor-pointer text-[10px] text-sky-300">計算した根拠（判定に使った値・閾値）</summary>
+          {e.evidence?.map((m) => (
+            <div key={m.kind} className="mt-1">
+              <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m.kind].name}（重み {m.weight.toFixed(2)}）</div>
+              <Facts facts={m.facts} />
+            </div>
+          ))}
+          {e.facts && (
+            <div className="mt-1">
+              {e.evidence && <div className="text-[10px] text-slate-300">開戦と勝敗</div>}
+              <Facts facts={e.facts} />
+            </div>
+          )}
+        </details>
+      )}
       {e.polities.length > 1 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {e.polities.map((id) => (
@@ -189,6 +231,22 @@ export function NationTab() {
         <div>
           <h4 className="text-xs font-semibold text-slate-300">建国の経緯</h4>
           <Chain chain={p.origin} />
+          {p.kindCandidates.length > 0 && (
+            <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
+              <summary className="cursor-pointer text-[10px] text-sky-300">政体の判定（候補を優先順に評価）</summary>
+              {p.kindCandidates.map((c, k) => {
+                const first = p.kindCandidates.findIndex((x) => x.met);
+                return (
+                  <div key={k} className={`mt-1 ${k > first ? 'opacity-50' : ''}`}>
+                    <div className={`text-[10px] ${k === first ? 'text-amber-200' : 'text-slate-400'}`}>
+                      {k + 1}. {c.label} {k === first ? '← 採用' : c.met ? '（条件は満たすが優先順位が低い）' : ''}
+                    </div>
+                    <Facts facts={c.facts} />
+                  </div>
+                );
+              })}
+            </details>
+          )}
         </div>
         <Composition h={history} snap={snap} id={polity} />
         <div>

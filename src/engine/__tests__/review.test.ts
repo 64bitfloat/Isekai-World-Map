@@ -39,3 +39,56 @@ describe('§1 標高を確定してから気候と流量を計算する', () => 
     }
   });
 });
+
+import { simulateHistory } from '../history';
+
+describe('§9 出来事には計算した根拠を残し、解釈（仮説）と区別する', () => {
+  const seeds = ['isekai', 'a', 'e'];
+  it.each(seeds)('seed=%s: 戦争の根拠は判定を再現する（重みの合計・兵力比・閾値）', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const wars = h.events.filter((e) => e.kind === 'war');
+    expect(wars.length).toBeGreaterThan(20);
+    for (const e of wars) {
+      expect(e.evidence?.length).toBeGreaterThan(0);
+      const sum = e.evidence!.reduce((s, m) => s + m.weight, 0);
+      const score = e.facts!.find((f) => f.label.startsWith('動機の重みの合計'))!;
+      expect(Math.abs(sum - score.value)).toBeLessThan(1e-9);
+      expect(score.value).toBeGreaterThanOrEqual(0.4);
+      expect(e.facts!.find((f) => f.label.startsWith('局地的な兵力比'))!.value).toBeGreaterThanOrEqual(1.1);
+      // 主動機（重み最大）が記録の先頭
+      expect(e.evidence![0].kind).toBe(e.motives![0]);
+      for (const m of e.evidence!) for (const f of m.facts) if (f.met !== undefined && f.test && !f.label.includes('前期比')) expect(f.met).toBe(true);
+    }
+  });
+
+  it.each(seeds)('seed=%s: 「増強」と記録するのは相手の兵力が前期比で増えたときだけ', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    let n = 0;
+    for (const e of h.events.filter((x) => x.kind === 'war')) {
+      const sec = e.evidence!.find((m) => m.kind === 'security');
+      if (!sec) continue;
+      n++;
+      const growth = sec.facts.find((f) => f.label.includes('前期比'))!;
+      const ratio = sec.facts.find((f) => f.label.includes('兵力 / '))!.value;
+      expect(ratio).toBeGreaterThan(0.6);
+      expect(ratio).toBeLessThan(1.6);
+      if (e.motives![0] === 'security') {
+        const says = e.chain.some((c) => c.includes('増'));
+        expect(says).toBe(Number.isFinite(growth.value) && growth.value >= 1.15);
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
+  it.each(seeds)('seed=%s: 政体は候補を優先順に評価し、条件を満たした最初の候補が採用される', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const founded = h.polities.filter((p) => p.parent < 0);
+    expect(founded.length).toBeGreaterThan(10);
+    for (const p of founded) {
+      expect(p.kindCandidates.length).toBe(7);
+      const first = p.kindCandidates.find((c) => c.met)!;
+      expect(first.kind === 'irrigation' ? 'kingdom' : first.kind).toBe(p.kind);
+      for (const c of p.kindCandidates) for (const f of c.facts) if (f.met !== undefined && f.test) expect(c.met || !f.met || c.facts.some((g) => g.met === false)).toBe(true);
+    }
+  });
+});

@@ -44,10 +44,39 @@ export const MOTIVE_INFO: Record<MotiveKind, { name: string }> = {
   irredentism: { name: '同胞の土地の回収（民族統一）' },
 };
 
+/**
+ * 計算した値: 保存値から再現できる判定の根拠（入力値・比較対象・閾値・成否）。
+ * chain（因果の物語）は地理から立てた解釈で、facts が実際に計算した条件。
+ */
+export interface Fact {
+  label: string;
+  value: number;
+  /** 比較の仕方（例: '> 0.3'、'0.6〜1.6'） */
+  test?: string;
+  unit?: string;
+  /** 条件を満たしたか（判定に使わない参考値は undefined） */
+  met?: boolean;
+}
+
+export function fact(label: string, value: number, test?: string, met?: boolean, unit?: string): Fact {
+  return { label, value, test, met, unit };
+}
+
 export interface Motive {
   kind: MotiveKind;
   weight: number;
+  /** 解釈（地理からの仮説） */
   chain: string[];
+  /** 計算した根拠 */
+  facts: Fact[];
+}
+
+/** 政体の候補（優先順）。条件を満たした最初の候補が採用される */
+export interface KindCandidate {
+  kind: PolityKind | 'irrigation';
+  label: string;
+  met: boolean;
+  facts: Fact[];
 }
 
 export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture';
@@ -56,8 +85,12 @@ export interface HistEvent {
   year: number;
   kind: EventKind;
   title: string;
-  /** 原因 → 結果 の連鎖 */
+  /** 原因 → 結果 の連鎖（地理から立てた解釈。数値の根拠は facts） */
   chain: string[];
+  /** 計算した根拠（判定に使った入力値・比較対象・閾値） */
+  facts?: Fact[];
+  /** 戦争: 動機ごとの重みと根拠 */
+  evidence?: { kind: MotiveKind; weight: number; facts: Fact[] }[];
   /** 関係する国（先頭が主体） */
   polities: number[];
   province: number;
@@ -76,8 +109,10 @@ export interface Polity {
   color: [number, number, number];
   founded: number;
   fell: number | null;
-  /** 建国の因果連鎖 */
+  /** 建国の因果連鎖（地理から立てた解釈） */
   origin: string[];
+  /** 政体の候補ごとの判定根拠（優先順） */
+  kindCandidates: KindCandidate[];
   /** 起源の州 */
   originProvince: number;
   /** 分離独立元（なければ -1） */
@@ -183,6 +218,8 @@ const MAX_SPRING_RELIGIONS = 3;
 const RELIGION_SPREAD = 0.06;
 /** 王位継承争いなどの内政危機の発生率（1 ターン = 10 年あたり） */
 const CRISIS_RATE = 0.06;
+/** 「軍備増強」とみなす兵力の前期比 */
+const ARMAMENT_GROWTH = 1.15;
 /** 青銅器時代の終わり・鉄器時代の始まり（年） */
 const BRONZE_END = 1500;
 const IRON_START = 1000;
@@ -352,7 +389,7 @@ function runHistory(world: World): History {
     ]);
   });
 
-  const newPolity = (prov: number, year: number, kind: PolityKind, origin: string[], parent = -1) => {
+  const newPolity = (prov: number, year: number, kind: PolityKind, origin: string[], parent = -1, kindCandidates: KindCandidate[] = []) => {
     const id = polities.length;
     const prng = rng.fork(`polity-${id}`);
     const cul = cultureOf[prov] >= 0 ? cultures[cultureOf[prov]].family : 100 + id;
@@ -365,6 +402,7 @@ function runHistory(world: World): History {
       founded: year,
       fell: null,
       origin,
+      kindCandidates,
       originProvince: prov,
       parent,
     });
@@ -464,6 +502,9 @@ function runHistory(world: World): History {
   };
 
   const record = (e: HistEvent) => events.push(e);
+  // 各国の兵力（前のターン）: 「軍備増強」の判定に使う
+  let lastPower = new Map<number, number>();
+  let prevPower = new Map<number, number>();
 
   // ---- 交易網: 大きな都市どうしを結ぶ最短経路（重力モデル）。経路が集中する州が交易の要衝になる
   const trade: TradeEpoch[] = [];
@@ -606,25 +647,31 @@ function runHistory(world: World): History {
       if (!farming && !p.nomadic) continue;
       // 周囲に既存国家の首都が近ければ、その国に服属する（下の 4 で処理）
       if (p.links.some((l) => owner[l.to] >= 0 && l.barrier < 0.6)) continue;
-      let kind: PolityKind = 'kingdom';
+      // 政体の候補を優先順に評価し、条件を満たした最初のものを採用する（全候補の根拠を残す）
+      const cands: KindCandidate[] = [
+        { kind: 'horde', label: '遊牧（ハン国）', met: p.nomadic, facts: [fact('遊牧適地（草原・乾燥）', p.nomadic ? 1 : 0, '= 1', p.nomadic)] },
+        { kind: 'theocracy', label: '聖地（教国）', met: p.sanctuary > 0.5, facts: [fact('聖地度（マナの泉）', p.sanctuary, '> 0.5', p.sanctuary > 0.5)] },
+        { kind: 'march', label: '魔物の脅威（辺境伯領）', met: p.martial > 0.4 || p.fortress > 0.5, facts: [fact('尚武', p.martial, '> 0.4', p.martial > 0.4), fact('要害', p.fortress, '> 0.5', p.fortress > 0.5), fact('魔物の脅威', p.threat)] },
+        { kind: 'arcane', label: '魔術（魔導国）', met: p.arcane > 0.4, facts: [fact('魔導適性（マナ・魔石）', p.arcane, '> 0.4', p.arcane > 0.4)] },
+        { kind: 'merchant', label: '河口の港（商業共和国）', met: p.coastal && p.riverMouth, facts: [fact('海に面する', p.coastal ? 1 : 0, '= 1', p.coastal), fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, '= 1', p.riverMouth)] },
+        { kind: 'irrigation', label: '灌漑（王国）', met: irrigated[i], facts: [fact('灌漑可能（乾燥地を大河が流れる）', irrigated[i] ? 1 : 0, '= 1', irrigated[i])] },
+        { kind: 'kingdom', label: '農耕（王国）', met: true, facts: [fact('人口', pop[i], `≥ ${STATE_POP}`, pop[i] >= STATE_POP, '人')] },
+      ];
+      const chosen = cands.find((c) => c.met)!;
+      const kind: PolityKind = chosen.kind === 'irrigation' ? 'kingdom' : chosen.kind;
       const origin: string[] = [];
-      if (p.nomadic) {
-        kind = 'horde';
+      if (chosen.kind === 'horde') {
         origin.push('雨が少なく穀物より牧草が育つ草原', '→ 家畜を連れて移動する遊牧民', '→ 騎馬の機動力で部族が連合し、ハン国が生まれる');
-      } else if (p.sanctuary > 0.5) {
-        kind = 'theocracy';
+      } else if (chosen.kind === 'theocracy') {
         origin.push('地脈からマナが噴き出す泉（聖地）', '→ 奇跡と治癒を求める巡礼者が集まる', '→ 神殿の祭司団が富と権威を握り、教国が生まれる');
-      } else if (p.martial > 0.4 || p.fortress > 0.5) {
-        kind = 'march';
+      } else if (chosen.kind === 'march') {
         origin.push(`魔物の脅威 ${pct(p.threat)}（マナ過多で狂暴化）`, '→ 集落を守る城壁と戦士団が不可欠', '→ 最も強い戦士の家系が支配者になり、尚武の辺境伯領が生まれる');
-      } else if (p.arcane > 0.4) {
-        kind = 'arcane';
+      } else if (chosen.kind === 'arcane') {
         origin.push('マナが濃く、魔石が採れる', '→ 魔術の知識が富と力になる', '→ 魔術師の評議会が治める魔導国が生まれる');
-      } else if (p.coastal && p.riverMouth) {
-        kind = 'merchant';
-        origin.push('大河の河口に面した港', '→ 流域の産物と海の交易が集まる', '→ 商人の寡頭制が治める商業共和国が生まれる');
-      } else if (irrigated[i]) {
-        origin.push('大河の水を引く灌漑農業', '→ 用水路の建設と配水の管理に強い統制が必要', `→ 人口 ${fmtPop(pop[i])} を束ねる王権が生まれる（灌漑国家）`);
+      } else if (chosen.kind === 'merchant') {
+        origin.push('海に注ぐ大河の河口に面した港', '→ 流域の産物と海の交易が集まる', '→ 商人の寡頭制が治める商業共和国が生まれる');
+      } else if (chosen.kind === 'irrigation') {
+        origin.push('乾燥地を大河が流れ、灌漑なしでは農耕が難しい', '→ 用水路の建設と配水の管理には強い統制が要る（と考えられる）', `→ 人口 ${fmtPop(pop[i])} を束ねる王権が生まれる`);
       } else {
         origin.push(`収容力の高い農耕地（人口 ${fmtPop(pop[i])}）`, '→ 余剰食糧で専業の戦士・役人・祭司を養える', '→ 首長制から王国へ');
       }
@@ -651,8 +698,8 @@ function runHistory(world: World): History {
           record({ year, kind: 'culture', title: `${cultures[nc].name}の成立（${parent.name}から分化）`, chain, polities: [], province: i });
         }
       }
-      const id = newPolity(i, year, kind, origin);
-      record({ year, kind: 'found', title: `${polities[id].name}の建国`, chain: origin, polities: [id], province: i });
+      const id = newPolity(i, year, kind, origin, -1, cands);
+      record({ year, kind: 'found', title: `${polities[id].name}の建国`, chain: origin, facts: [...chosen.facts, fact('周囲に障壁の低い既存国家', 0, '= 0', true)], polities: [id], province: i });
     }
 
     // ---- 文化の同化と宗教（発生・伝播・国教化）
@@ -763,8 +810,10 @@ function runHistory(world: World): History {
     }
 
     // ---- 5. 戦争: 動機 × 能力 × 機会
+    prevPower = lastPower;
     const power = new Map<number, number>();
     for (const id of alive) power.set(id, powerOf(id, dists.get(id)!, year));
+    lastPower = power;
     // 内政の危機（王位継承争い・反乱）: 毎ターン一定確率で起き、20 年ほど国が割れる
     for (const id of alive) {
       if (crisisUntil[id] < year && trng.next() < CRISIS_RATE) crisisUntil[id] = year + 2 * HISTORY_STEP;
@@ -805,10 +854,10 @@ function runHistory(world: World): History {
           const motives: Motive[] = [];
           const tp = P[t];
           if (famineShare > 0.3 && famineUntil[t] <= year && !polities[a].kind.startsWith('horde')) {
-            motives.push({ kind: 'food', weight: 0.5 + famineShare, chain: [`干ばつで${polities[a].name}の ${pct(famineShare)} の土地が凶作`, '→ 民と兵を養えず、飢饉が起きる', `→ 被害の少ない隣の${regionName(t)}の穀物を求めて侵攻`] });
+            motives.push({ kind: 'food', weight: 0.5 + famineShare, facts: [fact('凶作の州の人口比', famineShare, '> 0.3', true), fact('相手の州は凶作でない', 1, '= 1', true)], chain: [`干ばつで${polities[a].name}の ${pct(famineShare)} の土地が凶作`, '→ 民と兵を養えず、飢饉が起きる', `→ 被害の少ない隣の${regionName(t)}の穀物を求めて侵攻`] });
           }
           if (polities[a].kind === 'horde' && drought[i] > 0.2 && !tp.nomadic) {
-            motives.push({ kind: 'nomad', weight: 0.6 + drought[i], chain: ['干ばつで草原の牧草が枯れる', '→ 家畜が死に、遊牧民は生きるために移動するしかない', `→ 騎馬の機動力で農耕地帯の${regionName(t)}へ南下・略奪`] });
+            motives.push({ kind: 'nomad', weight: 0.6 + drought[i], facts: [fact('国境の州の干ばつ度', drought[i], '> 0.2', true), fact('相手の州は農耕地（遊牧適地でない）', 1, '= 1', true)], chain: ['干ばつで草原の牧草が枯れる', '→ 家畜が死に、遊牧民は生きるために移動するしかない', `→ 騎馬の機動力で農耕地帯の${regionName(t)}へ南下・略奪`] });
           }
           for (const r of strategic[t]) {
             if (hasRes.has(r)) continue;
@@ -816,28 +865,28 @@ function runHistory(world: World): History {
             if ((r === 'tin' || r === 'copper') && year >= BRONZE_END) continue;
             if (r === 'iron' && year < IRON_START) continue;
             const w = r === 'manaCrystal' ? 0.6 : r === 'iron' || r === 'tin' ? 0.5 : r === 'salt' ? 0.4 : 0.3;
-            motives.push({ kind: 'resource', weight: w, chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
+            motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
           }
           if (tp.riverMouth && myBasins.has(tp.basin) && !myProv.includes(t)) {
-            motives.push({ kind: 'rivermouth', weight: 0.7, chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ 河口を${polities[b].name}が押さえ、海への出口と交易に通行税をかけられる`, '→ 流域の出口を奪う'] });
+            motives.push({ kind: 'rivermouth', weight: 0.7, facts: [fact('相手の州に河口', 1, '= 1', true), fact('その水系の流域を自国が領有', 1, '= 1', true)], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ 河口を${polities[b].name}が押さえ、海への出口と交易に通行税をかけられる`, '→ 流域の出口を奪う'] });
           } else if (tp.basin >= 0 && tp.basin === capBasin) {
-            motives.push({ kind: 'basin', weight: 0.35, chain: ['同じ大河の流域は治水・水運で利害が一体', '→ 上流の森林伐採や取水が下流の死活問題になる', '→ 流域を一国にまとめようとする'] });
+            motives.push({ kind: 'basin', weight: 0.35, facts: [fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true)], chain: ['同じ大河の流域は治水・水運で利害が一体', '→ 上流の森林伐採や取水が下流の死活問題になる', '→ 流域を一国にまとめようとする'] });
           }
           if (!hasCoast && tp.coastal) {
-            motives.push({ kind: 'sea', weight: 0.5, chain: [`${polities[a].name}は内陸国で港を持たない`, '→ 交易は隣国の港を通るしかなく、関税と封鎖に弱い', `→ 海に面した${regionName(t)}を求める`] });
+            motives.push({ kind: 'sea', weight: 0.5, facts: [fact('自国の沿岸州の数', 0, '= 0', true), fact('相手の州は沿岸', 1, '= 1', true)], chain: [`${polities[a].name}は内陸国で港を持たない`, '→ 交易は隣国の港を通るしかなく、関税と封鎖に弱い', `→ 海に面した${regionName(t)}を求める`] });
           }
           const relA = stateReligion(a), relB = stateReligion(b);
           if (tp.sanctuary > 0.5 && !hasSanct) {
             const infidel = relA >= 0 && relB !== relA;
-            motives.push({ kind: 'sanctuary', weight: infidel ? 0.6 : 0.45, chain: [
+            motives.push({ kind: 'sanctuary', weight: infidel ? 0.6 : 0.45, facts: [fact('相手の州の聖地度', tp.sanctuary, '> 0.5', true), fact('自国の聖地の数', 0, '= 0', true), fact('国教が異なる（= 1 なら重み 0.6）', infidel ? 1 : 0)], chain: [
               `${regionName(t)}に地脈のマナが噴き出す聖地`,
               '→ 聖地を押さえた者が信仰上の正統性を得る',
               infidel ? `→ ${religions[relA].name}の聖地を異教徒（${relB >= 0 ? religions[relB].name : '祖霊信仰'}）の手から奪還する` : '→ 聖地の「解放・保護」を名目に侵攻',
             ] });
           }
           if (relA >= 0 && relB !== relA && (religions[relA].kind === 'sky' || religions[relA].kind === 'war')) {
-            motives.push({ kind: 'holy', weight: 0.3, chain: [
+            motives.push({ kind: 'holy', weight: 0.3, facts: [fact('国教の教義が聖戦を説く（天空神・武神）', 1, '= 1', true), fact('相手の国教が異なる', 1, '= 1', true)], chain: [
               `${polities[a].name}の国教 ${religions[relA].name}（${RELIGION_KIND[religions[relA].kind]}）は異教徒との戦いを教義に持つ`,
               `→ 隣の${polities[b].name}は${relB >= 0 ? religions[relB].name : '祖霊・精霊信仰'}を奉じる`,
               '→ 聖職者が聖戦を呼びかけ、戦士と寄進が集まる',
@@ -845,7 +894,7 @@ function runHistory(world: World): History {
           }
           const ca = stateCulture(a);
           if (ca >= 0 && cultureOf[t] === ca && stateCulture(b) !== ca) {
-            motives.push({ kind: 'irredentism', weight: 0.35, chain: [
+            motives.push({ kind: 'irredentism', weight: 0.35, facts: [fact('相手の州の民族 = 自国の支配民族', cultureOf[t], `= ${ca}`, true), fact('相手国の支配民族が異なる', 1, '= 1', true)], chain: [
               `${regionName(t)}には${cultures[ca].name}が住むが、${polities[b].name}（${stateCulture(b) >= 0 ? cultures[stateCulture(b)].name : '他民族'}の国）の支配下にある`,
               '→ 言葉と習慣を同じくする同胞の土地',
               '→ 民族の統一を掲げて回収する（現地の住民も呼応しやすい）',
@@ -853,7 +902,7 @@ function runHistory(world: World): History {
           }
           if (traffic[t] > 0.5) {
             const rank = Array.from(traffic).filter((v) => v > traffic[t]).length + 1;
-            motives.push({ kind: 'trade', weight: 0.2 + (traffic[t] - 0.5), chain: [
+            motives.push({ kind: 'trade', weight: 0.2 + (traffic[t] - 0.5), facts: [fact('相手の州の交易量（世界最大 = 1）', traffic[t], '> 0.5', true), fact('交易量の順位', rank)], chain: [
               `${regionName(t)}は交易路の要衝（通行量は世界で ${rank} 番目）`,
               tp.coastal || tp.riverMouth ? '→ 港を通る船から関税・通行税が入る' : '→ 街道を通る隊商から関所の通行税が入る',
               '→ その富で傭兵と艦隊を養い、道路と官僚制で遠くまで統治できる',
@@ -862,7 +911,18 @@ function runHistory(world: World): History {
           }
           const pa = power.get(a)!, pb = power.get(b)!;
           if (l.barrier < 0.15 && l.kind !== 'sea' && pb > pa * 0.6 && pb < pa * 1.6) {
-            motives.push({ kind: 'security', weight: 0.25, chain: [`${polities[a].name}と${polities[b].name}の間は山も川もない平原`, '→ どちらも相手に先に攻められれば守りきれない', '→ 相手の軍備増強を脅威とみなし、先制攻撃に踏み切る'] });
+            // 「軍備増強」と言えるのは前期（10 年前）から相手の兵力が実際に増えたときだけ
+            const prevB = prevPower.get(b);
+            const growth = prevB ? pb / prevB : NaN;
+            const buildup = growth >= ARMAMENT_GROWTH;
+            const facts = [
+              fact('国境の障壁', l.barrier, '< 0.15', true),
+              fact('相手の兵力 / 自国の兵力', pb / pa, '0.6〜1.6', true),
+              fact('相手の兵力の前期比', Number.isFinite(growth) ? growth : NaN, `≥ ${ARMAMENT_GROWTH} なら増強`, Number.isFinite(growth) ? buildup : undefined),
+            ];
+            motives.push({ kind: 'security', weight: buildup ? 0.35 : 0.25, facts, chain: buildup
+              ? [`${polities[a].name}と${polities[b].name}の間は障壁の小さい国境（山も川もない）`, `→ ${polities[b].name}の兵力が 10 年前の ${growth.toFixed(2)} 倍に増えた`, '→ 先に攻められれば守りきれないため、増強を脅威とみなして先制攻撃に踏み切る']
+              : [`${polities[a].name}と${polities[b].name}の間は障壁が小さく、戦力が拮抗（兵力比 ${(pb / pa).toFixed(2)}）`, '→ どちらも先に攻められれば守りきれない（安全保障のジレンマ）', '→ 先制攻撃の誘因がある'] });
           }
           if (motives.length === 0) continue;
           const score = motives.reduce((s, m) => s + m.weight, 0);
@@ -906,11 +966,13 @@ function runHistory(world: World): History {
       // 同じ信仰の国どうしは教会・神殿が調停し、戦争は起きにくい
       const sameFaith = stateReligion(a) >= 0 && stateReligion(a) === stateReligion(b);
       const pStart = Math.min(0.9, 0.75 * best.score) * smoothstep(1.1, 1.9, ratio) * (sameFaith ? 0.55 : 1);
-      if (trng.next() > pStart) continue;
+      const rollStart = trng.next();
+      if (rollStart > pStart) continue;
 
       // 戦争の結果
       const pWin = ratio * ratio / (1 + ratio * ratio);
-      const win = trng.next() < pWin;
+      const rollWin = trng.next();
+      const win = rollWin < pWin;
       atWarUntil[a] = year + HISTORY_STEP;
       atWarUntil[b] = year + HISTORY_STEP;
       const taken: number[] = [];
@@ -947,6 +1009,16 @@ function runHistory(world: World): History {
       record({
         year, kind: 'war', title: `${polities[a].name}・${polities[b].name}戦争（${MOTIVE_INFO[motives[0].kind].name}）`,
         chain, polities: [a, b, ...allies], province: t, motives: motives.map((m) => m.kind), success: win,
+        evidence: motives.map((m) => ({ kind: m.kind, weight: m.weight, facts: m.facts })),
+        facts: [
+          fact('動機の重みの合計', best.score, '≥ 0.4', true),
+          fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '≥ 1.1', true),
+          fact('加勢した国の数', allies.length),
+          fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0),
+          fact('相手は王位継承の危機', crisisUntil[b] >= year ? 1 : 0),
+          fact('開戦確率', pStart, `乱数 ${rollStart.toFixed(3)} ≤ 確率で開戦`, true),
+          fact('攻撃側の勝利確率', pWin, `乱数 ${rollWin.toFixed(3)} < 確率で勝利`, win),
+        ],
       });
       // 首都を失った国は遷都、領土がなくなれば滅亡
       if (owner[capital[b]] !== b) {
@@ -995,7 +1067,14 @@ function runHistory(world: World): History {
         // 遠い州のうち、新首都に近いものが合流
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) owner[i] = nid;
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) owner[l.to] = nid;
-        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core });
+        const dd = Number.isFinite(d) ? d! : Infinity;
+        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core, facts: [
+          fact('首都からの距離', dd, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
+          fact('統治の到達範囲', rp, undefined, undefined, '日'),
+          fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0),
+          fact('州の人口', pop[core], `> ${Math.round(STATE_POP * 0.8)}`, true, '人'),
+          fact('国の州数', mine.length, '≥ 6', true),
+        ] });
       }
     }
 
