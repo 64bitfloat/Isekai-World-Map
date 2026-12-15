@@ -61,7 +61,7 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
     }
   });
 
-  it.each(seeds)('seed=%s: 「増強」と記録するのは相手の兵力が前期比で増えたときだけ', (seed) => {
+  it.each(seeds)('seed=%s: 「伸長」と記録するのは相手の総合軍事力が前期比で伸びたときだけ（「軍備増強」とは呼ばない）', (seed) => {
     const h = simulateHistory(reviewWorld(seed));
     let n = 0;
     for (const e of h.events.filter((x) => x.kind === 'war')) {
@@ -69,15 +69,51 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
       if (!sec) continue;
       n++;
       const growth = sec.facts.find((f) => f.label.includes('前期比'))!;
-      const ratio = sec.facts.find((f) => f.label.includes('兵力 / '))!.value;
+      const ratio = sec.facts.find((f) => f.label.includes('総合軍事力 / '))!.value;
       expect(ratio).toBeGreaterThan(0.6);
       expect(ratio).toBeLessThan(1.6);
       if (e.motives![0] === 'security') {
-        const says = e.chain.some((c) => c.includes('増'));
+        expect(e.chain.some((c) => c.includes('軍備増強'))).toBe(false);
+        const says = e.chain.some((c) => c.includes('伸び'));
         expect(says).toBe(Number.isFinite(growth.value) && growth.value >= 1.15);
       }
     }
     expect(n).toBeGreaterThan(0);
+  });
+
+  it.each(seeds)('seed=%s: 開戦・勝敗の乱数を丸めずに保存し、確率との比較で結果を厳密に再現できる', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const val = (e: { facts?: { label: string; value: number }[] }, l: string) => e.facts!.find((f) => f.label.startsWith(l))!.value;
+    let n = 0;
+    for (const e of h.events.filter((x) => x.kind === 'war')) {
+      const pStart = val(e, '開戦確率'), rollStart = val(e, '開戦の乱数');
+      const pWin = val(e, '攻撃側の勝利確率'), rollWin = val(e, '勝敗の乱数');
+      expect(rollStart <= pStart).toBe(true);
+      const win = e.facts!.find((f) => f.label.startsWith('勝敗の乱数'))!.met;
+      expect(rollWin < pWin).toBe(win);
+      // 丸めた値ではない（小数 3 桁で表せない値が残っている）
+      if (Math.round(rollWin * 1000) / 1000 !== rollWin) n++;
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
+  it.each(seeds)('seed=%s: 独立国の政体は分離元からの継承として根拠を残す', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const split = h.polities.filter((p) => p.parent >= 0);
+    expect(split.length).toBeGreaterThan(0);
+    for (const p of split) {
+      expect(p.kindCandidates.length).toBeGreaterThan(0);
+      expect(p.kindCandidates.find((c) => c.met)!.kind).toBe(p.kind);
+    }
+  });
+
+  it.each(seeds)('seed=%s: 計算していない具体的な出来事を断定しない', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    const texts = [...h.events.flatMap((e) => e.chain), ...h.polities.flatMap((p) => p.origin), ...h.religions.flatMap((r) => r.chain)];
+    for (const t of texts) {
+      for (const w of ['重税', '差別', '貴族として存続', '軍備増強', '対立の末']) expect(t.includes(w)).toBe(false);
+      if (t.includes('病が癒え')) expect(t).toContain('推測');
+    }
   });
 
   it.each(seeds)('seed=%s: 政体は候補を優先順に評価し、条件を満たした最初の候補が採用される', (seed) => {
