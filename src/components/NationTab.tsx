@@ -22,7 +22,8 @@ function Chain({ chain }: { chain: string[] }) {
 
 function fmtVal(f: Fact): string {
   if (!Number.isFinite(f.value)) return '未計算';
-  const v = Math.abs(f.value) >= 1000 ? Math.round(f.value).toLocaleString() : Number.isInteger(f.value) ? String(f.value) : f.value.toFixed(2);
+  const a = Math.abs(f.value);
+  const v = a >= 1000 ? Math.round(f.value).toLocaleString() : Number.isInteger(f.value) ? String(f.value) : a < 0.01 ? f.value.toPrecision(3) : f.value.toFixed(2);
   return f.unit ? `${v} ${f.unit}` : v;
 }
 
