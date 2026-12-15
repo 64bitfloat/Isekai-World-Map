@@ -393,6 +393,43 @@ describe('§4 海の深さを海棚・深海平原・海溝ごとに較正し、
     expect(r.waterVolume).toBeGreaterThan(0);
     expect(r.waterVolume).not.toBeCloseTo(w0.waterVolume, 0);
   });
+
+  it('地史を進めた後に気温・水分量・マナ量を変えても、海面・高度換算・海水の体積は変わらない', () => {
+    const deep = advanceDeepTime(advanceDeepTime(reviewWorld('isekai')));
+    expect(deep.calibMode).toBe('volume');
+    for (const change of [{ globalTemperature: 22 }, { moisture: 1.4 }, { manaOutput: 2 }]) {
+      const r = recalibrateWorld(deep, change);
+      expect(r.calibMode).toBe('volume');
+      expect(r.seaLevel).toBe(deep.seaLevel);
+      expect(r.waterVolume).toBe(deep.waterVolume);
+      expect(r.relief).toEqual(deep.relief);
+      expect(r.heightScale).toEqual(deep.heightScale);
+      for (let i = 0; i < r.heightNorm.length; i += 37) expect(r.heightNorm[i]).toBe(deep.heightNorm[i]);
+    }
+    // 気温を変えれば氷床と気候は変わる
+    const warm = recalibrateWorld(deep, { globalTemperature: 22 });
+    expect(warm.iceLatitude).not.toBe(deep.iceLatitude);
+  });
+
+  it('地史モードで海の広さを指定すると、高度換算は地史の値のまま、海面と保存量だけが変わる', () => {
+    const deep = advanceDeepTime(reviewWorld('isekai'));
+    const r = recalibrateWorld(deep, { oceanFraction: 0.6 });
+    expect(r.calibMode).toBe('volume');
+    expect(r.relief).toEqual(deep.relief);
+    expect(r.heightScale).toEqual(deep.heightScale);
+    expect(r.waterVolume).toBeLessThan(deep.waterVolume);
+    // その後の地史は新しい保存量で進む
+    const next = advanceDeepTime(r);
+    expect(Math.abs(next.waterVolume - r.waterVolume) / r.waterVolume).toBeLessThan(1e-9);
+  });
+
+  it('生成モードで気温だけを変えても、海面と高度換算は変わらない', () => {
+    const w0 = reviewWorld('isekai');
+    const r = recalibrateWorld(w0, { globalTemperature: 20 });
+    expect(r.calibMode).toBe('quantile');
+    expect(r.seaLevel).toBe(w0.seaLevel);
+    expect(r.relief).toEqual(w0.relief);
+  });
 });
 
 import { ConvergentRole } from '../plates';

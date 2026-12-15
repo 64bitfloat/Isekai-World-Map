@@ -103,6 +103,8 @@ export interface World {
   params: WorldParams;
   /** 生成からの経過時間 [Myr] */
   ageMyr: number;
+  /** 海面・高度換算の決め方: 'quantile'（生成時: 全球の分位点）/ 'volume'（地史を進めた後: 海水の体積を保存） */
+  calibMode: 'quantile' | 'volume';
   plates: Plate[];
   plateId: Int16Array;
   /** 大陸地殻率 0..1（プレートと共に移流） */

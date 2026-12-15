@@ -58,6 +58,7 @@ export function generateWorld(input: Partial<WorldParams> = {}): World {
     height: grid.H,
     params,
     ageMyr: 0,
+    calibMode: 'quantile',
     plates,
     plateId,
     crust,
@@ -139,8 +140,15 @@ function composeHeight(world: World, noise: Noise3D, fixedScale = false): void {
  *   海の広さ・陸の高さは造山と海盆の変化の結果として変わる
  */
 function calibrate(world: World, mode: 'quantile' | 'volume' = 'quantile'): void {
+  calibrateTerrain(world, mode);
+  computeDerived(world);
+}
+
+/** 海面・高度換算・高度の正規化を決める */
+function calibrateTerrain(world: World, mode: 'quantile' | 'volume'): void {
   const grid = getGrid();
   const p = world.params;
+  world.calibMode = mode;
   const solve = (h: Float32Array) =>
     mode === 'volume' ? seaLevelForVolume(h, grid.area, world.relief, world.waterVolume) : calibrateSeaLevel(h, grid.area, p.oceanFraction);
   // 閉塞窪地の埋め立てと海面の決定を交互に反復して収束させる
@@ -157,6 +165,12 @@ function calibrate(world: World, mode: 'quantile' | 'volume' = 'quantile'): void
     world.relief = calibrateRelief(world.heightNorm, grid.area, world.seaLevel);
     world.waterVolume = oceanVolume(world.heightNorm, grid.area, world.seaLevel, world.relief);
   }
+}
+
+/** 標高と、それに依存するすべて（氷床・気候・水文・生態・資源・マナ・魔物）を計算する */
+function computeDerived(world: World): void {
+  const grid = getGrid();
+  const p = world.params;
   world.iceLatitude = iceLatitudeFor(p.globalTemperature);
   world.ice = computeIce(grid, world.heightNorm, world.seaLevel, world.iceLatitude);
   const e = new Float32Array(grid.N);
@@ -180,7 +194,27 @@ function calibrate(world: World, mode: 'quantile' | 'volume' = 'quantile'): void
 /** 海面水準・気温など「地形を作り直さない」パラメータ変更（ディープタイム状態を保持） */
 export function recalibrateWorld(world: World, params: Partial<WorldParams>): World {
   const next: World = { ...world, params: { ...world.params, ...params } };
-  calibrate(next);
+  const grid = getGrid();
+  if (next.params.oceanFraction !== world.params.oceanFraction) {
+    if (world.calibMode === 'volume') {
+      // 地史モードで海の広さを指定した: 高度換算と高度の正規化は地史の値のまま、海面だけを決め直し、
+      // そのときの海水の体積を新しい保存量とする
+      let h = world.heightRaw;
+      let hs = calibrateSeaLevel(h, grid.area, next.params.oceanFraction);
+      for (let it = 0; it < 4; it++) {
+        h = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
+        hs = calibrateSeaLevel(h, grid.area, next.params.oceanFraction);
+      }
+      next.heightNorm = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
+      next.seaLevel = hs;
+      next.waterVolume = oceanVolume(next.heightNorm, grid.area, hs, world.relief);
+      next.calibMode = 'volume';
+    } else {
+      calibrateTerrain(next, 'quantile');
+    }
+  }
+  // 気温・水分量・マナ量などの変更では、海面・高度換算・海水の体積は変えない（地史の状態を保つ）
+  computeDerived(next);
   return next;
 }
 
