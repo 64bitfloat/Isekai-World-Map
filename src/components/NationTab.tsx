@@ -5,6 +5,7 @@ import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type F
 import { eraName } from './Timeline';
 import { explainWealth } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
+import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, type PolityTier } from '../engine/mapStatus';
 
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -268,6 +269,13 @@ export function NationTab() {
   }
 
   const recent = history.events.filter((e) => e.year <= year && e.kind !== 'agriculture').slice(-12).reverse();
+  const tiers = polityTiers(history, year);
+  const k = majorCount(list.length);
+  const TIER_NOTE: Record<PolityTier, string> = {
+    major: `人口か州の数が上位 ${k} 位以内（国の数の 1 割、最低 5・最大 12）`,
+    middle: '主要国でも小国でもない国',
+    minor: `主要国でなく、州が ${MINOR_PROVINCES} 以下`,
+  };
   return (
     <div className="space-y-3">
       <div className="text-[11px] text-slate-400">
@@ -275,18 +283,29 @@ export function NationTab() {
       </div>
       {mode !== 'nation' && <GroupList h={history} snap={snap} mode={mode} />}
       <div className={`max-h-72 space-y-0.5 overflow-y-auto pr-1 ${mode !== 'nation' ? 'hidden' : ''}`}>
-        {list.map((x) => (
-          <button
-            key={x.id}
-            type="button"
-            onClick={() => selectPolity(x.id)}
-            className="flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-xs text-slate-200 hover:bg-slate-800"
-          >
-            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
-            <span className="truncate">{polityTitle(history, x.id, year)}</span>
-            <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{x.provinces}州 {fmtPop(x.population)} 富{(snap.wealth[x.id] ?? 0).toFixed(1)}</span>
-          </button>
-        ))}
+        {(['major', 'middle', 'minor'] as PolityTier[]).map((tier) => {
+          const rows = list.filter((x) => tiers.get(x.id) === tier);
+          if (rows.length === 0) return null;
+          return (
+            <div key={tier}>
+              <div className="sticky top-0 bg-slate-900/95 px-1 pt-1 text-[10px] text-slate-400" title={TIER_NOTE[tier]}>
+                {TIER_NAME[tier]}（{rows.length}）
+              </div>
+              {rows.map((x) => (
+                <button
+                  key={x.id}
+                  type="button"
+                  onClick={() => selectPolity(x.id)}
+                  className={`flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left hover:bg-slate-800 ${tier === 'major' ? 'text-xs font-semibold text-amber-100' : tier === 'minor' ? 'text-[11px] text-slate-400' : 'text-xs text-slate-200'}`}
+                >
+                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
+                  <span className="truncate">{polityTitle(history, x.id, year)}</span>
+                  <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">{x.provinces}州 {fmtPop(x.population)} 富{(snap.wealth[x.id] ?? 0).toFixed(1)}</span>
+                </button>
+              ))}
+            </div>
+          );
+        })}
       </div>
       <div>
         <h4 className="mb-1 text-xs font-semibold text-slate-300">最近の出来事</h4>
@@ -337,6 +356,11 @@ function TraitsSection({ h, id, year }: { h: History; id: number; year: number }
   return (
     <div>
       <h4 className="text-xs font-semibold text-slate-300">国の特色（計算値による分類）</h4>
+      <details className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5" open>
+        <summary className="cursor-pointer text-[11px] text-slate-400">なぜこの特色か（解釈。根拠は下の計算値と各項目）</summary>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-200">{t.story.join('')}</p>
+        <Facts facts={t.geography.facts} />
+      </details>
       {rows.map(([k, v, facts, chain]) => (
         <details key={k} className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5">
           <summary className="cursor-pointer text-[11px]">

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
+import { BLANK_INFO, blankCounts, polityTiers, type BlankKind } from '../engine/mapStatus';
 
 export function eraName(year: number): string {
   return year < 1000 ? '青銅器時代' : year < 1500 ? '青銅器・鉄器の移行期' : year < 2400 ? '鉄器時代' : '中世後期';
@@ -35,6 +36,8 @@ export function Timeline() {
     () => (history ? history.events.filter((e) => e.kind === 'war' || e.kind === 'secession' || e.kind === 'fall' || e.kind === 'annex') : []),
     [history],
   );
+  const blank = useMemo(() => (history ? blankCounts(history, year) : null), [history, year]);
+  const majors = useMemo(() => (history ? [...polityTiers(history, year).values()].filter((t) => t === 'major').length : 0), [history, year]);
   if (!history) return null;
   const states = politiesAt(history, year).length;
 
@@ -70,8 +73,29 @@ export function Timeline() {
           <input type="checkbox" checked={showTrade} onChange={(e) => setShowTrade(e.target.checked)} className="accent-amber-400" />
           交易路
         </label>
-        <span className="text-slate-400">国家 {states}</span>
+        <span className="text-slate-400">国家 {states}（主要国 {majors}）</span>
       </div>
+      {mode === 'nation' && blank && (
+        <div className="mb-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] text-slate-400">
+          <span>国に属さない土地:</span>
+          {(['stateless', 'pending', 'forager', 'empty'] as BlankKind[]).map((k) => (
+            <span key={k} className="flex items-center gap-1" title={BLANK_INFO[k].note}>
+              <span
+                className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-500"
+                style={{
+                  background:
+                    k === 'empty'
+                      ? 'transparent'
+                      : k === 'pending'
+                        ? `radial-gradient(rgb(${BLANK_INFO[k].color.join(',')}) 35%, transparent 40%) 0 0 / 4px 4px`
+                        : `repeating-linear-gradient(${k === 'stateless' ? '-45deg' : '45deg'}, rgb(${BLANK_INFO[k].color.join(',')}) 0 1px, transparent 1px 4px)`,
+                }}
+              />
+              {BLANK_INFO[k].name} {blank[k].provinces}州
+            </span>
+          ))}
+        </div>
+      )}
       <div className="relative">
         <div className="pointer-events-none absolute inset-x-0 -top-0.5 h-1.5">
           {ticks.map((e, k) => (

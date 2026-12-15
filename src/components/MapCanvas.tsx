@@ -30,6 +30,7 @@ import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
 import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
 import { politicalCanvas, polityLabels, provincePixel } from '../renderer/politicalRenderer';
+import { polityTiers } from '../engine/mapStatus';
 import { Timeline } from './Timeline';
 
 interface Hover {
@@ -526,13 +527,17 @@ export function MapCanvas() {
       const placed: [number, number, number, number][] = [];
       const mode = modeRef.current;
       const labels = polityLabels(hist, yr, mode);
+      // 主要国は大きく太く、小国は拡大したときだけ細く小さく描く。主要国を先に置いて重なりで負けないようにする
+      const tiers = mode === 'nation' ? polityTiers(hist, yr) : null;
+      if (tiers) labels.sort((a, b) => (tiers.get(a.id) === 'major' ? 0 : 1) - (tiers.get(b.id) === 'major' ? 0 : 1) || b.provinces - a.provinces);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       for (const L of labels) {
-        const size = Math.min(mode === 'nation' ? 34 : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5);
-        if (size < 10 || (L.provinces < 3 && size < 13)) continue;
+        const tier = tiers?.get(L.id);
+        const size = Math.min(mode === 'nation' ? (tier === 'major' ? 40 : 30) : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5 * (tier === 'major' ? 1.2 : tier === 'minor' ? 0.85 : 1));
+        if (size < 10 || (L.provinces < 3 && size < 13) || (tier === 'minor' && k < 1.3)) continue;
         const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
-        ctx.font = `600 ${size.toFixed(1)}px "Yu Mincho", "Hiragino Mincho ProN", serif`;
+        ctx.font = `${tier === 'major' ? 800 : tier === 'minor' ? 400 : 600} ${size.toFixed(1)}px "Yu Mincho", "Hiragino Mincho ProN", serif`;
         const tw2 = ctx.measureText(title).width;
         for (const x0 of tiles) {
           const sx = x0 + L.x * k;
@@ -544,7 +549,7 @@ export function MapCanvas() {
           ctx.lineWidth = Math.max(2, size / 6);
           ctx.strokeStyle = 'rgba(245,235,210,0.85)';
           ctx.strokeText(title, sx, sy);
-          ctx.fillStyle = mode === 'nation' && polityRef.current === L.id ? '#7a1010' : mode === 'religion' ? 'rgba(30,20,70,0.92)' : 'rgba(40,28,20,0.92)';
+          ctx.fillStyle = mode === 'nation' && polityRef.current === L.id ? '#7a1010' : mode === 'religion' ? 'rgba(30,20,70,0.92)' : tier === 'minor' ? 'rgba(70,55,45,0.75)' : 'rgba(40,28,20,0.92)';
           ctx.fillText(title, sx, sy);
         }
       }

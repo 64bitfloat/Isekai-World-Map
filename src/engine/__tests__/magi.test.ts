@@ -1,7 +1,7 @@
 // 魔石の産業利用: 魔石の在庫と魔導適性が生産性と交易収入に寄与し、鉱山が枯渇すると衰退する
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { CRYSTAL_DEMAND, HISTORY_YEARS, MAGI_TRADE, MIL_BONUS, MIL_DEMAND, allocateCrystal, simulateHistory, snapshotAt } from '../history';
+import { CRYSTAL_DEMAND, HISTORY_YEARS, KIND_EFFECT, MAGI_TRADE, MIL_BONUS, MIL_DEMAND, allocateCrystal, simulateHistory, snapshotAt } from '../history';
 import { explainWealth } from '../wealth';
 import { nationTraits } from '../nationTraits';
 import { buildPointContext } from '../../ai/context';
@@ -37,13 +37,13 @@ describe('魔石の産業利用', () => {
     }
   });
 
-  it('魔導産業の富は稼働度と市場への近さ（交易の通行量）に比例する', () => {
+  it('魔導産業の富は稼働度と市場への近さ（交易の通行量）に比例する（魔導国は政体の係数を掛ける）', () => {
     const last = snapshotAt(base, HISTORY_YEARS);
     const tr = base.trade.filter((t) => t.year <= HISTORY_YEARS).at(-1)!;
     const byPolity = new Map<number, number>();
     for (let i = 0; i < last.owner.length; i++) {
       const o = last.owner[i];
-      if (o >= 0) byPolity.set(o, (byPolity.get(o) ?? 0) + MAGI_TRADE * last.magi[i] * (0.3 + 0.7 * tr.traffic[i]));
+      if (o >= 0) byPolity.set(o, (byPolity.get(o) ?? 0) + MAGI_TRADE * KIND_EFFECT[base.polities[o].kind].magi * last.magi[i] * (0.3 + 0.7 * tr.traffic[i]));
     }
     for (const [o, v] of byPolity) expect(last.magiWealth[o]).toBeCloseTo(v, 4);
   });

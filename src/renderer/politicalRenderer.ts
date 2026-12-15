@@ -6,6 +6,7 @@ import { snapshotAt, type History } from '../engine/history';
 import { Noise3D } from '../engine/noise';
 import { Rng } from '../engine/random';
 import { buildTerrain, RENDER_H, RENDER_W } from './mapRenderer';
+import { BLANK_INFO, blankStatus, type BlankKind } from '../engine/mapStatus';
 
 const pixelCache = new WeakMap<World, Int32Array>();
 
@@ -78,6 +79,11 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
   const img = new ImageData(W, H);
   const d = img.data;
   const stateAt = (p: number) => (pp[p] < 0 ? -2 : owner[pp[p]]);
+  // 国家表示では、国に属さない土地を内訳（無主・服属待ち・農耕未到達）で塗り分ける
+  const blank: (BlankKind | null)[] | null = mode === 'nation' ? blankStatus(h, year) : null;
+  /** 空白地帯の模様: 無主 = 右上がりの斜線、服属待ち = 点、農耕未到達 = 右下がりの斜線（無人は塗らない） */
+  const blankPattern = (k: BlankKind, x: number, y: number) =>
+    k === 'stateless' ? (x + y) % 7 === 0 : k === 'pending' ? x % 5 === 0 && y % 5 === 0 : k === 'forager' ? ((x - y) % 9 + 9) % 9 === 0 : false;
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const p = y * W + x;
@@ -105,6 +111,13 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
         }
       } else if (border) {
         d[o] = 60; d[o + 1] = 45; d[o + 2] = 35; d[o + 3] = 120;
+      } else if (blank) {
+        const k = blank[prov];
+        if (k && k !== 'empty') {
+          const c = BLANK_INFO[k].color;
+          const on = blankPattern(k, x, y);
+          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = on ? 200 : 28;
+        }
       }
     }
   }

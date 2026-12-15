@@ -31,13 +31,16 @@ export function emptyResources(N: number): ResourceField {
   return Object.fromEntries(RESOURCE_TYPES.map((k) => [k, new Float32Array(N)])) as ResourceField;
 }
 
-/** 結晶化量の上位を魔石鉱床とする（Phase 3B, マナ計算後に呼ぶ） */
+/**
+ * 魔石鉱床の豊度の基準となる結晶化量（面積あたり、マナの単位）。
+ * 噴出量 ×1 の 6 シード（isekai, alpha, nova, pc, gaia, terra）で、陸の結晶化量の 90 パーセンタイルは 0.017〜0.038（平均 0.026）。
+ * その付近の値に固定する。世界ごとの順位で正規化しないので、噴出量を変えれば鉱床の数も変わる
+ */
+export const CRYSTAL_DEPOSIT_REF = 0.025;
+
+/** 結晶化量の絶対量から魔石鉱床の豊度を決める（Phase 3B, マナ計算後に呼ぶ）。基準の 1.5 倍で豊度 1 */
 export function applyManaCrystals(world: World, res: ResourceField, crystal: Float32Array): void {
-  const vals: number[] = [];
-  for (let i = 0; i < crystal.length; i++) if (world.elevation[i] >= 0 && crystal[i] > 0) vals.push(crystal[i]);
-  vals.sort((a, b) => a - b);
-  const ref = vals.length ? vals[Math.floor(vals.length * 0.9)] : 1;
-  for (let i = 0; i < crystal.length; i++) res.manaCrystal[i] = world.elevation[i] >= 0 ? smoothstep(0, ref * 1.5, crystal[i]) : 0;
+  for (let i = 0; i < crystal.length; i++) res.manaCrystal[i] = world.elevation[i] >= 0 ? smoothstep(0, CRYSTAL_DEPOSIT_REF * 1.5, crystal[i]) : 0;
 }
 
 export function computeResources(world: World, eco: EcologyField): ResourceField {

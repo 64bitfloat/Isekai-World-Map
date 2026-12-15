@@ -103,6 +103,29 @@ export interface HistEvent {
 
 export type PolityKind = 'kingdom' | 'theocracy' | 'march' | 'horde' | 'merchant' | 'arcane';
 
+/**
+ * 政体ごとの力学係数（第 3 ラウンド §3）。値はすべて仮置きで、根拠は成り立ちの条件とそのコスト。
+ * - 辺境伯領: 魔物に備えた城壁と常備の戦士団を防衛に使える（防衛力 × (1 + defense × 防衛する州の尚武)）。
+ *   戦士団を養う負担と、魔物の出る街道 → 交易の富 × trade
+ * - 商業共和国: 港の商人組合が関税と仲介を握る（沿岸・河口の州の交易の富 × portTrade）。
+ *   市民は兵役より傭兵を雇う → 徴兵 × levy（富による戦力の上乗せは全政体共通）
+ * - 魔導国: 学院が魔道具の技術を集める（魔導産業の富 × magi）。評議会は常備軍を小さく保つ → 徴兵 × levy
+ * 王国・教国・ハン国は 1（教国は宗教の伝播、ハン国は遊牧と略奪の別の処理を持つ）
+ */
+export interface KindEffect { levy: number; defense: number; trade: number; portTrade: number; magi: number }
+export const KIND_EFFECT: Record<PolityKind, KindEffect> = {
+  kingdom: { levy: 1, defense: 0, trade: 1, portTrade: 1, magi: 1 },
+  theocracy: { levy: 1, defense: 0, trade: 1, portTrade: 1, magi: 1 },
+  horde: { levy: 1, defense: 0, trade: 1, portTrade: 1, magi: 1 },
+  march: { levy: 1, defense: 0.6, trade: 0.85, portTrade: 1, magi: 1 },
+  merchant: { levy: 0.8, defense: 0, trade: 1, portTrade: 1.3, magi: 1 },
+  arcane: { levy: 0.85, defense: 0, trade: 1, portTrade: 1, magi: 1.3 },
+};
+/** 辺境伯領の判定: 尚武・要害が、世界の定住地の平均（収容力加重）をこれだけ上回る */
+export const MARCH_MARGIN = { martial: 0.4, fortress: 0.5 };
+/** 魔導国の判定: 魔導適性が、世界の定住地の平均（収容力加重）をこれだけ上回る */
+export const ARCANE_MARGIN = 0.4;
+
 export interface Polity {
   id: number;
   name: string;
@@ -229,7 +252,7 @@ export interface History {
 
 // ------------------------------------------------------------------ 定数
 /** 国家形成に必要な人口（首長制 → 国家: 専業の支配層・兵を養える余剰） */
-const STATE_POP = 150_000;
+export const STATE_POP = 150_000;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -383,6 +406,17 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
   const map = buildProvinces(world);
   const P = map.provinces;
   const n = P.length;
+  // 辺境伯領の閾値をマナの水準に合わせる: 魔物がどこにでもいる世界では、尚武は「普通」で、辺境の印にならない
+  const capSum = P.reduce((s, p) => s + Math.max(0, p.capacity), 0) || 1;
+  const martialBase = P.reduce((s, p) => s + Math.max(0, p.capacity) * p.martial, 0) / capSum;
+  const fortressBase = P.reduce((s, p) => s + Math.max(0, p.capacity) * p.fortress, 0) / capSum;
+  const marchMartial = MARCH_MARGIN.martial + martialBase;
+  const marchFortress = MARCH_MARGIN.fortress + fortressBase;
+  // 魔導国も同じ: 魔術がどこでも使われる世界では、魔術師の評議会が治めるのは魔導適性が際立つ土地だけ
+  const arcaneBase = P.reduce((s, p) => s + Math.max(0, p.capacity) * p.arcane, 0) / capSum;
+  const arcaneMin = ARCANE_MARGIN + arcaneBase;
+  const effectOf = (id: number) => KIND_EFFECT[polities[id].kind];
+  const tradeMult = (o: number, i: number) => { const e = effectOf(o); return e.trade * (P[i].coastal || P[i].riverMouth ? e.portTrade : 1); };
   const rng = new Rng(world.params.seed).fork('history');
   const eco = world.ecology;
 
@@ -564,7 +598,7 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       const d = dist.get(i) ?? reach * 3;
       // 支配層と言語・信仰が違う州は、徴税も徴兵も思うように進まない
       const loyal = (cultureOf[i] === stateCulture(id) ? 1 : 0.85) * (relOf[i] === stateReligion(id) ? 1 : 0.9);
-      s += pop[i] * (1 + 1.5 * P[i].martial) * Math.exp(-d / (reach * 1.5)) * (famineUntil[i] > year ? 0.7 : 1) * loyal;
+      s += pop[i] * effectOf(id).levy * (1 + 1.5 * P[i].martial) * Math.exp(-d / (reach * 1.5)) * (famineUntil[i] > year ? 0.7 : 1) * loyal;
     }
     // 富は傭兵・艦隊・兵站を買う。軍事に配った魔石は魔術兵・魔道具の武具として戦力を上げる（使えば減る）
     return s * (1 + 0.35 * Math.min(4, wealthOf.get(id) ?? 0)) * (1 + MIL_BONUS * milUseOf(id));
@@ -777,7 +811,7 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
     const { ind } = allocate(b.reserveBefore + minedIf * HISTORY_STEP, b.dInd, b.dMil, b.shareMil);
     const useIf = b.dInd > 0 ? ind / b.dInd : 0;
     let w = 0;
-    for (let i = 0; i < n; i++) if (owner[i] === o) w += MAGI_TRADE * P[i].arcane * useIf * (0.3 + 0.7 * traffic[i]);
+    for (let i = 0; i < n; i++) if (owner[i] === o) w += MAGI_TRADE * effectOf(o).magi * P[i].arcane * useIf * (0.3 + 0.7 * traffic[i]);
     return w;
   };
   /** 領内の工房の稼働度 = 魔導適性 × 産業への配分の充足率（ターンの終わりの領土で） */
@@ -916,16 +950,31 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       if (!farming && !p.nomadic) continue;
       // 周囲に既存国家の首都が近ければ、その国に服属する（下の 4 で処理）
       if (p.links.some((l) => owner[l.to] >= 0 && l.barrier < 0.6)) continue;
-      // 政体の候補を優先順に評価し、条件を満たした最初のものを採用する（全候補の根拠を残す）
+      // 政体の候補を優先順に評価し、条件を満たした最初のものを採用する（全候補の根拠を残す）。
+      // 辺境伯領と魔導国の両方を満たすときは、閾値を大きく超えている方を先に評価する
+      const marchExcess = Math.max(p.martial - marchMartial, p.fortress - marchFortress);
+      const marchMet = marchExcess > 0;
+      const arcaneExcess = p.arcane - arcaneMin;
+      const arcaneMet = arcaneExcess > 0;
       const cands: KindCandidate[] = [
         { kind: 'horde', label: '遊牧（ハン国）', met: p.nomadic, facts: [fact('遊牧適地（草原・乾燥）', p.nomadic ? 1 : 0, '= 1', p.nomadic)] },
         { kind: 'theocracy', label: '聖地（教国）', met: p.sanctuary > 0.5, facts: [fact('聖地度（マナの泉）', p.sanctuary, '> 0.5', p.sanctuary > 0.5)] },
-        { kind: 'march', label: '魔物の脅威（辺境伯領）', met: p.martial > 0.4 || p.fortress > 0.5, facts: [fact('尚武', p.martial, '> 0.4', p.martial > 0.4), fact('要害', p.fortress, '> 0.5', p.fortress > 0.5), fact('魔物の脅威', p.threat)] },
-        { kind: 'arcane', label: '魔術（魔導国）', met: p.arcane > 0.4, facts: [fact('魔導適性（マナ・魔石）', p.arcane, '> 0.4', p.arcane > 0.4)] },
+        { kind: 'march', label: '魔物の脅威（辺境伯領）', met: marchMet, facts: [
+          fact('尚武', p.martial, `> ${MARCH_MARGIN.martial} + 世界の定住地の平均 ${martialBase.toFixed(2)}`, p.martial > marchMartial),
+          fact('要害', p.fortress, `> ${MARCH_MARGIN.fortress} + 世界の定住地の平均 ${fortressBase.toFixed(2)}`, p.fortress > marchFortress),
+          fact('魔物の脅威', p.threat),
+          ...(marchMet && arcaneMet ? [fact('辺境伯領の条件の超過分 − 魔導国の条件の超過分（大きい方を先に評価）', marchExcess - arcaneExcess)] : []),
+        ] },
+        { kind: 'arcane', label: '魔術（魔導国）', met: arcaneMet, facts: [fact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneMet)] },
         { kind: 'merchant', label: '河口の港（商業共和国）', met: p.coastal && p.riverMouth, facts: [fact('海に面する', p.coastal ? 1 : 0, '= 1', p.coastal), fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, '= 1', p.riverMouth)] },
         { kind: 'irrigation', label: '灌漑（王国）', met: irrigated[i], facts: [fact('灌漑可能（乾燥地を大河が流れる）', irrigated[i] ? 1 : 0, '= 1', irrigated[i])] },
         { kind: 'kingdom', label: '農耕（王国）', met: true, facts: [fact('人口', pop[i], `≥ ${STATE_POP}`, pop[i] >= STATE_POP, '人')] },
       ];
+      if (marchMet && arcaneMet && arcaneExcess > marchExcess) {
+        const ai = cands.findIndex((c) => c.kind === 'arcane');
+        const [ac] = cands.splice(ai, 1);
+        cands.splice(cands.findIndex((c) => c.kind === 'march'), 0, ac);
+      }
       const chosen = cands.find((c) => c.met)!;
       const kind: PolityKind = chosen.kind === 'irrigation' ? 'kingdom' : chosen.kind;
       const origin: string[] = [];
@@ -1091,7 +1140,7 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
     const defenseOf = (b: number, t: number, barrier: number) => {
       const db = dists.get(b)!;
       const proj = Math.exp(-(db.get(t) ?? 0) / (reachOf(b, year) * 1.2));
-      return power.get(b)! * proj * (1 + 0.8 * barrier) * (1 + 0.5 * P[t].fortress) * (atWarUntil[b] >= year ? 0.6 : 1) * (crisisUntil[b] >= year ? 0.45 : 1);
+      return power.get(b)! * proj * (1 + 0.8 * barrier) * (1 + 0.5 * P[t].fortress) * (1 + effectOf(b).defense * P[t].martial) * (atWarUntil[b] >= year ? 0.6 : 1) * (crisisUntil[b] >= year ? 0.45 : 1);
     };
     /** 攻撃側の兵力 / 防衛側の兵力（州 t 付近）。raw=true なら攻撃力そのもの / 1 */
     const localRatio = (a: number, b: number, t: number, barrier: number, raw = false) => {
@@ -1347,6 +1396,8 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
           fact('魔石による戦力の上乗せ（攻撃側、総合軍事力に占める割合）', (MIL_BONUS * milUseOf(a)) / (1 + MIL_BONUS * milUseOf(a))),
           fact('魔石による戦力の上乗せ（防衛側、総合軍事力に占める割合）', (MIL_BONUS * milUseOf(b)) / (1 + MIL_BONUS * milUseOf(b))),
           fact('軍事への魔石の配分の充足率（攻撃側 / 防衛側）', milUseOf(a), `防衛側 ${pct(milUseOf(b))}`),
+          fact('政体による徴兵の係数（攻撃側 / 防衛側）', effectOf(a).levy, `防衛側 ${effectOf(b).levy}`),
+          fact('政体による防衛の係数（防衛側、1 + 係数 × 争う州の尚武）', 1 + effectOf(b).defense * P[best.t].martial),
           fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0),
           fact('相手は王位継承の危機', crisisUntil[b] >= year ? 1 : 0),
           fact('開戦確率', pStart),
@@ -1442,10 +1493,11 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
     for (let i = 0; i < n; i++) {
       const o = owner[i];
       if (o < 0) continue;
-      const mw = MAGI_TRADE * magi[i] * (0.3 + 0.7 * traffic[i]);
-      tradeWealthOf.set(o, (tradeWealthOf.get(o) ?? 0) + provWealth[i]);
+      const mw = MAGI_TRADE * effectOf(o).magi * magi[i] * (0.3 + 0.7 * traffic[i]);
+      const tw = provWealth[i] * tradeMult(o, i);
+      tradeWealthOf.set(o, (tradeWealthOf.get(o) ?? 0) + tw);
       magiWealthOf.set(o, (magiWealthOf.get(o) ?? 0) + mw);
-      wealthOf.set(o, (wealthOf.get(o) ?? 0) + provWealth[i] + mw);
+      wealthOf.set(o, (wealthOf.get(o) ?? 0) + tw + mw);
     }
     checkMagiDecline(year);
 

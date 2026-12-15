@@ -1,7 +1,7 @@
 // 国の豊かさ（富）の内訳と、その因果の説明。
 // 富 = 交易の富（交易路の通行税・関税）+ 魔導産業の富（魔石を触媒にした魔道具の生産と輸出）。
 // 魔導産業の稼働度 = 州の魔導適性（マナの濃さ・近くの魔石）× 国の魔石の充足率（採掘量 / 需要）。
-import { CRYSTAL_DEMAND, DEPLETED, MAGI_TRADE, MAGI_YIELD, MIL_DEMAND, fact, snapshotAt, type Fact, type History } from './history';
+import { CRYSTAL_DEMAND, DEPLETED, KIND_EFFECT, MAGI_TRADE, MAGI_YIELD, MIL_DEMAND, fact, snapshotAt, type Fact, type History } from './history';
 
 export interface WealthExplanation {
   total: number;
@@ -63,7 +63,12 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
   const magiPopShare = pop > 0 ? magiPop / pop : 0;
   const magiShare = total > 0 ? magi / total : 0;
 
-  const chain: string[] = [`交易路の通行量（領内の合計 ${traffic.toFixed(2)}）から通行税・関税を取る → 交易の富 ${trade.toFixed(2)}`];
+  const eff = KIND_EFFECT[h.polities[polity].kind];
+  const kindNote: string[] = [];
+  if (eff.trade !== 1) kindNote.push(`辺境伯領は戦士団を養い、魔物の出る街道を抱えるので交易の富 ×${eff.trade}（仮置きの係数）`);
+  if (eff.portTrade !== 1) kindNote.push(`商業共和国は港の商人組合が関税と仲介を握るので、沿岸・河口の州の交易の富 ×${eff.portTrade}（仮置きの係数）`);
+  if (eff.magi !== 1) kindNote.push(`魔導国は学院が魔道具の技術を集めるので、魔導産業の富 ×${eff.magi}（仮置きの係数）`);
+  const chain: string[] = [`交易路の通行量（領内の合計 ${traffic.toFixed(2)}）から通行税・関税を取る → 交易の富 ${trade.toFixed(2)}`, ...kindNote.map((x) => `→ ${x}`)];
   if (aptitude < 0.02) {
     chain.push('領内はマナが薄いか魔物の脅威が強く、魔導適性がほとんどない → 魔導産業は育たず、富は交易だけ');
   } else {
@@ -81,7 +86,8 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
   const facts = [
     fact('富（合計）', total, `= 交易 ${trade.toFixed(2)} + 魔導産業 ${magi.toFixed(2)}`),
     fact('交易の富', trade),
-    fact('魔導産業の富', magi, `= ${MAGI_TRADE} × Σ 稼働度 × (0.3 + 0.7 × 通行量)`),
+    fact('魔導産業の富', magi, `= ${MAGI_TRADE}${eff.magi !== 1 ? ` × 政体の係数 ${eff.magi}` : ''} × Σ 稼働度 × (0.3 + 0.7 × 通行量)`),
+    fact('政体の係数（交易 / 沿岸・河口の州の交易 / 魔導産業）', eff.trade, `沿岸・河口 ${eff.portTrade} / 魔導 ${eff.magi}`),
     fact('産業への魔石の配分の充足率', use, '= 配分量 / (1 人あたり需要 × 人口)'),
     fact('軍事への魔石の配分の充足率', milUse),
     fact('魔石が足りないときに軍事へ回す割合', milShare, '= 尚武の重み / (尚武 + 魔導適性・交易の重み)'),

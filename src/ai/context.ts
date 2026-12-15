@@ -154,6 +154,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         const nt = nationTraits(history, owner, year);
         if (nt) {
           const facts = (fs: { label: string; value: number; unit?: string }[]) => fs.map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
+          add('国の特色', '国の特色の説明（解釈）', `${nt.story.join('')}（地理の計算値: ${facts(nt.geography.facts)}）`);
           add('国の特色', '国の主要産業', `${nt.industry.label}。特産品の候補: ${nt.industry.specialties.join('、') || 'なし'}（計算値: ${facts(nt.industry.facts)}）`);
           add('国の特色', '国の食の基盤', `${nt.food.label}（計算値: ${facts(nt.food.facts)}）`);
           add('国の特色', '国と魔物の関係', `${nt.monsters.label}（計算値: ${facts(nt.monsters.facts)}）`);
