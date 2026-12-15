@@ -215,6 +215,27 @@ export interface ClimateField {
   /** 海面水温偏差 [°C]（暖流 +, 寒流 −） */
   sstAnomaly: Float32Array;
   koppen: Uint8Array;
+  /** 降水の計算の診断値（降水を積算した反復での平均。説明に使い、分布には影響しない） */
+  diag: ClimateDiagnostics;
+}
+
+export interface ClimateDiagnostics {
+  /** 風上から届く水蒸気（モデル単位） */
+  moistureUp: Float32Array;
+  /** 降水率（水蒸気のうち雨になる割合 0..0.85: 収束帯・地形上昇・雨陰・寒流を反映） */
+  rate: Float32Array;
+  /** 飽和を超えた分の降水（モデル単位） */
+  excess: Float32Array;
+  /** 風上に寒流があって大気が安定した反復の割合 0..1（降水率 ×0.5） */
+  coldStable: Float32Array;
+  /** 風上 1 セルからの標高差 [m]（+ 上昇、− 下降） */
+  liftM: Float32Array;
+  /** 下降流（雨陰、降水率 ×0.45）を受ける */
+  lee: Uint8Array;
+  /** 全球の規格化と平滑化の前の降水（モデル単位）= 水蒸気 × 降水率 + 飽和超過分 */
+  precipModel: Float32Array;
+  /** 規格化の倍率: 降水 [mm] = 平滑化(precipModel × precipScale)。全球平均が 1000 mm × 大気水分量になる */
+  precipScale: number;
 }
 
 export interface RiverSegment {

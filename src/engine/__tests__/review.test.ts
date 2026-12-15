@@ -683,3 +683,56 @@ describe('第2ラウンド 8: 季節降水の推定を、推定式と独立な�
     expect(aridityThreshold(21, 0.5)).toBeGreaterThan(aridityThreshold(20, 0.5));
   });
 });
+
+import { sphereBlur } from '../sphere';
+import { explainCell } from '../explain';
+
+describe('第2ラウンド 9: 降水の計算の診断値を保存し、説明では推定と計算値を分ける', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 保存した規格化前の降水と倍率から、年降水を再現できる', (seed) => {
+    const w = reviewWorld(seed);
+    const d = w.climate.diag;
+    const g = getGrid();
+    const raw = Float32Array.from(d.precipModel, (v) => v * d.precipScale);
+    const p = sphereBlur(raw, g, 1, 1);
+    let mean = 0;
+    for (let i = 0; i < g.N; i++) {
+      expect(Math.abs(p[i] - w.climate.precipitation[i])).toBeLessThanOrEqual(1e-3 * Math.max(1, w.climate.precipitation[i]));
+      mean += raw[i] * g.area[i];
+    }
+    expect(mean).toBeCloseTo(1000 * w.params.moisture, 0);
+    for (let i = 0; i < g.N; i++) {
+      if (w.elevation[i] < 0) continue;
+      expect(d.rate[i]).toBeGreaterThan(0);
+      expect(d.rate[i]).toBeLessThanOrEqual(0.85 + 1e-6);
+      expect(d.coldStable[i]).toBeGreaterThanOrEqual(0);
+      expect(d.coldStable[i]).toBeLessThanOrEqual(1);
+      // 陸の降水 = 水蒸気 × 降水率 + 飽和超過（反復の平均どうしの積なので近似で一致）
+      expect(d.precipModel[i]).toBeGreaterThanOrEqual(d.excess[i] - 1e-6);
+    }
+  });
+
+  it('寒流で安定した陸セルがあり、その降水率は同緯度の平均より低い', () => {
+    const w = reviewWorld('isekai');
+    const g = getGrid();
+    const d = w.climate.diag;
+    let cold = 0, coldRate = 0, other = 0, otherRate = 0;
+    for (let i = 0; i < g.N; i++) {
+      if (w.elevation[i] < 0) continue;
+      const lat = Math.abs(g.rowLat[Math.floor(i / g.W)] * 180 / Math.PI);
+      if (lat < 15 || lat > 35) continue;
+      if (d.coldStable[i] > 0.5) { cold++; coldRate += d.rate[i]; } else { other++; otherRate += d.rate[i]; }
+    }
+    expect(cold).toBeGreaterThan(0);
+    expect(coldRate / cold).toBeLessThan(otherRate / other);
+  });
+
+  it('地点の説明は、風上をたどった解釈に「推定」と付け、計算値を別に示す', () => {
+    const w = reviewWorld('isekai');
+    const g = getGrid();
+    let i = 0;
+    while (w.elevation[i] < 0 || w.ice[i] > 50) i += 97;
+    const rain = explainCell(w, i % g.N).find((x) => x.topic === '降水')!;
+    expect(rain.reasons.some((r) => r.cause.startsWith('計算値: 風上から届く水蒸気'))).toBe(true);
+    for (const r of rain.reasons) if (!r.cause.startsWith('計算値')) expect(r.effect).toContain('推定');
+  });
+});

@@ -93,6 +93,7 @@ function emptyClimate(N: number): ClimateField {
     temperature: f(), seaLevelTemp: f(), amplitude: f(), precipitation: f(), continentality: f(),
     summerDry: f(), summerFrac: f(), windU: f(), windV: f(), currentU: f(), currentV: f(), sstAnomaly: f(),
     koppen: new Uint8Array(N),
+    diag: { moistureUp: f(), rate: f(), excess: f(), coldStable: f(), liftM: f(), lee: new Uint8Array(N), precipModel: f(), precipScale: 1 },
   };
 }
 

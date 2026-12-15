@@ -325,6 +325,18 @@ export function computeClimate(world: World): ClimateField {
   const ITER = 150;
   const ACC_FROM = 90;
   const nb = new Int32Array(4);
+  // 診断値（降水を積算する反復での平均）: 説明に使う。降水分布の計算には影響しない
+  const dMoist = new Float32Array(N);
+  const dRate = new Float32Array(N);
+  const dExcess = new Float32Array(N);
+  const dCold = new Float32Array(N);
+  const dLift = new Float32Array(N);
+  const dLee = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (ocean[i]) continue;
+    dLift[i] = landElev[i] - elevUp[i];
+    dLee[i] = dLift[i] < -150 ? 1 : 0;
+  }
   let Mn = new Float32Array(N);
   let marN = new Float32Array(N);
   let anN = new Float32Array(N);
@@ -350,9 +362,15 @@ export function computeClimate(world: World): ClimateField {
         const dz = landElev[i] - elevUp[i];
         let rate = 0.015 + 0.1 * conv + 0.6 * Math.max(0, dz) / 1000;
         if (dz < -150) rate *= 0.45; // 風下の下降流（フェーン・雨陰）
-        if (anUp < -1.5 && marUp > 0.5) rate *= 0.5; // 寒流沿岸は大気が安定
+        const cold = anUp < -1.5 && marUp > 0.5;
+        if (cold) rate *= 0.5; // 寒流沿岸は大気が安定
         rate = Math.min(0.85, rate);
         pr = mUp * rate;
+        if (it >= ACC_FROM) {
+          dMoist[i] += mUp;
+          dRate[i] += rate;
+          if (cold) dCold[i] += 1;
+        }
         // 蒸発散による水蒸気リサイクル（温暖湿潤な植生域ほど大きい → 熱帯雨林が内陸まで続く）
         const recycle = 0.5 + 0.35 * smoothstep(5, 24, tLocal);
         m = mUp - pr * (1 - recycle);
@@ -361,6 +379,7 @@ export function computeClimate(world: World): ClimateField {
           const ex = (m - sat) * 0.7;
           pr += ex;
           m -= ex;
+          if (it >= ACC_FROM) dExcess[i] += ex;
         }
         marN[i] = marUp * 0.93;
         anN[i] = anUp * 0.92;
@@ -385,6 +404,15 @@ export function computeClimate(world: World): ClimateField {
   for (let i = 0; i < N; i++) pRaw[i] = (pAcc[i] / (ITER - ACC_FROM)) * scale;
   // セル単位の地形起因ノイズを均す（降水域は数百 km スケールで連続）
   const precipitation = sphereBlur(pRaw, grid, 1, 1);
+  const nAcc = ITER - ACC_FROM;
+  const precipModel = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    precipModel[i] = pAcc[i] / nAcc;
+    dMoist[i] /= nAcc;
+    dRate[i] /= nAcc;
+    dExcess[i] /= nAcc;
+    dCold[i] /= nAcc;
+  }
 
   const temperature = new Float32Array(N);
   const seaLevelTemp = new Float32Array(N);
@@ -437,6 +465,7 @@ export function computeClimate(world: World): ClimateField {
     currentV: currents.v,
     sstAnomaly,
     koppen,
+    diag: { moistureUp: dMoist, rate: dRate, excess: dExcess, coldStable: dCold, liftM: dLift, lee: dLee, precipModel, precipScale: scale },
   };
 }
 

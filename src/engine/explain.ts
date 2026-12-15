@@ -214,6 +214,20 @@ export function explainCell(world: World, i: number): Explanation[] {
           : { cause: '風上の海が暖流', effect: '蒸発が盛んで湿った空気が届く', sign: 'up' },
       );
     }
+    // ここまでは風上をたどった地理的な解釈（推定）。以下は降水の計算で実際に使った値
+    for (const r of reasons) r.effect += '（地理からの解釈・推定）';
+    const d = c.diag;
+    const pct = (x: number) => `${Math.round(x * 100)}%`;
+    reasons.push({
+      cause: `計算値: 風上から届く水蒸気 ${fmt(d.moistureUp[i], 1)} × 降水率 ${pct(d.rate[i])}${d.excess[i] > 0.05 ? ` + 飽和超過 ${fmt(d.excess[i], 1)}` : ''}`,
+      effect: `規格化前の降水 ${fmt(d.precipModel[i], 2)} × 倍率 ${fmt(d.precipScale, 1)}（全球平均 = 1,000 mm × 大気水分量）→ 周囲と平滑化して年 ${fmt(p)} mm`,
+      sign: 'neutral',
+    });
+    const parts: string[] = [];
+    if (d.liftM[i] > 0) parts.push(`風上から ${fmt(d.liftM[i])} m 上る斜面（地形上昇）`);
+    if (d.lee[i]) parts.push(`風上から ${fmt(-d.liftM[i])} m 下る風下の下降流（降水率 ×0.45）`);
+    if (d.coldStable[i] > 0) parts.push(`風上の寒流で大気が安定（反復の ${pct(d.coldStable[i])} で降水率 ×0.5）`);
+    if (parts.length) reasons.push({ cause: '計算値: 降水率に効いた条件', effect: parts.join('、'), sign: 'neutral' });
     out.push({ topic: '降水', result: `年 ${fmt(p)} mm`, reasons });
   }
 
