@@ -1,0 +1,238 @@
+// 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
+import { ChevronLeft, Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages } from 'lucide-react';
+import { useWorldStore } from '../store/useWorldStore';
+import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { eraName } from './Timeline';
+
+const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
+
+const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages } as const;
+
+function Chain({ chain }: { chain: string[] }) {
+  return (
+    <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
+      {chain.map((c, k) => (
+        <li key={k} className={c.startsWith('→') ? 'text-slate-200' : c.startsWith('能力') || c.startsWith('勢力均衡') ? 'text-sky-300' : 'text-slate-400'}>
+          {c}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
+  const Icon = ICON[e.kind];
+  const selectPolity = useWorldStore((s) => s.selectPolity);
+  return (
+    <details open={open} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
+      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+        <Icon className={`h-3 w-3 shrink-0 ${e.kind === 'war' ? 'text-rose-400' : e.kind === 'found' ? 'text-amber-300' : 'text-slate-400'}`} />
+        <span className="font-mono text-[10px] text-slate-500">{e.year}年</span>
+        <span className="truncate">{e.title}</span>
+        {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
+      </summary>
+      {e.motives && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {e.motives.map((m) => (
+            <span key={m} className="rounded bg-rose-950/60 px-1.5 text-[10px] text-rose-200">{MOTIVE_INFO[m].name}</span>
+          ))}
+        </div>
+      )}
+      <Chain chain={e.chain} />
+      {e.polities.length > 1 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {e.polities.map((id) => (
+            <button key={id} type="button" onClick={() => selectPolity(id)} className="rounded bg-slate-800 px-1.5 text-[10px] text-slate-300 hover:bg-slate-700">
+              {h.polities[id].name}
+            </button>
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}
+
+/** 国の民族・信仰の構成 */
+function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: number }) {
+  const mine: number[] = [];
+  for (let i = 0; i < snap.owner.length; i++) if (snap.owner[i] === id) mine.push(i);
+  const cap = snap.capital[id];
+  if (cap < 0 || mine.length === 0) return null;
+  const tally = (arr: Int16Array) => {
+    const m = new Map<number, number>();
+    for (const i of mine) m.set(arr[i], (m.get(arr[i]) ?? 0) + snap.population[i]);
+    const total = [...m.values()].reduce((a, b) => a + b, 0);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ k, share: v / Math.max(1, total) }));
+  };
+  const cul = tally(snap.culture);
+  const rel = tally(snap.religion);
+  const sc = snap.culture[cap], sr = snap.religion[cap];
+  const cName = (k: number) => (k < 0 ? '狩猟採集民' : h.cultures[k].name);
+  const rName = (k: number) => (k < 0 ? '祖霊・精霊信仰' : h.religions[k].name);
+  const minority = cul.filter((c) => c.k !== sc).reduce((a, c) => a + c.share, 0);
+  const heresy = rel.filter((c) => c.k !== sr).reduce((a, c) => a + c.share, 0);
+  return (
+    <div className="space-y-2">
+      <h4 className="text-xs font-semibold text-slate-300">民族と信仰</h4>
+      <div className="text-[11px] text-slate-300">
+        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ 国教: <span className="text-violet-300">{rName(sr)}</span>
+        {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
+      </div>
+      <div className="text-[11px] text-slate-400">
+        人口の構成: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
+      </div>
+      <div className="text-[11px] text-slate-400">
+        信仰の構成: {rel.slice(0, 4).map((c) => `${rName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
+      </div>
+      {(minority > 0.3 || heresy > 0.3) && (
+        <p className="rounded bg-rose-950/40 px-2 py-1 text-[11px] leading-relaxed text-rose-200">
+          {minority > 0.3 && `人口の ${Math.round(minority * 100)}% が支配層と違う民族`}
+          {minority > 0.3 && heresy > 0.3 && '、'}
+          {heresy > 0.3 && `${Math.round(heresy * 100)}% が国教と違う信仰`}
+          {' → 徴税・徴兵が進まず、首都から遠い地域ほど民族の独立が起きやすい'}
+        </p>
+      )}
+      {sr >= 0 && (
+        <details className="text-[11px]">
+          <summary className="cursor-pointer text-slate-400">{rName(sr)}の成り立ち（{h.religions[sr].founded} 年）</summary>
+          <Chain chain={h.religions[sr].chain} />
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** 民族・宗教モードの一覧 */
+function GroupList({ h, snap, mode }: { h: History; snap: Snapshot; mode: 'culture' | 'religion' }) {
+  const arr = mode === 'culture' ? snap.culture : snap.religion;
+  const m = new Map<number, { n: number; pop: number }>();
+  for (let i = 0; i < arr.length; i++) {
+    const e = m.get(arr[i]) ?? { n: 0, pop: 0 };
+    e.n++;
+    e.pop += snap.population[i];
+    m.set(arr[i], e);
+  }
+  const rows = [...m.entries()].filter(([k]) => k >= 0).sort((a, b) => b[1].pop - a[1].pop);
+  return (
+    <div className="space-y-1">
+      <h4 className="text-xs font-semibold text-slate-300">{mode === 'culture' ? '民族（言語）' : '宗教'}</h4>
+      {rows.map(([k, v]) => {
+        const g = mode === 'culture' ? h.cultures[k] : h.religions[k];
+        const parent = mode === 'culture' && h.cultures[k].parent >= 0 ? h.cultures[h.cultures[k].parent].name : null;
+        return (
+          <details key={k} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
+            <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${g.color.join(',')})` }} />
+              <span className="truncate">{g.name}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.n}州 {fmtPop(v.pop)}</span>
+            </summary>
+            <div className="mt-1 text-[10px] text-slate-500">
+              {g.founded} 年成立{mode === 'religion' ? ` ・ ${RELIGION_KIND[h.religions[k].kind]}` : parent ? ` ・ ${parent}から分化` : ''}
+            </div>
+            <Chain chain={g.chain} />
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
+export function NationTab() {
+  const mode = useWorldStore((s) => s.politicalMode);
+  const world = useWorldStore((s) => s.world);
+  const history = useWorldStore((s) => s.history);
+  const year = useWorldStore((s) => s.year);
+  const polity = useWorldStore((s) => s.polity);
+  const selectPolity = useWorldStore((s) => s.selectPolity);
+  const ensureHistory = useWorldStore((s) => s.ensureHistory);
+  const setLayer = useWorldStore((s) => s.setLayer);
+
+  if (!world) return null;
+  if (!history || history.world !== world) {
+    return (
+      <div className="space-y-3 text-xs text-slate-400">
+        <p className="leading-relaxed">
+          地形・気候・資源・マナから、農耕の始まり → 国家の誕生 → 戦争と分裂の 3000 年をシミュレートします。
+          戦争は「動機（地理から計算）× 能力（人口・尚武・兵站）× 機会」がそろったときだけ起き、すべてに理由が記録されます。
+        </p>
+        <button type="button" onClick={() => { setLayer('political'); ensureHistory(); }} className="rounded bg-sky-600 px-3 py-1.5 text-white hover:bg-sky-500">
+          歴史をシミュレート
+        </button>
+      </div>
+    );
+  }
+
+  const list = politiesAt(history, year);
+  const snap = snapshotAt(history, year);
+
+  if (polity !== null && history.polities[polity]) {
+    const p = history.polities[polity];
+    const cur = list.find((x) => x.id === polity);
+    const events = history.events.filter((e) => e.year <= year && e.polities.includes(polity));
+    const wars = events.filter((e) => e.kind === 'war');
+    const parent = p.parent >= 0 ? history.polities[p.parent] : null;
+    return (
+      <div className="space-y-3">
+        <button type="button" onClick={() => selectPolity(null)} className="flex items-center gap-1 text-[11px] text-slate-400 hover:text-slate-200">
+          <ChevronLeft className="h-3 w-3" /> 国家一覧
+        </button>
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-4 w-4 rounded-sm" style={{ background: `rgb(${p.color.join(',')})` }} />
+          <h3 className="text-sm font-semibold text-slate-100">{polityTitle(history, polity, year)}</h3>
+        </div>
+        <div className="text-[11px] text-slate-400">
+          建国 {p.founded} 年{p.fell !== null && p.fell <= year ? ` ・ 滅亡 ${p.fell} 年` : ''}
+          {parent && ` ・ ${parent.name}から独立`}
+          {cur ? ` ・ ${cur.provinces} 州 ・ 人口 ${fmtPop(cur.population)} ・ 交易の富 ${snap.wealth[polity]?.toFixed(1) ?? '0'}` : year < p.founded ? '（まだ存在しない）' : ''}
+          {snap.capital[polity] < 0 && year >= p.founded && '（この年には存在しない）'}
+        </div>
+        <div>
+          <h4 className="text-xs font-semibold text-slate-300">建国の経緯</h4>
+          <Chain chain={p.origin} />
+        </div>
+        <Composition h={history} snap={snap} id={polity} />
+        <div>
+          <h4 className="mb-1 text-xs font-semibold text-slate-300">年代記（{year} 年まで・戦争 {wars.length} 回）</h4>
+          <div className="space-y-1">
+            {events.length === 0 && <p className="text-[11px] text-slate-500">記録なし</p>}
+            {events.slice().reverse().map((e, k) => (
+              <EventItem key={k} e={e} h={history} />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const recent = history.events.filter((e) => e.year <= year && e.kind !== 'agriculture').slice(-12).reverse();
+  return (
+    <div className="space-y-3">
+      <div className="text-[11px] text-slate-400">
+        農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length} ・ 地図の国をクリックで詳細
+      </div>
+      {mode !== 'nation' && <GroupList h={history} snap={snap} mode={mode} />}
+      <div className={`max-h-72 space-y-0.5 overflow-y-auto pr-1 ${mode !== 'nation' ? 'hidden' : ''}`}>
+        {list.map((x) => (
+          <button
+            key={x.id}
+            type="button"
+            onClick={() => selectPolity(x.id)}
+            className="flex w-full items-center gap-2 rounded px-1.5 py-0.5 text-left text-xs text-slate-200 hover:bg-slate-800"
+          >
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
+            <span className="truncate">{polityTitle(history, x.id, year)}</span>
+            <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{x.provinces}州 {fmtPop(x.population)} 富{(snap.wealth[x.id] ?? 0).toFixed(1)}</span>
+          </button>
+        ))}
+      </div>
+      <div>
+        <h4 className="mb-1 text-xs font-semibold text-slate-300">最近の出来事</h4>
+        <div className="space-y-1">
+          {recent.map((e, k) => (
+            <EventItem key={k} e={e} h={history} />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

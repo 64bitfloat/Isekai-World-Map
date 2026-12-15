@@ -1,0 +1,239 @@
+// 世界生成パイプライン（Phase 1: プレート → 地殻 → 標高）
+import {
+  DEFAULT_PARAMS,
+  type ClimateField,
+  type HydrologyField,
+  type World,
+  type WorldParams,
+} from '../types/world';
+import { computeClimateAndHydrology } from './hydrology';
+import { computeEcology, emptyEcology } from './ecology';
+import { applyManaCrystals, computeResources, emptyResources } from './resources';
+import { computeMana, emptyMana } from './mana';
+import { applyMonsterPressure, computeMonsters, emptyMonsters } from './monsters';
+import {
+  calibrateRelief,
+  calibrateSeaLevel,
+  computeHypsometryStats,
+  computeIce,
+  fillClosedBasins,
+  heightToElevation,
+  iceLatitudeFor,
+  initCrustAndBase,
+  normalize01,
+  tectonicUplift,
+} from './elevation';
+import { Noise3D } from './noise';
+import { advectPlates, computeBoundaries, computePlateAreas, generatePlates } from './plates';
+import { Rng } from './random';
+import { getGrid } from './sphere';
+
+export const DEEP_TIME_STEP_MYR = 50;
+/** これ未満のセル数の閉塞水域は内陸低地として埋める（≒ 300万 km² 未満） */
+export const MIN_INLAND_SEA_CELLS = 160;
+
+function terrainNoise(seed: string): Noise3D {
+  return new Noise3D(new Rng(seed).fork('terrain'));
+}
+
+export function generateWorld(input: Partial<WorldParams> = {}): World {
+  const params: WorldParams = { ...DEFAULT_PARAMS, ...input };
+  const grid = getGrid();
+  const rng = new Rng(params.seed);
+  const noise = terrainNoise(params.seed);
+  const { plates, plateId } = generatePlates(
+    grid,
+    rng.fork('plates'),
+    new Noise3D(rng.fork('warp')),
+    params.plateCount,
+  );
+  const boundary = computeBoundaries(grid, plates, plateId);
+  const { crust, baseHeight } = initCrustAndBase(grid, plates, plateId, boundary, noise);
+  const N = grid.N;
+  const world: World = {
+    width: grid.W,
+    height: grid.H,
+    params,
+    ageMyr: 0,
+    plates,
+    plateId,
+    crust,
+    baseHeight,
+    orogeny: new Float32Array(N),
+    boundary,
+    heightRaw: new Float32Array(N),
+    heightNorm: new Float32Array(N),
+    seaLevel: 0.5,
+    relief: { dh: [0.1, 0.2, 0.3, 0.4], t: [0.23, 0.33, 0.5, 1] },
+    elevation: new Float32Array(N),
+    ice: new Float32Array(N),
+    iceLatitude: 70,
+    stats: computeHypsometryStats(new Float32Array(N), grid.area),
+    climate: emptyClimate(N),
+    hydrology: emptyHydrology(N),
+    ecology: emptyEcology(N),
+    resources: emptyResources(N),
+    mana: emptyMana(N),
+    monsters: emptyMonsters(N),
+  };
+  composeHeight(world, noise);
+  calibrate(world);
+  return world;
+}
+
+function emptyClimate(N: number): ClimateField {
+  const f = () => new Float32Array(N);
+  return {
+    temperature: f(), seaLevelTemp: f(), amplitude: f(), precipitation: f(), continentality: f(),
+    summerDry: f(), windU: f(), windV: f(), currentU: f(), currentV: f(), sstAnomaly: f(),
+    koppen: new Uint8Array(N),
+  };
+}
+
+function emptyHydrology(N: number): HydrologyField {
+  return {
+    filled: new Float64Array(N), flowTo: new Int32Array(N).fill(-1), flux: new Float32Array(N),
+    lake: new Uint8Array(N), continentId: new Int32Array(N).fill(-1), riverThreshold: 1, maxFlux: 1,
+    rivers: [], systems: [],
+  };
+}
+
+/** baseHeight + orogeny + テクトニクス隆起 → 正規化高度 */
+function composeHeight(world: World, noise: Noise3D): void {
+  const grid = getGrid();
+  const tect = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise);
+  const h = new Float32Array(grid.N);
+  for (let i = 0; i < grid.N; i++) h[i] = world.baseHeight[i] + world.orogeny[i] + tect[i];
+  normalize01(h);
+  world.heightRaw = h;
+  world.heightNorm = h;
+}
+
+/** 海面水準・陸側レンジ・氷床・標高を（パラメータに従い）再計算 */
+function calibrate(world: World): void {
+  const grid = getGrid();
+  const p = world.params;
+  // 閉塞窪地の埋め立てと海面較正を交互に反復（目標海洋比率へ収束させる）
+  let h = world.heightRaw;
+  let hs = calibrateSeaLevel(h, grid.area, p.oceanFraction);
+  for (let it = 0; it < 4; it++) {
+    h = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
+    hs = calibrateSeaLevel(h, grid.area, p.oceanFraction);
+  }
+  h = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
+  world.heightNorm = h;
+  world.seaLevel = hs;
+  world.relief = calibrateRelief(world.heightNorm, grid.area, world.seaLevel);
+  world.iceLatitude = iceLatitudeFor(p.globalTemperature);
+  world.ice = computeIce(grid, world.heightNorm, world.seaLevel, world.iceLatitude);
+  const e = new Float32Array(grid.N);
+  for (let i = 0; i < grid.N; i++) {
+    e[i] = heightToElevation(world.heightNorm[i], world.seaLevel, world.relief) + world.ice[i];
+  }
+  world.elevation = e;
+  // Phase 2: 気候・海流・水文（標高・海面・気温・水分量に依存）
+  Object.assign(world, computeClimateAndHydrology(world));
+  // Phase 3A: 生態・土壌・収容力 → 天然資源
+  world.ecology = computeEcology(world);
+  world.resources = computeResources(world, world.ecology);
+  // Phase 3B: マナ（発生 → 地脈 → 風と雨 → 川 → 結晶化・生物吸収）→ 魔物 → 人口収容力
+  world.mana = computeMana(world, world.ecology);
+  applyManaCrystals(world, world.resources, world.mana.crystal);
+  world.monsters = computeMonsters(world, world.ecology, world.mana);
+  applyMonsterPressure(world.ecology, world.monsters);
+  world.stats = computeHypsometryStats(world.elevation, grid.area);
+}
+
+/** 海面水準・気温など「地形を作り直さない」パラメータ変更（ディープタイム状態を保持） */
+export function recalibrateWorld(world: World, params: Partial<WorldParams>): World {
+  const next: World = { ...world, params: { ...world.params, ...params } };
+  calibrate(next);
+  return next;
+}
+
+/** ディープタイム: +dt Myr のプレート剛体回転を適用（ウィルソン・サイクル） */
+export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World {
+  const grid = getGrid();
+  const N = grid.N;
+  const noise = terrainNoise(world.params.seed);
+  const rng = new Rng(world.params.seed).fork(`deep-${world.ageMyr}`);
+
+  // 1) 現在の山脈を地殻に焼き込み（プレートと共に運ばれる）
+  const tectOld = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise);
+  const orogeny = new Float32Array(N);
+  for (let i = 0; i < N; i++) orogeny[i] = world.orogeny[i] + 0.3 * Math.max(0, tectOld[i]);
+
+  // 2) 剛体回転で移流
+  const adv = advectPlates(
+    grid,
+    world.plates,
+    world.plateId,
+    [world.crust, world.baseHeight, orogeny],
+    0,
+    dtMyr,
+  );
+  const [crust, baseHeight, oro] = adv.fields;
+
+  // 3) 衝突造山・新生海洋地殻・侵食
+  for (let i = 0; i < N; i++) {
+    if (adv.newCrust[i]) {
+      const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
+      crust[i] = 0;
+      oro[i] = 0;
+      baseHeight[i] = 0.3 + 0.05 * noise.fbm(x * 4 + world.ageMyr, y * 4, z * 4, 4);
+    }
+    if (adv.collision[i] > 0) oro[i] += 0.1 * adv.collision[i];
+    oro[i] *= 0.5; // 侵食
+  }
+
+  // 4) オイラー極の揺らぎ（プレート運動の再編）
+  const plates = world.plates.map((p) => {
+    const [ax, ay, az] = p.eulerPole;
+    const j = rng.unitVector();
+    const nx = ax + 0.25 * j[0], ny = ay + 0.25 * j[1], nz = az + 0.25 * j[2];
+    const l = Math.hypot(nx, ny, nz);
+    return { ...p, eulerPole: [nx / l, ny / l, nz / l] as [number, number, number] };
+  });
+  computePlateAreas(grid, plates, adv.plateId);
+
+  const boundary = computeBoundaries(grid, plates, adv.plateId);
+  const next: World = {
+    ...world,
+    ageMyr: world.ageMyr + dtMyr,
+    plates,
+    plateId: adv.plateId,
+    crust,
+    baseHeight,
+    orogeny: oro,
+    boundary,
+  };
+  composeHeight(next, noise);
+  calibrate(next);
+  return next;
+}
+
+export interface CellInfo {
+  index: number;
+  gx: number;
+  gy: number;
+  lat: number;
+  lon: number;
+  elevation: number;
+  plateId: number;
+}
+
+export function cellInfo(world: World, gx: number, gy: number): CellInfo {
+  const grid = getGrid();
+  const x = ((Math.floor(gx) % grid.W) + grid.W) % grid.W;
+  const y = Math.max(0, Math.min(grid.H - 1, Math.floor(gy)));
+  const i = y * grid.W + x;
+  return {
+    index: i,
+    gx: x,
+    gy: y,
+    lat: grid.latDeg(i),
+    lon: grid.lonDeg(i),
+    elevation: world.elevation[i],
+    plateId: world.plateId[i],
+  };
+}

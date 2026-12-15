@@ -1,0 +1,205 @@
+import type { ReactNode } from 'react';
+import { useWorldStore } from '../store/useWorldStore';
+import type { WorldParams } from '../types/world';
+import { fmtPct } from './format';
+import { KOPPEN_INFO } from '../engine/climate';
+import { getGrid } from '../engine/sphere';
+import { Koppen, type World } from '../types/world';
+import { useMemo } from 'react';
+
+interface SliderProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  display: string;
+  note?: ReactNode;
+  disabled?: boolean;
+  onChange: (v: number) => void;
+  onCommit?: () => void;
+}
+
+function Slider({ label, value, min, max, step, display, note, disabled, onChange, onCommit }: SliderProps) {
+  return (
+    <div className={`space-y-1 ${disabled ? 'opacity-50' : ''}`}>
+      <div className="flex items-baseline justify-between text-xs">
+        <span className="text-slate-300">{label}</span>
+        <span className="font-mono text-sky-300">{display}</span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onCommit}
+        onKeyUp={onCommit}
+        className="w-full accent-sky-500"
+      />
+      {note && <p className="text-[10px] leading-snug text-slate-500">{note}</p>}
+    </div>
+  );
+}
+
+function Bar({ label, value, color }: { label: string; value: number; color: string }) {
+  return (
+    <div className="flex items-center gap-2 text-[11px]">
+      <span className="w-20 shrink-0 text-slate-400">{label}</span>
+      <div className="h-2 flex-1 overflow-hidden rounded bg-slate-800">
+        <div className={`h-full ${color}`} style={{ width: `${Math.min(100, value * 100)}%` }} />
+      </div>
+      <span className="w-12 text-right font-mono text-slate-300">{fmtPct(value)}</span>
+    </div>
+  );
+}
+
+export function LeftSidebar() {
+  const params = useWorldStore((s) => s.params);
+  const world = useWorldStore((s) => s.world);
+  const busy = useWorldStore((s) => s.busy);
+  const setParams = useWorldStore((s) => s.setParams);
+  const recalibrate = useWorldStore((s) => s.recalibrate);
+  const generate = useWorldStore((s) => s.generate);
+
+  const set = (k: keyof WorldParams) => (v: number) => setParams({ [k]: v } as Partial<WorldParams>);
+  const commitIfChanged = (k: keyof WorldParams, fn: () => void) => () => {
+    if (world && world.params[k] !== params[k]) fn();
+  };
+
+  return (
+    <aside className="flex w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-slate-800 bg-slate-900/80 p-4 text-slate-200">
+      <section className="space-y-4">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">惑星パラメータ</h2>
+        <Slider
+          label="海面水準（海洋面積）"
+          value={params.oceanFraction}
+          min={0.55}
+          max={0.85}
+          step={0.01}
+          display={fmtPct(params.oceanFraction, 0)}
+          note="h_sea を二分探索で自動較正"
+          disabled={!!busy}
+          onChange={set('oceanFraction')}
+          onCommit={commitIfChanged('oceanFraction', recalibrate)}
+        />
+        <Slider
+          label="全球平均気温"
+          value={params.globalTemperature}
+          min={0}
+          max={30}
+          step={0.5}
+          display={`${params.globalTemperature.toFixed(1)} °C`}
+          note={world ? `氷床緯度 ≈ ${world.iceLatitude.toFixed(0)}°（気候・河川も再計算）` : undefined}
+          disabled={!!busy}
+          onChange={set('globalTemperature')}
+          onCommit={commitIfChanged('globalTemperature', recalibrate)}
+        />
+        <Slider
+          label="大気水分量"
+          value={params.moisture}
+          min={0.3}
+          max={2}
+          step={0.05}
+          display={`× ${params.moisture.toFixed(2)}`}
+          note="全球平均降水量 = 1,000 mm × 倍率（気候・河川を再計算）"
+          disabled={!!busy}
+          onChange={set('moisture')}
+          onCommit={commitIfChanged('moisture', recalibrate)}
+        />
+        <Slider
+          label="マナ噴出量"
+          value={params.manaOutput}
+          min={0}
+          max={2}
+          step={0.05}
+          display={`× ${params.manaOutput.toFixed(2)}`}
+          note="惑星内部からのマナ湧出量（マナ場・魔物・地域性を再計算）"
+          disabled={!!busy}
+          onChange={set('manaOutput')}
+          onCommit={commitIfChanged('manaOutput', recalibrate)}
+        />
+        <Slider
+          label="主要プレート数"
+          value={params.plateCount}
+          min={5}
+          max={14}
+          step={1}
+          display={`${params.plateCount} 枚 + 小 2〜3`}
+          note="変更すると同じシードで再生成"
+          disabled={!!busy}
+          onChange={set('plateCount')}
+          onCommit={commitIfChanged('plateCount', () => generate())}
+        />
+      </section>
+
+      {world && (
+        <section className="space-y-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">ヒュプソメトリー</h2>
+          <Bar label="陸地比率" value={world.stats.landFraction} color="bg-emerald-500" />
+          <div className="pt-1 text-[10px] text-slate-500">陸地の標高分布</div>
+          <Bar label="0–200 m" value={world.stats.lowland} color="bg-lime-500" />
+          <Bar label="200–500 m" value={world.stats.hills} color="bg-yellow-500" />
+          <Bar label="500–1500 m" value={world.stats.uplands} color="bg-orange-500" />
+          <Bar label="1500 m 以上" value={world.stats.highlands} color="bg-rose-500" />
+          <div className="grid grid-cols-2 gap-1 pt-2 font-mono text-[11px] text-slate-400">
+            <span>最高峰</span>
+            <span className="text-right text-slate-200">{Math.round(world.stats.maxElevation).toLocaleString()} m</span>
+            <span>最深部</span>
+            <span className="text-right text-slate-200">{Math.round(world.stats.minElevation).toLocaleString()} m</span>
+            <span>h_sea</span>
+            <span className="text-right text-slate-200">{world.seaLevel.toFixed(4)}</span>
+            <span>プレート</span>
+            <span className="text-right text-slate-200">
+              {world.plates.filter((p) => !p.isMinor).length} + {world.plates.filter((p) => p.isMinor).length}
+            </span>
+          </div>
+        </section>
+      )}
+
+      {world && <ClimateStats world={world} />}
+    </aside>
+  );
+}
+
+function ClimateStats({ world }: { world: World }) {
+  const shares = useMemo(() => {
+    const g = getGrid();
+    const acc = new Array(11).fill(0);
+    let land = 0;
+    for (let i = 0; i < g.N; i++) {
+      if (world.elevation[i] < 0) continue;
+      land += g.area[i];
+      acc[world.climate.koppen[i]] += g.area[i];
+    }
+    return acc.map((v) => v / (land || 1));
+  }, [world]);
+  const hyd = world.hydrology;
+  return (
+    <section className="space-y-1.5">
+      <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">気候区分（陸地比）</h2>
+      {Object.values(Koppen)
+        .filter((k) => k !== Koppen.Ocean)
+        .map((k) => (
+          <div key={k} className="flex items-center gap-2 text-[11px]">
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${KOPPEN_INFO[k].color.join(',')})` }} />
+            <span className="flex-1 truncate text-slate-400">{KOPPEN_INFO[k].name}</span>
+            <span className="font-mono text-slate-300">{fmtPct(shares[k])}</span>
+          </div>
+        ))}
+      <h2 className="pt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">水文</h2>
+      <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-slate-400">
+        <span>大河川水系</span>
+        <span className="text-right text-slate-200">{hyd.systems.length}</span>
+        <span>河川区間</span>
+        <span className="text-right text-slate-200">{hyd.rivers.length}</span>
+        <span>描画閾値</span>
+        <span className="text-right text-slate-200">{Math.round(hyd.riverThreshold).toLocaleString()} m³/s</span>
+        <span>最大流量</span>
+        <span className="text-right text-slate-200">{Math.round(hyd.maxFlux).toLocaleString()} m³/s</span>
+      </div>
+    </section>
+  );
+}

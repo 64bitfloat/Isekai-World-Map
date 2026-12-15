@@ -1,0 +1,353 @@
+// 説明チェーン: 「なぜこの地点はこうなっているのか」を上流の原因から組み立てる。
+// すべてシミュレーション結果そのものから計算し、後付けの物語は作らない。
+// LLM 対話（Phase 4）にも、この構造化された事実だけを根拠として渡す。
+import { BoundaryType, Koppen, type World } from '../types/world';
+import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailingWind } from './climate';
+import { IRRIGATION_RATIO, LIMIT_INFO, Limit, SOIL_INFO, Soil } from './ecology';
+import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
+import { getGrid, wrapX } from './sphere';
+import { manaLevel, manaSourceParts } from './mana';
+import { MONSTER_CAPACITY_COST } from './monsters';
+import { regionalTraits } from './character';
+
+export type Effect = 'up' | 'down' | 'neutral';
+export interface Reason {
+  /** 原因 */
+  cause: string;
+  /** その結果 */
+  effect: string;
+  sign: Effect;
+}
+export interface Explanation {
+  topic: string;
+  /** 結論 */
+  result: string;
+  reasons: Reason[];
+}
+
+/** 緯度による大気大循環の帯 */
+export function circulationBand(latDeg: number): { name: string; note: string; sign: Effect } {
+  const a = Math.abs(latDeg);
+  if (a < 8) return { name: '熱帯収束帯', note: '貿易風が収束して上昇気流が起こり、スコールが多い', sign: 'up' };
+  if (a < 23) return { name: '貿易風帯', note: '東風が海から湿気を運ぶ（大陸東岸で多雨・西岸で乾燥）', sign: 'neutral' };
+  if (a < 35) return { name: '亜熱帯高圧帯', note: 'ハドレー循環の下降気流で雲ができにくく、砂漠ができやすい', sign: 'down' };
+  if (a < 60) return { name: '偏西風帯', note: '西風が温帯低気圧を運ぶ（大陸西岸で多雨）', sign: 'neutral' };
+  if (a < 70) return { name: '寒帯前線帯', note: '寒気と暖気がぶつかり前線性の降水がある', sign: 'up' };
+  return { name: '極高圧帯', note: '冷たい下降気流で極めて乾燥する（寒冷砂漠）', sign: 'down' };
+}
+
+interface UpwindTrace {
+  /** 風上で最初に海に出るまでの距離 [km]（見つからなければ null） */
+  oceanKm: number | null;
+  /** そこまでに越える最高標高 [m] */
+  barrier: number;
+  barrierKm: number;
+  /** 風上の海の海面水温偏差 */
+  oceanAnomaly: number;
+  /** 2 セル風上の標高 */
+  upwind2: number;
+}
+
+/** 雨陰を作りうる山地の最大距離 [km]（それより遠い山の影響は大陸度として扱う） */
+export const RAIN_SHADOW_KM = 1200;
+
+/** 卓越風を風上へたどる */
+export function traceUpwind(world: World, i: number, maxSteps = 40): UpwindTrace {
+  const g = getGrid();
+  const cellKm = (Math.PI * 6371) / g.H;
+  let x = i % g.W;
+  let y = Math.floor(i / g.W);
+  const out: UpwindTrace = { oceanKm: null, barrier: -Infinity, barrierKm: 0, oceanAnomaly: 0, upwind2: world.elevation[i] };
+  let fx = x + 0.5, fy = y + 0.5, km = 0;
+  for (let s = 1; s <= maxSteps; s++) {
+    const lat = g.rowLat[Math.min(g.H - 1, Math.max(0, Math.floor(fy)))];
+    const [u, v] = prevailingWind((lat * 180) / Math.PI);
+    const m = Math.hypot(u, v) || 1;
+    const cl = Math.max(0.2, Math.cos(lat));
+    fx -= u / m / cl;
+    fy += v / m;
+    if (fy < 0 || fy >= g.H) break;
+    km += cellKm;
+    x = wrapX(Math.floor(fx), g.W);
+    y = Math.floor(fy);
+    const j = y * g.W + x;
+    const e = world.elevation[j];
+    if (s === 2) out.upwind2 = e;
+    if (e < 0) {
+      out.oceanKm = km;
+      out.oceanAnomaly = world.climate.sstAnomaly[j];
+      break;
+    }
+    if (e > out.barrier && km <= RAIN_SHADOW_KM) {
+      out.barrier = e;
+      out.barrierKm = km;
+    }
+  }
+  return out;
+}
+
+/** 最寄りの海までの距離 [km]（風向きによらない, maxCells 以内になければ null） */
+export function nearestOceanKm(world: World, i: number, maxCells = 8): number | null {
+  const g = getGrid();
+  const x0 = i % g.W, y0 = Math.floor(i / g.W);
+  const cellKm = (Math.PI * 6371) / g.H;
+  let best: number | null = null;
+  for (let dy = -maxCells; dy <= maxCells; dy++) {
+    const y = y0 + dy;
+    if (y < 0 || y >= g.H) continue;
+    const kx = cellKm * Math.cos(g.rowLat[y]);
+    for (let dx = -maxCells; dx <= maxCells; dx++) {
+      const j = y * g.W + wrapX(x0 + dx, g.W);
+      if (world.elevation[j] >= 0) continue;
+      const d = Math.hypot(dx * kx, dy * cellKm);
+      if (best === null || d < best) best = d;
+    }
+  }
+  return best;
+}
+
+const fmt = (v: number, d = 0) => v.toLocaleString('ja-JP', { maximumFractionDigits: d, minimumFractionDigits: d });
+
+export function explainCell(world: World, i: number): Explanation[] {
+  const g = getGrid();
+  const lat = g.latDeg(i);
+  const e = world.elevation[i];
+  const c = world.climate;
+  const out: Explanation[] = [];
+  const land = e >= 0;
+
+  // ---------------- 地形
+  {
+    const b = world.boundary;
+    const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
+    const bt = b.type[near];
+    const d = b.distanceKm[i];
+    const reasons: Reason[] = [];
+    const plate = world.plates[world.plateId[i]];
+    reasons.push({
+      cause: `${plate.isOceanic ? '海洋' : '大陸'}プレート #${plate.id} の上`,
+      effect: plate.isOceanic ? '重い玄武岩質の地殻で、ふつうは海底になる' : '軽い花崗岩質の地殻が浮かび、陸地を作る',
+      sign: 'neutral',
+    });
+    if (d < 600) {
+      const k = b.convergence[near];
+      const what =
+        bt === BoundaryType.Convergent
+          ? k > 0.15
+            ? 'プレートの収束で地殻が押し上げられ、山脈や火山弧ができる'
+            : '弱い収束で丘陵が隆起する'
+          : bt === BoundaryType.Divergent
+            ? 'プレートが離れて地殻が裂け、地溝や海嶺ができる'
+            : '横ずれ断層で地形が食い違う';
+      reasons.push({ cause: `プレート境界から ${fmt(d)} km`, effect: what, sign: bt === BoundaryType.Convergent ? 'up' : 'down' });
+    } else {
+      reasons.push({ cause: `プレート境界から ${fmt(d)} km 離れた安定地塊`, effect: '長い侵食で起伏がなだらかになっている', sign: 'neutral' });
+    }
+    if (world.ice[i] > 50) reasons.push({ cause: `氷床 ${fmt(world.ice[i])} m`, effect: '氷の厚みの分だけ標高が上がっている', sign: 'up' });
+    out.push({ topic: '地形', result: land ? `標高 ${fmt(e)} m` : `水深 ${fmt(-e)} m`, reasons });
+  }
+
+  // ---------------- 気温
+  {
+    const base = baseSeaLevelTemp(lat, world.params.globalTemperature);
+    const lapse = land ? (LAPSE_RATE * e) / 1000 : 0;
+    const marine = c.seaLevelTemp[i] - base;
+    const reasons: Reason[] = [
+      { cause: `緯度 ${fmt(Math.abs(lat), 1)}°${lat >= 0 ? 'N' : 'S'}`, effect: `日射量から決まる基準気温は ${fmt(base, 1)}°C`, sign: 'neutral' },
+    ];
+    if (lapse > 0.5) reasons.push({ cause: `標高 ${fmt(e)} m`, effect: `気温減率 6.5°C/km により −${fmt(lapse, 1)}°C`, sign: 'down' });
+    if (Math.abs(marine) > 0.5) {
+      reasons.push({
+        cause: land ? '海流と海からの距離' : '海流',
+        effect: `${marine > 0 ? '暖流・海洋性の気団で' : '寒流・湧昇で'} ${marine > 0 ? '+' : ''}${fmt(marine, 1)}°C`,
+        sign: marine > 0 ? 'up' : 'down',
+      });
+    }
+    if (land) {
+      const cont = c.continentality[i];
+      reasons.push({
+        cause: `大陸度 ${fmt(cont * 100)}%`,
+        effect: `年較差 ${fmt(c.amplitude[i], 1)}°C（${cont > 0.6 ? '内陸で夏暑く冬寒い' : cont < 0.3 ? '海に近く温和' : '中間'}）`,
+        sign: 'neutral',
+      });
+    }
+    out.push({ topic: '気温', result: `年平均 ${fmt(c.temperature[i], 1)}°C`, reasons });
+  }
+
+  out.push(explainMana(world, i));
+  if (!land) return out;
+
+  // ---------------- 降水
+  {
+    const p = c.precipitation[i];
+    const band = circulationBand(lat);
+    const tr = traceUpwind(world, i);
+    const reasons: Reason[] = [{ cause: band.name, effect: band.note, sign: band.sign }];
+    if (tr.oceanKm !== null && tr.oceanKm < 400) {
+      reasons.push({ cause: `風上 ${fmt(tr.oceanKm)} km に海`, effect: '湿った海風が直接吹き込む', sign: 'up' });
+    } else {
+      reasons.push({
+        cause: tr.oceanKm === null ? '風上をたどっても海が遠い' : `風上の海まで ${fmt(tr.oceanKm)} km`,
+        effect: '内陸へ運ばれる途中で水蒸気が雨として落ちきる（大陸度）',
+        sign: 'down',
+      });
+    }
+    const coastKm = nearestOceanKm(world, i);
+    if (coastKm !== null && coastKm <= 500 && (tr.oceanKm === null || tr.oceanKm > 400)) {
+      reasons.push({ cause: `海岸から約 ${fmt(coastKm)} km`, effect: '卓越風は陸から吹くが、海陸風・季節風や低気圧の渦で海の湿気が入り込む', sign: 'up' });
+    }
+    if (coastKm !== null && coastKm <= 650 && e > 800) {
+      reasons.push({ cause: `海に近い標高 ${fmt(e)} m の山地`, effect: '湿った空気が山にぶつかって持ち上げられ、大量の雨になる', sign: 'up' });
+    }
+    if (coastKm === null && tr.oceanKm !== null && tr.oceanKm > 800 && p > 900) {
+      reasons.push({ cause: '内陸でも湿潤', effect: '森林の蒸散で水分が再循環し、雨が繰り返し降る（アマゾン型）', sign: 'up' });
+    }
+    if (tr.barrier > e + 1000 && tr.barrier > 1500) {
+      reasons.push({ cause: `風上 ${fmt(tr.barrierKm)} km に標高 ${fmt(tr.barrier)} m の山地`, effect: '風上側で雨を降らせ尽くした乾いた風が吹き下ろす（雨陰）', sign: 'down' });
+    } else if (e - Math.max(0, tr.upwind2) > 300) {
+      reasons.push({ cause: '風上に向いた斜面', effect: '空気が持ち上げられて冷え、地形性の雨が降る', sign: 'up' });
+    }
+    if (tr.oceanKm !== null && tr.oceanKm < 800 && Math.abs(tr.oceanAnomaly) > 1) {
+      reasons.push(
+        tr.oceanAnomaly < 0
+          ? { cause: '風上の海が寒流', effect: '下層の空気が冷やされて安定し、雲が育たない（海岸砂漠の原因）', sign: 'down' }
+          : { cause: '風上の海が暖流', effect: '蒸発が盛んで湿った空気が届く', sign: 'up' },
+      );
+    }
+    out.push({ topic: '降水', result: `年 ${fmt(p)} mm`, reasons });
+  }
+
+  // ---------------- 気候区分
+  {
+    const t = c.temperature[i];
+    const tw = t + c.amplitude[i] / 2;
+    const tc = t - c.amplitude[i] / 2;
+    const k = c.koppen[i];
+    const pth = aridityThreshold(t, c.summerDry[i]);
+    const reasons: Reason[] = [];
+    if (k === Koppen.EF || k === Koppen.ET) reasons.push({ cause: `最暖月 ${fmt(tw, 1)}°C`, effect: k === Koppen.EF ? '夏でも 0°C 未満で氷が融けない' : '夏でも 10°C 未満で樹木が育たない', sign: 'down' });
+    else if (k === Koppen.BW || k === Koppen.BS) reasons.push({ cause: `年降水 ${fmt(c.precipitation[i])} mm < 乾燥限界 ${fmt(pth)} mm`, effect: '蒸発が降水を上回る', sign: 'down' });
+    else {
+      reasons.push({ cause: `最寒月 ${fmt(tc, 1)}°C`, effect: tc >= 18 ? '一年中 18°C 以上 → 熱帯' : tc >= -3 ? '冬も −3°C 以上 → 温帯' : '冬は −3°C 未満 → 冷帯', sign: 'neutral' });
+      if (k === Koppen.Cs) reasons.push({ cause: '夏の乾燥', effect: '夏は亜熱帯高圧帯に覆われ、冬に偏西風の雨が降る', sign: 'neutral' });
+    }
+    out.push({ topic: '気候区分', result: `${KOPPEN_INFO[k].code} ${KOPPEN_INFO[k].name}`, reasons });
+  }
+
+  // ---------------- 土壌
+  {
+    const eco = world.ecology;
+    const s = eco.soil[i];
+    const hyd = world.hydrology;
+    const why: Record<number, string> = {
+      [Soil.Alluvial]: `流量 ${fmt(hyd.flux[i])} m³/s の大河が氾濫し、上流の養分を毎年運んでくる`,
+      [Soil.Andosol]: '近くの火山弧・リフトの火山灰が鉱物養分を供給する',
+      [Soil.Chernozem]: '半乾燥の草原で、草の根が毎年枯れて厚い腐植層になる',
+      [Soil.Cambisol]: '温帯の落葉樹林で、落ち葉がほどよく分解される',
+      [Soil.Podzol]: '冷涼で針葉樹の落ち葉が分解されにくく、酸性の水が養分を流す',
+      [Soil.Laterite]: '高温多雨で養分が流し去られ、鉄とアルミだけが残る',
+      [Soil.Aridisol]: '雨が少なく植物が育たないので腐植ができない',
+      [Soil.Lithosol]: '急斜面・高山で、土ができる前に崩れ落ちる',
+      [Soil.Cryosol]: '永久凍土で根が張れず、分解も進まない',
+      [Soil.None]: '氷床の下',
+    };
+    out.push({
+      topic: '土壌',
+      result: `${SOIL_INFO[s].name}（肥沃度 ${fmt(SOIL_INFO[s].fertility * 100)}%）`,
+      reasons: [{ cause: SOIL_INFO[s].name, effect: why[s], sign: SOIL_INFO[s].fertility >= 0.7 ? 'up' : 'down' }],
+    });
+  }
+
+  // ---------------- 人口収容力
+  {
+    const eco = world.ecology;
+    const f = eco.factors;
+    const pct = (v: Float32Array) => `${fmt(v[i] * 100)}%`;
+    const reasons: Reason[] = [
+      { cause: `生育期の気温 ${pct(f.temperature)}`, effect: '最暖月 9〜18°C で作物が育つようになる', sign: f.temperature[i] > 0.8 ? 'up' : 'down' },
+      {
+        cause: `水 ${pct(f.water)}`,
+        effect: eco.irrigable[i] ? '大河の水で灌漑できる' : `降水と蒸発散の比（灌漑には流量 ${fmt(world.hydrology.riverThreshold * IRRIGATION_RATIO)} m³/s 以上の川が必要）`,
+        sign: f.water[i] > 0.8 ? 'up' : 'down',
+      },
+      { cause: `土壌 ${pct(f.soil)}`, effect: SOIL_INFO[eco.soil[i]].name, sign: f.soil[i] > 0.6 ? 'up' : 'down' },
+      { cause: `地形 ${pct(f.slope)}`, effect: `最大勾配 ${fmt(eco.slope[i], 1)} m/km`, sign: f.slope[i] > 0.8 ? 'up' : 'down' },
+      { cause: `健康 ${pct(f.health)}`, effect: '高温多湿の低地ではマラリアなどの風土病が人口を抑える', sign: f.health[i] > 0.9 ? 'neutral' : 'down' },
+    ];
+    if (eco.pastoral[i] > eco.agriculture[i]) reasons.push({ cause: '農耕より牧畜が有利', effect: `遊牧で ${fmt(eco.pastoral[i], 1)} 人/km² を養える`, sign: 'neutral' });
+    if (eco.fishing[i] > 2) reasons.push({ cause: '豊かな漁場に面する', effect: `漁労で +${fmt(eco.fishing[i], 1)} 人/km²`, sign: 'up' });
+    const lim = eco.limit[i];
+    out.push({
+      topic: '人口収容力',
+      result: `${fmt(eco.capacity[i], 1)} 人/km²（${lim === Limit.None ? '目立った制約なし' : `主な制約: ${LIMIT_INFO[lim]}`}）`,
+      reasons,
+    });
+  }
+
+  // ---------------- 資源
+  {
+    const reasons: Reason[] = [];
+    for (const k of RESOURCE_TYPES) {
+      const v = world.resources[k][i];
+      if (v >= DEPOSIT_THRESHOLD) reasons.push({ cause: `${RESOURCE_INFO[k].name}（豊度 ${fmt(v * 100)}%）`, effect: RESOURCE_INFO[k].origin, sign: 'up' });
+    }
+    out.push({ topic: '天然資源', result: reasons.length ? reasons.map((r) => r.cause.split('（')[0]).join('・') : '目立った資源なし', reasons });
+  }
+
+  // ---------------- 魔物と生態
+  {
+    const mon = world.monsters;
+    const mana = world.mana;
+    const reasons: Reason[] = [
+      {
+        cause: `生物が吸収するマナ（大気マナ × 一次生産 ${fmt(world.ecology.npp[i])} g/m²）`,
+        effect: `魔性を帯びた生物量は平均の ${fmt(mon.magicBiomass[i], 1)} 倍 → 魔物の生息密度 ${fmt(mon.density[i] * 100)}%`,
+        sign: mon.density[i] > 0.5 ? 'up' : 'neutral',
+      },
+      {
+        cause: `マナ指数 ${fmt(mana.index[i], 1)}・餌${world.ecology.npp[i] < 600 ? 'が乏しい' : 'は十分'}`,
+        effect: `マナ過多で飢えた個体ほど狂暴化する → 攻撃性 ${fmt(mon.aggression[i] * 100)}%`,
+        sign: mon.aggression[i] > 0.4 ? 'up' : 'neutral',
+      },
+    ];
+    if (mon.threat[i] > 0.05) {
+      reasons.push({
+        cause: `人への脅威 ${fmt(mon.threat[i] * 100)}%`,
+        effect: `耕地・家畜の防衛と被害で人口収容力が ${fmt(mon.threat[i] * MONSTER_CAPACITY_COST * 100)}% 減る`,
+        sign: 'down',
+      });
+    }
+    const level = mon.threat[i] > 0.7 ? '魔物が跋扈する' : mon.threat[i] > 0.3 ? '魔物が出没する' : mon.density[i] > 0.4 ? '魔性の生物は多いがおとなしい' : '魔物は少ない';
+    out.push({ topic: '魔物と生態', result: level, reasons });
+  }
+
+  // ---------------- 地域性（ここに都市ができたら）
+  {
+    const traits = regionalTraits(world, i);
+    const reasons: Reason[] = traits.flatMap((t) => [
+      { cause: `${t.name}（${fmt(t.score * 100)}%）`, effect: t.chain.join(' '), sign: 'up' as Effect },
+    ]);
+    out.push({ topic: '地域性', result: traits.length ? traits.map((t) => t.name).slice(0, 3).join('・') : '目立った特色なし', reasons });
+  }
+  return out;
+}
+
+/** マナ: どこで湧き、どう運ばれ、どこへ消えるか */
+function explainMana(world: World, i: number): Explanation {
+  const m = world.mana;
+  const lvl = manaLevel(m.index[i]);
+  const parts = manaSourceParts(world, i, m.hotspots);
+  const reasons: Reason[] = [];
+  if (parts.rift > 0.2) reasons.push({ cause: '発散境界・リフトの近く', effect: 'マントルの上昇流とともにマナが湧き上がる', sign: 'up' });
+  if (parts.arc > 0.15) reasons.push({ cause: '沈み込み帯の火山弧', effect: '沈み込むプレートから絞り出されたマナがマグマとともに上昇する', sign: 'up' });
+  if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(world.elevation[i])} m の高山`, effect: '厚い山根が深部の地脈に届き、断層からマナが漏れ出す', sign: 'up' });
+  if (parts.hotspot > 0.2) reasons.push({ cause: 'ホットスポット（マントルプルーム）', effect: '地球深部から直接マナが噴き上がる', sign: 'up' });
+  if (m.ley[i] > 0.5) reasons.push({ cause: `地脈 ${fmt(m.ley[i] * 100)}%`, effect: 'プレート境界の破砕帯がマナの通り道（レイライン）になっている', sign: 'up' });
+  const local = 0.6 * m.emission[i];
+  if (m.ambient[i] > local * 1.5) reasons.push({ cause: '卓越風', effect: '風上の湧出地から大気に乗って運ばれてきたマナが大半', sign: 'neutral' });
+  if (world.climate.precipitation[i] > 1500) reasons.push({ cause: `年 ${fmt(world.climate.precipitation[i])} mm の雨`, effect: '大気中のマナが雨で洗い落とされ、川へ流れる', sign: 'down' });
+  if (world.elevation[i] >= 0 && world.ecology.npp[i] > 1200) reasons.push({ cause: '豊かな森林', effect: '生物がマナを吸収する（森はマナの吸収源）', sign: 'down' });
+  if (world.resources.manaCrystal[i] >= DEPOSIT_THRESHOLD) reasons.push({ cause: world.hydrology.lake[i] ? '湖' : '河口・三角州', effect: '川が運んだマナがここで結晶化し、魔石の鉱床になっている', sign: 'up' });
+  if (!reasons.length) reasons.push({ cause: '湧出源から遠い', effect: '安定した地塊で、マナはわずかに漂う程度', sign: 'down' });
+  return { topic: 'マナ', result: `${lvl.name}（指数 ${fmt(m.index[i], 1)}）`, reasons };
+}

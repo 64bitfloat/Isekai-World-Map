@@ -1,0 +1,233 @@
+// ============================================================
+// 型定義: 地球物理準拠 架空世界シミュレーター
+// ============================================================
+
+import type { EcologyField } from '../engine/ecology';
+import type { ResourceField } from '../engine/resources';
+import type { ManaField } from '../engine/mana';
+import type { MonsterField } from '../engine/monsters';
+
+export type Vec3 = [number, number, number];
+
+/** 内部計算グリッド解像度（正距円筒, 2:1） */
+export const GRID_W = 256;
+export const GRID_H = 128;
+
+export interface WorldParams {
+  seed: string;
+  /** 目標海洋面積比率（0.55〜0.85, 既定 0.70）→ 海面水準 h_sea を自動キャリブレーション */
+  oceanFraction: number;
+  /** 全球平均気温 [°C]（既定 15） */
+  globalTemperature: number;
+  /** 大気水分量 倍率（既定 1.0） */
+  moisture: number;
+  /** マナ噴出量 倍率（既定 1.0） */
+  manaOutput: number;
+  /** 主要プレート枚数（5〜14）。小プレート2〜3枚は自動追加 */
+  plateCount: number;
+}
+
+export const DEFAULT_PARAMS: WorldParams = {
+  seed: 'isekai',
+  oceanFraction: 0.7,
+  globalTemperature: 15,
+  moisture: 1.0,
+  manaOutput: 1.0,
+  plateCount: 9,
+};
+
+export const BoundaryType = {
+  None: 0,
+  Divergent: 1,
+  Convergent: 2,
+  Transform: 3,
+} as const;
+export type BoundaryType = (typeof BoundaryType)[keyof typeof BoundaryType];
+
+export interface Plate {
+  id: number;
+  /** 海洋地殻プレートか（false=大陸地殻プレート） */
+  isOceanic: boolean;
+  /** 小プレートか */
+  isMinor: boolean;
+  /** オイラー極（単位ベクトル, 惑星中心座標系） */
+  eulerPole: Vec3;
+  /** 角速度 [rad / Myr] */
+  angularVelocity: number;
+  /** 地殻密度 [g/cm³]（沈み込み判定用） */
+  density: number;
+  /** ボロノイ母点（単位ベクトル） */
+  seed: Vec3;
+  /** 面積比（全球=1） */
+  area: number;
+  color: [number, number, number];
+}
+
+export interface BoundaryField {
+  /** 各セルの境界種別（境界セルのみ非0） */
+  type: Uint8Array;
+  /** 正規化収束速度（+収束 / −発散, -1..1） */
+  convergence: Float32Array;
+  /** 境界を挟んだ相手プレートID（非境界は -1） */
+  otherPlate: Int16Array;
+  /** 境界を挟んだ相手側セル index（非境界は -1） */
+  otherCell: Int32Array;
+  /** 同一プレート内で最寄りの境界セル index */
+  nearest: Int32Array;
+  /** 最寄り境界までの大円距離 [km] */
+  distanceKm: Float32Array;
+}
+
+export interface HypsometryStats {
+  /** 面積加重 陸地比率 */
+  landFraction: number;
+  /** 陸地のうち 0〜200m の比率 */
+  lowland: number;
+  /** 陸地のうち 200〜500m の比率 */
+  hills: number;
+  /** 陸地のうち 500〜1500m の比率 */
+  uplands: number;
+  /** 陸地のうち 1500m以上 の比率 */
+  highlands: number;
+  maxElevation: number;
+  minElevation: number;
+}
+
+export interface World {
+  width: number;
+  height: number;
+  params: WorldParams;
+  /** 生成からの経過時間 [Myr] */
+  ageMyr: number;
+  plates: Plate[];
+  plateId: Int16Array;
+  /** 大陸地殻率 0..1（プレートと共に移流） */
+  crust: Float32Array;
+  /** 基盤起伏（プレートと共に移流する正規化高度） */
+  baseHeight: Float32Array;
+  /** 蓄積造山量（ディープタイムで移流・侵食） */
+  orogeny: Float32Array;
+  boundary: BoundaryField;
+  /** 合成直後の正規化高度 0..1 */
+  heightRaw: Float32Array;
+  /** 閉塞窪地を埋めた正規化高度 0..1（ヒュプソメトリック変換前, 描画・標高の基準） */
+  heightNorm: Float32Array;
+  /** 海面水準閾値 h_sea */
+  seaLevel: number;
+  /** 陸側の正規化レンジ（(h - h_sea) → t の較正曲線） */
+  relief: { dh: number[]; t: number[] };
+  /** 標高 [m]（氷床込み） */
+  elevation: Float32Array;
+  /** 氷床厚 [m] */
+  ice: Float32Array;
+  /** 氷床が始まる緯度 [deg] */
+  iceLatitude: number;
+  stats: HypsometryStats;
+  climate: ClimateField;
+  hydrology: HydrologyField;
+  /** Phase 3A: 生態・土壌・人口収容力 */
+  ecology: EcologyField;
+  /** Phase 3A: 天然資源の豊度 */
+  resources: ResourceField;
+  /** Phase 3B: マナ場 */
+  mana: ManaField;
+  /** Phase 3B: 魔物（マナ → 生態系） */
+  monsters: MonsterField;
+}
+
+// ============================================================
+// Phase 2: 気候・海流・水文
+// ============================================================
+
+/** ケッペン気候区分（簡略 10 区分 + 海洋） */
+export const Koppen = {
+  Ocean: 0,
+  /** 熱帯雨林気候 */
+  Af: 1,
+  /** サバナ気候 */
+  Aw: 2,
+  /** 砂漠気候 */
+  BW: 3,
+  /** ステップ気候 */
+  BS: 4,
+  /** 地中海性気候 */
+  Cs: 5,
+  /** 温暖湿潤気候 */
+  Cfa: 6,
+  /** 西岸海洋性気候 */
+  Cfb: 7,
+  /** 亜寒帯（冷帯）気候 */
+  D: 8,
+  /** ツンドラ気候 */
+  ET: 9,
+  /** 氷雪気候 */
+  EF: 10,
+} as const;
+export type Koppen = (typeof Koppen)[keyof typeof Koppen];
+
+export interface ClimateField {
+  /** 年平均気温 [°C]（気温減率込み） */
+  temperature: Float32Array;
+  /** 海面高度換算の年平均気温 [°C]（高解像度描画で標高から再計算するため） */
+  seaLevelTemp: Float32Array;
+  /** 年較差（最暖月 − 最寒月）[°C] */
+  amplitude: Float32Array;
+  /** 年降水量 [mm] */
+  precipitation: Float32Array;
+  /** 大陸度 0（海洋性）〜1（大陸性） */
+  continentality: Float32Array;
+  /** 夏季乾燥度 0..1（地中海性） */
+  summerDry: Float32Array;
+  /** 卓越風（東向き・北向き成分, |v|≤1） */
+  windU: Float32Array;
+  windV: Float32Array;
+  /** 表層海流（東向き・北向き成分） */
+  currentU: Float32Array;
+  currentV: Float32Array;
+  /** 海面水温偏差 [°C]（暖流 +, 寒流 −） */
+  sstAnomaly: Float32Array;
+  koppen: Uint8Array;
+}
+
+export interface RiverSegment {
+  id: number;
+  system: number;
+  /** 0 = 本流, 1 以上 = 支流 */
+  order: number;
+  /** 水源 → 合流点（または河口の海セル）までのセル index */
+  cells: number[];
+  /** 各セルの累積流量 [m³/s] */
+  flux: number[];
+}
+
+export interface RiverSystem {
+  id: number;
+  /** 河口（海に注ぐ陸セル） */
+  mouth: number;
+  /** 河口の先の海セル */
+  outlet: number;
+  continent: number;
+  /** 本流の長さ [セル] */
+  length: number;
+  /** 河口流量 [m³/s] */
+  mouthFlux: number;
+  segments: number[];
+}
+
+export interface HydrologyField {
+  /** 湛水後の水面高 [m]（D8 用, 海は元の標高） */
+  filled: Float64Array;
+  /** D8 流下先セル（海セルは -1） */
+  flowTo: Int32Array;
+  /** 累積流量 [m³/s] */
+  flux: Float32Array;
+  /** 湖（窪地の湛水域） */
+  lake: Uint8Array;
+  /** 陸塊（大陸・島）ID（海は -1） */
+  continentId: Int32Array;
+  /** 河川として描画する累積流量の閾値（陸地セル上位 1.5〜2.0%） */
+  riverThreshold: number;
+  maxFlux: number;
+  rivers: RiverSegment[];
+  systems: RiverSystem[];
+}

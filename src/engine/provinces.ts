@@ -1,0 +1,283 @@
+// 州（Phase 3C）: 人文地理の単位。地形の移動コストに沿って陸を分割し、
+// 隣接関係・国境の天然障壁・海路・流域・資源・地域性を集約する。
+import type { World } from '../types/world';
+import { MinHeap } from './hydrology';
+import { DEPOSIT_THRESHOLD, RESOURCE_TYPES, type ResourceType } from './resources';
+import { regionalTraits, type Trait } from './character';
+import { Rng } from './random';
+import { getGrid, smoothstep } from './sphere';
+
+export type BorderKind = 'mountain' | 'river' | 'wilds' | 'desert' | 'forest' | 'plain' | 'sea';
+
+export interface ProvinceLink {
+  to: number;
+  /** 移動コスト（日数の目安） */
+  cost: number;
+  /** 国境の天然障壁 0（開けた平原）〜1（峻険な山脈・魔境） */
+  barrier: number;
+  kind: BorderKind;
+}
+
+export interface Province {
+  id: number;
+  cells: number[];
+  /** 州都（収容力が最大のセル） */
+  center: number;
+  areaKm2: number;
+  /** 人口収容力 [人] */
+  capacity: number;
+  coastal: boolean;
+  /** 大河の河口（流域の出口）を含む */
+  riverMouth: boolean;
+  /** 州都が属する流域（河口セル index, 採用水系のみ。なければ -1） */
+  basin: number;
+  resources: ResourceType[];
+  traits: Trait[];
+  /** 尚武・城塞・魔法・聖地・遊牧の強さ（地域性スコア） */
+  martial: number;
+  fortress: number;
+  arcane: number;
+  sanctuary: number;
+  nomadic: boolean;
+  /** 魔物の脅威（州平均） */
+  threat: number;
+  links: ProvinceLink[];
+}
+
+export interface ProvinceMap {
+  provinces: Province[];
+  /** セル → 州 id（海・氷床は -1） */
+  cellProvince: Int32Array;
+  /** 移動コスト（セルに入るコスト） */
+  cellCost: Float32Array;
+}
+
+/** 戦略資源（国家が欠けると動機になる） */
+export const STRATEGIC: ResourceType[] = ['iron', 'tin', 'copper', 'salt', 'manaCrystal', 'gold'];
+
+const cellKm = () => (Math.PI * 6371) / getGrid().H;
+
+/** セルに入る移動コスト: 地形・植生・乾燥・魔物、大河は水運で安い */
+export function cellTravelCost(world: World, i: number): number {
+  const e = world.elevation[i];
+  if (e < 0 || world.ice[i] > 50) return Infinity;
+  const eco = world.ecology;
+  const terrain = 1 + eco.slope[i] / 8 + 3 * smoothstep(1500, 4000, e);
+  const k = world.climate.koppen[i];
+  const veg = eco.npp[i] > 1600 ? 1.5 : k === 3 ? 1.6 : k === 9 ? 1.3 : 1;
+  const monster = 1 + 1.5 * world.monsters.threat[i];
+  const river = world.hydrology.flux[i] >= world.hydrology.riverThreshold * 0.25 ? 0.5 : 1;
+  return terrain * veg * monster * river;
+}
+
+export function buildProvinces(world: World): ProvinceMap {
+  const g = getGrid();
+  const N = g.N;
+  const rng = new Rng(world.params.seed).fork('provinces');
+  const eco = world.ecology;
+  const cellCost = new Float32Array(N);
+  const habitable: number[] = [];
+  for (let i = 0; i < N; i++) {
+    cellCost[i] = cellTravelCost(world, i);
+    if (Number.isFinite(cellCost[i]) && !world.hydrology.lake[i]) habitable.push(i);
+  }
+
+  // ---- 州の核: 収容力の高い所ほど小さな州（人口の多い地域は細かく区切られる）
+  const order = habitable
+    .map((i) => ({ i, k: eco.capacity[i] * (0.6 + 0.8 * rng.next()) }))
+    .sort((a, b) => b.k - a.k)
+    .map((o) => o.i);
+  const taken = new Uint8Array(N);
+  const seeds: number[] = [];
+  const blockR = (i: number) => (eco.capacity[i] > 40 ? 2 : eco.capacity[i] > 10 ? 3 : 4);
+  for (const i of order) {
+    if (taken[i]) continue;
+    seeds.push(i);
+    const r = blockR(i);
+    const x0 = i % g.W, y0 = Math.floor(i / g.W);
+    for (let dy = -r; dy <= r; dy++) {
+      const y = y0 + dy;
+      if (y < 0 || y >= g.H) continue;
+      for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + 1) taken[y * g.W + (((x0 + dx) % g.W) + g.W) % g.W] = 1;
+    }
+  }
+
+  // ---- 移動コストによる多始点ダイクストラ（州は山脈・魔境を越えにくい形になる）
+  const cellProvince = new Int32Array(N).fill(-1);
+  const dist = new Float64Array(N).fill(Infinity);
+  const heap = new MinHeap();
+  seeds.forEach((s, k) => {
+    dist[s] = 0;
+    cellProvince[s] = k;
+    heap.push(0, s);
+  });
+  const done = new Uint8Array(N);
+  const nb = new Int32Array(8);
+  const isHab = new Uint8Array(N);
+  for (const i of habitable) isHab[i] = 1;
+  while (heap.size > 0) {
+    const c = heap.pop();
+    if (done[c]) continue;
+    done[c] = 1;
+    const d = dist[c];
+    const n = g.neighbors8(c, nb);
+    for (let k = 0; k < n; k++) {
+      const j = nb[k];
+      if (!isHab[j]) continue;
+      const nd = d + (cellCost[c] + cellCost[j]) / 2;
+      if (nd < dist[j]) {
+        dist[j] = nd;
+        cellProvince[j] = cellProvince[c];
+        heap.push(nd, j);
+      }
+    }
+  }
+
+  // ---- 集約
+  const P = seeds.length;
+  const cellsOf: number[][] = Array.from({ length: P }, () => []);
+  for (const i of habitable) if (cellProvince[i] >= 0) cellsOf[cellProvince[i]].push(i);
+  const mouths = new Set(world.hydrology.systems.map((s) => s.mouth));
+  const basinOfCell = (i: number): number => {
+    let j = i;
+    for (let s = 0; s < 4000; s++) {
+      if (mouths.has(j)) return j;
+      const nx = world.hydrology.flowTo[j];
+      if (nx < 0 || world.elevation[nx] < 0) return -1;
+      j = nx;
+    }
+    return -1;
+  };
+  const provinces: Province[] = cellsOf.map((cells, id) => {
+    let center = cells[0];
+    let capacity = 0, area = 0, threat = 0;
+    let coastal = false, riverMouth = false;
+    const res = new Set<ResourceType>();
+    for (const c of cells) {
+      const a = g.area[c] * 510e6;
+      area += a;
+      capacity += eco.capacity[c] * a;
+      threat += world.monsters.threat[c] * a;
+      if (eco.capacity[c] > eco.capacity[center]) center = c;
+      const n = g.neighbors8(c, nb);
+      for (let k = 0; k < n; k++) if (world.elevation[nb[k]] < 0) coastal = true;
+      if (mouths.has(c)) riverMouth = true;
+      for (const r of RESOURCE_TYPES) if (world.resources[r][c] >= DEPOSIT_THRESHOLD) res.add(r);
+    }
+    const traits = regionalTraits(world, center);
+    const score = (id: Trait['id']) => {
+      let m = 0;
+      for (const c of cells) {
+        const t = regionalTraits(world, c, 0).find((x) => x.id === id);
+        if (t) m = Math.max(m, t.score);
+      }
+      return m;
+    };
+    return {
+      id, cells, center, areaKm2: area, capacity, coastal, riverMouth, basin: basinOfCell(center),
+      resources: [...res], traits,
+      martial: score('martial'), fortress: score('fortress'), arcane: score('arcane'), sanctuary: score('sanctuary'),
+      nomadic: eco.pastoral[center] > eco.agriculture[center] && eco.pastoral[center] > 1.5,
+      threat: area > 0 ? threat / area : 0,
+      links: [],
+    };
+  });
+
+  // ---- 陸の隣接と国境の障壁
+  const pair = new Map<string, { a: number; b: number; n: number; mountain: number; river: number; wilds: number; desert: number; forest: number; cost: number }>();
+  for (const i of habitable) {
+    const pi = cellProvince[i];
+    const n = g.neighbors8(i, nb);
+    for (let k = 0; k < n; k++) {
+      const j = nb[k];
+      const pj = cellProvince[j];
+      if (pj < 0 || pj <= pi) continue;
+      const key = `${pi}:${pj}`;
+      let s = pair.get(key);
+      if (!s) {
+        s = { a: pi, b: pj, n: 0, mountain: 0, river: 0, wilds: 0, desert: 0, forest: 0, cost: 0 };
+        pair.set(key, s);
+      }
+      s.n++;
+      s.mountain += smoothstep(1200, 3500, Math.max(world.elevation[i], world.elevation[j]));
+      const hyd = world.hydrology;
+      s.river += Math.max(hyd.flux[i], hyd.flux[j]) >= hyd.riverThreshold * 0.5 ? 1 : 0;
+      s.wilds += Math.max(world.monsters.threat[i], world.monsters.threat[j]);
+      s.desert += world.climate.koppen[i] === 3 && world.climate.koppen[j] === 3 ? 1 : 0;
+      s.forest += Math.min(eco.npp[i], eco.npp[j]) > 1600 ? 1 : 0;
+      s.cost += (cellCost[i] + cellCost[j]) / 2;
+    }
+  }
+  const pathCost = (a: Province, b: Province, borderCost: number) => {
+    // 州都 → 国境 → 州都 の概算（州の大きさ × 平均コスト + 国境越え）
+    const r = (p: Province) => Math.sqrt(p.cells.length) * 0.8;
+    return (r(a) + r(b)) * cellKm() / 30 + borderCost * cellKm() / 30;
+  };
+  for (const s of pair.values()) {
+    const m = s.mountain / s.n, rv = s.river / s.n, wd = s.wilds / s.n, ds = s.desert / s.n, fr = s.forest / s.n;
+    const cand: [BorderKind, number][] = [
+      ['mountain', m],
+      ['river', 0.45 * rv],
+      ['wilds', 0.8 * wd],
+      ['desert', 0.5 * ds],
+      ['forest', 0.35 * fr],
+    ];
+    cand.sort((x, y) => y[1] - x[1]);
+    const barrier = Math.min(1, cand[0][1] + 0.3 * cand[1][1]);
+    const kind: BorderKind = barrier < 0.15 ? 'plain' : cand[0][0];
+    const cost = pathCost(provinces[s.a], provinces[s.b], s.cost / s.n);
+    provinces[s.a].links.push({ to: s.b, cost, barrier, kind });
+    provinces[s.b].links.push({ to: s.a, cost, barrier, kind });
+  }
+
+  // ---- 海路: 沿岸の州どうしを、海を 6 セル（約 900km）以内で結ぶ（海氷は通れない）
+  const MAX_SEA = 6;
+  const seaDist = new Int32Array(N);
+  for (const p of provinces) {
+    if (!p.coastal) continue;
+    seaDist.fill(-1);
+    const q: number[] = [];
+    for (const c of p.cells) {
+      const n = g.neighbors8(c, nb);
+      for (let k = 0; k < n; k++) {
+        const j = nb[k];
+        if (world.elevation[j] < 0 && seaDist[j] < 0 && world.climate.temperature[j] > -2) {
+          seaDist[j] = 1;
+          q.push(j);
+        }
+      }
+    }
+    const reached = new Map<number, number>();
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h];
+      const d = seaDist[c];
+      const n = g.neighbors8(c, nb);
+      for (let k = 0; k < n; k++) {
+        const j = nb[k];
+        const pj = cellProvince[j];
+        if (pj >= 0 && pj !== p.id) {
+          if (!reached.has(pj) || reached.get(pj)! > d) reached.set(pj, d);
+          continue;
+        }
+        if (d < MAX_SEA && world.elevation[j] < 0 && seaDist[j] < 0 && world.climate.temperature[j] > -2) {
+          seaDist[j] = d + 1;
+          q.push(j);
+        }
+      }
+    }
+    for (const [to, d] of reached) {
+      if (p.links.some((l) => l.to === to)) continue;
+      // 海は障壁として強い（渡海作戦は難しい）が、交易には安い
+      p.links.push({ to, cost: 2 + d * cellKm() / 60, barrier: Math.min(1, 0.5 + d * 0.08), kind: 'sea' });
+    }
+  }
+  // 海路を対称にする
+  for (const p of provinces) {
+    for (const l of p.links) {
+      if (l.kind !== 'sea') continue;
+      const back = provinces[l.to].links.find((x) => x.to === p.id);
+      if (!back) provinces[l.to].links.push({ ...l, to: p.id });
+    }
+  }
+  return { provinces, cellProvince, cellCost };
+}

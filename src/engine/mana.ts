@@ -1,0 +1,313 @@
+// マナ物理（Phase 3B）
+//
+// マナは「惑星内部から湧き出し、地脈を通り、地表で大気に放出され、風で運ばれ、雨で落ち、
+// 川で流され、湖や三角州で結晶化し、生物に吸収され、時間とともに散逸する」保存量として扱う。
+//
+//   発生源 S（地殻内）: 発散境界・リフト / 沈み込み帯の火山弧 / 高山の深い山根からの漏出 / ホットスポット
+//   地殻内 U: 地脈（プレート境界の破砕帯）で伝導率が高い拡散 + ゆっくり散逸 + 地表への放出
+//   大気 A : 卓越風で風下へ輸送（保存形の風上差分）+ 散逸 + 降水による洗い落とし + 生物の吸収
+//   地表  : 洗い落とされたマナは川で下流へ。土壌・水辺の生物が一部を吸収、湖・河口で結晶化、残りは海へ
+//
+// 定常状態では「発生量 = 地殻内散逸 + 大気散逸 + 生物吸収 + 海への流出 + 土壌吸収 + 結晶化」が成り立つ（テストで検証）。
+// そこから生態系（魔性生物・魔物）への作用を決める。
+import { BoundaryType, type World } from '../types/world';
+import type { EcologyField } from './ecology';
+import { Rng } from './random';
+import { getGrid, smoothstep } from './sphere';
+
+/** 反復回数（定常解の収束: 保存則の誤差 < 0.5% をテストで確認） */
+export let CRUST_ITERS = 900;
+export let AIR_ITERS = 400;
+const SOR = 1.75;
+export function setIters(c: number, a: number) {
+  CRUST_ITERS = c;
+  AIR_ITERS = a;
+}
+
+export interface Hotspot {
+  lat: number;
+  lon: number;
+  strength: number;
+}
+
+export interface ManaBudget {
+  source: number;
+  crustDecay: number;
+  airDecay: number;
+  uptake: number;
+  oceanLoss: number;
+  soil: number;
+  crystal: number;
+}
+
+export interface ManaField {
+  /** 発生源の強さ（面積あたり） */
+  source: Float32Array;
+  /** 地脈（破砕帯）の強さ 0..1 */
+  ley: Float32Array;
+  /** 地殻内マナ濃度 */
+  underground: Float32Array;
+  /** 地表への放出（面積あたり） */
+  emission: Float32Array;
+  /** 大気中マナ濃度 */
+  ambient: Float32Array;
+  /** 降水による地表への沈着（面積あたり） */
+  deposition: Float32Array;
+  /** 河川経由で土壌・水辺に吸収された量（面積あたり） */
+  soil: Float32Array;
+  /** 結晶化（魔石の生成）量（面積あたり） */
+  crystal: Float32Array;
+  /** 生物による吸収（面積あたり） */
+  uptake: Float32Array;
+  /** 体感マナ指数（陸の中央値 = 1） */
+  index: Float32Array;
+  hotspots: Hotspot[];
+  budget: ManaBudget;
+}
+
+/** 物理係数（世界観に合わせて調整可能） */
+export const MANA = {
+  /** 地殻内の拡散係数（地脈外） */
+  crustDiffusion: 0.5,
+  /** 地脈での伝導率の倍率 */
+  leyConductivity: 7,
+  /** 地殻内での散逸率 */
+  crustDecay: 0.05,
+  /** 地表への放出率（基本 / 高山 / 地脈） */
+  emitBase: 0.05,
+  emitMountain: 0.3,
+  emitLey: 0.12,
+  /** 大気中での散逸率 */
+  airDecay: 0.3,
+  /** 降水 1000mm あたりの洗い落とし率 */
+  washout: 0.6,
+  /** NPP 1000 g/m²/年 あたりの生物吸収率 */
+  bioUptake: 0.4,
+  /** 風による輸送の強さ（セル / 単位時間, 風速 1 あたり） */
+  windTransport: 10,
+  /** 河川を 1 セル流れるごとに土壌・水辺の生物が吸収する割合 */
+  riparianAbsorb: 0.12,
+  /** 湖での結晶化率（湿潤 / 乾燥した塩湖） */
+  lakeCrystalWet: 0.6,
+  lakeCrystalArid: 0.9,
+  /** 河口（三角州）での結晶化率 */
+  deltaCrystal: 0.15,
+};
+
+/** 発生源の内訳（説明用にも使う） */
+export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; mountain: number; hotspot: number } {
+  const g = getGrid();
+  const b = world.boundary;
+  const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
+  const bt = b.type[near];
+  const d = b.distanceKm[i];
+  const e = world.elevation[i];
+  // 発散境界・リフト: マントル上昇流の真上
+  const rift = bt === BoundaryType.Divergent ? Math.exp(-d / 250) : 0;
+  // 火山弧: 沈み込むスラブから脱水したマナがマグマと上昇
+  const arc = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 ? 0.5 * smoothstep(650, 200, d) : 0;
+  // 高山: 厚い山根が深部の地脈に届き、断層からマナが漏れ出す
+  const mountain = 0.8 * smoothstep(1500, 5000, e);
+  // ホットスポット: マントルプルーム
+  let hotspot = 0;
+  for (const h of hotspots) {
+    const la = (h.lat * Math.PI) / 180, lo = (h.lon * Math.PI) / 180;
+    const dot = g.vx[i] * Math.cos(la) * Math.cos(lo) + g.vy[i] * Math.cos(la) * Math.sin(lo) + g.vz[i] * Math.sin(la);
+    const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
+    hotspot += h.strength * Math.exp(-((km / 350) ** 2));
+  }
+  return { rift, arc, mountain, hotspot };
+}
+
+export function generateHotspots(seed: string): Hotspot[] {
+  const rng = new Rng(seed).fork('mana-hotspot');
+  const n = 6 + rng.int(0, 4);
+  const out: Hotspot[] = [];
+  for (let k = 0; k < n; k++) {
+    const [x, y, z] = rng.unitVector();
+    out.push({ lat: (Math.asin(z) * 180) / Math.PI, lon: (Math.atan2(y, x) * 180) / Math.PI, strength: rng.range(0.8, 1.6) });
+  }
+  return out;
+}
+
+export function emptyMana(N: number): ManaField {
+  const f = () => new Float32Array(N);
+  return {
+    source: f(), ley: f(), underground: f(), emission: f(), ambient: f(), deposition: f(), soil: f(), crystal: f(),
+    uptake: f(), index: f(), hotspots: [],
+    budget: { source: 0, crustDecay: 0, airDecay: 0, uptake: 0, oceanLoss: 0, soil: 0, crystal: 0 },
+  };
+}
+
+export function computeMana(world: World, eco: EcologyField): ManaField {
+  const g = getGrid();
+  const { W, H, N } = g;
+  const M = MANA;
+  // 系は線形なので噴出量 1 で解き、最後に倍率を掛ける（指数は「標準的な世界の陸の中央値 = 1」）
+  const out = 1;
+  const k = Math.max(0, world.params.manaOutput);
+  const hotspots = generateHotspots(world.params.seed);
+  const elev = world.elevation;
+  const c = world.climate;
+  const hyd = world.hydrology;
+  const area = new Float64Array(N);
+  const cosLat = new Float64Array(H);
+  for (let y = 0; y < H; y++) cosLat[y] = Math.max(0.02, Math.cos(g.rowLat[y]));
+  for (let i = 0; i < N; i++) area[i] = cosLat[Math.floor(i / W)];
+
+  const source = new Float32Array(N);
+  const ley = new Float32Array(N);
+  const emitRate = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const p = manaSourceParts(world, i, hotspots);
+    source[i] = out * (p.rift + p.arc + p.mountain + p.hotspot);
+    ley[i] = Math.exp(-world.boundary.distanceKm[i] / 200);
+    emitRate[i] = M.emitBase + M.emitMountain * smoothstep(1000, 4000, elev[i]) + M.emitLey * ley[i];
+  }
+
+  // ---------------- 地殻内: 拡散（地脈で高伝導）の定常解（ガウス・ザイデル）
+  const K = new Float64Array(N);
+  for (let i = 0; i < N; i++) K[i] = M.crustDiffusion * (1 + (M.leyConductivity - 1) * ley[i]);
+  // 東向き・南向きのコンダクタンス（正距円筒格子の面の長さ / 中心間距離）
+  const cE = new Float64Array(N), cS = new Float64Array(N);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const e = y * W + ((x + 1) % W);
+      // 極付近で東西の幅が 0 に近づくと拡散が硬くなり収束しないので、幅の下限を設ける
+      cE[i] = ((K[i] + K[e]) / 2) / Math.max(0.12, cosLat[y]);
+      if (y < H - 1) {
+        const s = i + W;
+        const midCos = Math.cos((g.rowLat[y] + g.rowLat[y + 1]) / 2);
+        cS[i] = ((K[i] + K[s]) / 2) * midCos;
+      }
+    }
+  }
+  const U = new Float64Array(N);
+  for (let it = 0; it < CRUST_ITERS; it++) {
+    const rev = it % 2 === 1;
+    for (let k = 0; k < N; k++) {
+      const i = rev ? N - 1 - k : k;
+      const x = i % W, y = (i - x) / W;
+      const wI = y * W + ((x - 1 + W) % W);
+      const eI = y * W + ((x + 1) % W);
+      let num = source[i] * area[i] + cE[i] * U[eI] + cE[wI] * U[wI];
+      let den = area[i] * (M.crustDecay + emitRate[i]) + cE[i] + cE[wI];
+      if (y < H - 1) { num += cS[i] * U[i + W]; den += cS[i]; }
+      if (y > 0) { num += cS[i - W] * U[i - W]; den += cS[i - W]; }
+      // 過緩和（SOR）で収束を早める
+      U[i] += SOR * (num / den - U[i]);
+    }
+  }
+  const emission = new Float32Array(N);
+  for (let i = 0; i < N; i++) emission[i] = emitRate[i] * U[i];
+
+  // ---------------- 大気: 風による保存形の輸送 + 散逸 + 洗い落とし + 生物吸収
+  const wash = new Float64Array(N);
+  const bio = new Float64Array(N);
+  const rx = new Float64Array(N), ry = new Float64Array(N);
+  const dx = new Int32Array(N), dy = new Int32Array(N);
+  for (let i = 0; i < N; i++) {
+    const y = Math.floor(i / W);
+    const x = i % W;
+    wash[i] = (M.washout * c.precipitation[i]) / 1000;
+    bio[i] = elev[i] >= 0 ? (M.bioUptake * eco.npp[i]) / 1000 : 0.1 * M.bioUptake;
+    const u = c.windU[i], v = c.windV[i];
+    rx[i] = (M.windTransport * Math.abs(u)) / cosLat[y];
+    dx[i] = y * W + ((x + (u >= 0 ? 1 : -1) + W) % W);
+    const ty = v >= 0 ? y - 1 : y + 1;
+    if (ty < 0 || ty >= H) { ry[i] = 0; dy[i] = i; }
+    else { ry[i] = M.windTransport * Math.abs(v); dy[i] = ty * W + x; }
+  }
+  const A = new Float64Array(N);
+  const removal = new Float64Array(N);
+  for (let i = 0; i < N; i++) removal[i] = area[i] * (M.airDecay + wash[i] + bio[i] + rx[i] + ry[i]);
+  const inflow = new Float64Array(N);
+  for (let it = 0; it < AIR_ITERS; it++) {
+    // 流入の集計（ヤコビ）→ 更新
+    inflow.fill(0);
+    for (let j = 0; j < N; j++) {
+      const a = area[j] * A[j];
+      inflow[dx[j]] += a * rx[j];
+      if (ry[j] > 0) inflow[dy[j]] += a * ry[j];
+    }
+    for (let i = 0; i < N; i++) A[i] = (emission[i] * area[i] + inflow[i]) / removal[i];
+  }
+
+  // ---------------- 地表: 沈着 → 河川で下流へ → 土壌吸収・結晶化・海へ
+  const deposition = new Float32Array(N);
+  const uptake = new Float32Array(N);
+  const soil = new Float32Array(N);
+  const crystal = new Float32Array(N);
+  const budget: ManaBudget = { source: 0, crustDecay: 0, airDecay: 0, uptake: 0, oceanLoss: 0, soil: 0, crystal: 0 };
+  const carry = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    budget.source += source[i] * area[i];
+    budget.crustDecay += M.crustDecay * U[i] * area[i];
+    budget.airDecay += M.airDecay * A[i] * area[i];
+    budget.uptake += bio[i] * A[i] * area[i];
+    uptake[i] = bio[i] * A[i];
+    const dep = wash[i] * A[i];
+    deposition[i] = dep;
+    if (elev[i] < 0) budget.oceanLoss += dep * area[i];
+    else carry[i] = dep * area[i];
+  }
+  // 湛水面の高い順に処理（上流 → 下流）
+  const order: number[] = [];
+  for (let i = 0; i < N; i++) if (elev[i] >= 0) order.push(i);
+  order.sort((a, b) => hyd.filled[b] - hyd.filled[a]);
+  for (const i of order) {
+    let m = carry[i];
+    if (m <= 0) continue;
+    if (hyd.lake[i]) {
+      const arid = c.koppen[i] === 3 || c.koppen[i] === 4; // BW / BS
+      const cr = m * (arid ? M.lakeCrystalArid : M.lakeCrystalWet);
+      crystal[i] += cr / area[i];
+      budget.crystal += cr;
+      m -= cr;
+    }
+    const ab = m * M.riparianAbsorb;
+    soil[i] += ab / area[i];
+    budget.soil += ab;
+    m -= ab;
+    const j = hyd.flowTo[i];
+    if (j < 0 || elev[j] < 0) {
+      // 河口: 三角州で一部が結晶化し、残りは海へ
+      const cr = m * M.deltaCrystal;
+      crystal[i] += cr / area[i];
+      budget.crystal += cr;
+      budget.oceanLoss += m - cr;
+    } else {
+      carry[j] += m;
+    }
+  }
+
+  // ---------------- 体感マナ指数: 大気 + 湧出口（泉）+ 土壌に染みたマナ。陸の中央値で正規化
+  const raw = new Float64Array(N);
+  for (let i = 0; i < N; i++) raw[i] = A[i] + 0.6 * emission[i] + 0.5 * soil[i];
+  const landVals: number[] = [];
+  for (let i = 0; i < N; i++) if (elev[i] >= 0) landVals.push(raw[i]);
+  landVals.sort((a, b) => a - b);
+  const median = landVals.length ? landVals[Math.floor(landVals.length / 2)] : 1;
+  const index = new Float32Array(N);
+  for (let i = 0; i < N; i++) index[i] = raw[i] / (median || 1);
+
+  const scale = (a: Float32Array) => {
+    for (let i = 0; i < a.length; i++) a[i] *= k;
+    return a;
+  };
+  for (const key of Object.keys(budget) as (keyof ManaBudget)[]) budget[key] *= k;
+  return {
+    source: scale(source), ley, underground: scale(Float32Array.from(U)), emission: scale(emission), ambient: scale(Float32Array.from(A)),
+    deposition: scale(deposition), soil: scale(soil), crystal: scale(crystal), uptake: scale(uptake), index: scale(index), hotspots, budget,
+  };
+}
+
+/** マナ濃度の段階 */
+export function manaLevel(index: number): { name: string; note: string } {
+  if (index < 0.4) return { name: '希薄', note: '魔法はほとんど働かない' };
+  if (index < 1.5) return { name: '普通', note: '日常的な魔法が使える' };
+  if (index < 3) return { name: '濃い', note: '大規模な魔術が成立し、生物に魔性が現れる' };
+  if (index < 6) return { name: '極めて濃い', note: '魔物が群れをなし、植生も変質する' };
+  return { name: '魔境', note: '人の定住が困難なほどマナが飽和している' };
+}

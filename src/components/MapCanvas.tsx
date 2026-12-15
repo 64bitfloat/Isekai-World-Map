@@ -1,0 +1,798 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LoaderCircle } from 'lucide-react';
+import { useWorldStore } from '../store/useWorldStore';
+import {
+  RENDER_H,
+  RENDER_W,
+  buildTerrain,
+  getLayerCanvas,
+  hasLayerCanvas,
+  type LayerId,
+  type RenderRegion,
+} from '../renderer/mapRenderer';
+import type { WorkerRequest, WorkerResponse } from '../renderer/renderWorker';
+import {
+  normalizeCamera,
+  screenToMap,
+  tileOffsets,
+  viewScale,
+  zoomAround,
+  type Camera,
+} from '../renderer/camera';
+import { plateVelocity } from '../engine/plates';
+import { KOPPEN_INFO } from '../engine/climate';
+import { buildRiverGeometry, drawRivers } from '../renderer/riverRenderer';
+import { Koppen } from '../types/world';
+import { DEPOSIT_THRESHOLD } from '../engine/resources';
+import { getGrid } from '../engine/sphere';
+import type { World } from '../types/world';
+import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
+import { LAYERS } from './Header';
+import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
+import { politicalCanvas, polityLabels, provincePixel } from '../renderer/politicalRenderer';
+import { Timeline } from './Timeline';
+
+interface Hover {
+  lat: number;
+  lon: number;
+  elevation: number;
+  plate: number;
+  temperature: number;
+  precipitation: number;
+  koppen: number;
+  mana: number;
+}
+
+/** この拡大率（画面 px / 全球画像 px）を超えたら表示範囲を高解像度で描き直す */
+const DETAIL_MIN_SCALE = 1.15;
+/** 詳細描画の画素密度の上限（CSS px あたり） */
+const DETAIL_MAX_DENSITY = 1.5;
+/** 表示範囲の外側に余分に描く割合（少しのパンなら詳細のまま） */
+const DETAIL_PAD = 0.15;
+/** カメラが止まってから詳細描画を始めるまで [ms] */
+const DETAIL_DEBOUNCE = 160;
+
+interface DetailImage {
+  world: World;
+  layer: LayerId;
+  region: RenderRegion;
+  canvas: HTMLCanvasElement;
+}
+
+function effectiveLayer(l: LayerId): LayerId {
+  const def = LAYERS.find((d) => d.id === l);
+  return def && def.phase === null ? l : 'atlas';
+}
+
+export function MapCanvas() {
+  const world = useWorldStore((s) => s.world);
+  const layer = useWorldStore((s) => s.layer);
+  const busy = useWorldStore((s) => s.busy);
+  const selected = useWorldStore((s) => s.selected);
+  const select = useWorldStore((s) => s.select);
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const camRef = useRef<Camera>({ cx: RENDER_W / 2, cy: RENDER_H / 2, zoom: 1 });
+  const sizeRef = useRef({ w: 1, h: 1, dpr: 1 });
+  const imgRef = useRef<HTMLCanvasElement | null>(null);
+  const worldRef = useRef<World | null>(null);
+  const layerRef = useRef<LayerId>('atlas');
+  const selRef = useRef(selected);
+  const frameRef = useRef(0);
+  const history = useWorldStore((s) => s.history);
+  const year = useWorldStore((s) => s.year);
+  const polity = useWorldStore((s) => s.polity);
+  const selectPolity = useWorldStore((s) => s.selectPolity);
+  const showTrade = useWorldStore((s) => s.showTrade);
+  const politicalMode = useWorldStore((s) => s.politicalMode);
+  const modeRef = useRef(politicalMode);
+  modeRef.current = politicalMode;
+  const showTradeRef = useRef(showTrade);
+  showTradeRef.current = showTrade;
+  const historyRef = useRef<History | null>(null);
+  const yearRef = useRef(year);
+  const polityRef = useRef<number | null>(null);
+  historyRef.current = history;
+  yearRef.current = year;
+  polityRef.current = polity;
+
+  const [rendering, setRendering] = useState(false);
+  const [detailBusy, setDetailBusy] = useState(false);
+
+  // ---- ズーム時の詳細レイヤー（Web Worker で表示範囲だけ高解像度に描画）
+  const workerRef = useRef<Worker | null>(null);
+  const detailRef = useRef<DetailImage | null>(null);
+  const detailTimer = useRef(0);
+  const detailState = useRef({
+    sentWorld: null as World | null,
+    worldId: 0,
+    req: 0,
+    inFlight: null as { world: World; layer: LayerId; region: RenderRegion } | null,
+    next: null as { world: World; layer: LayerId; region: RenderRegion } | null,
+  });
+  const requestDrawRef = useRef<() => void>(() => {});
+
+  /** 現在のビューに必要な詳細描画範囲（不要なら null） */
+  function wantedRegion(): RenderRegion | null {
+    const { w, h, dpr } = sizeRef.current;
+    const cam = camRef.current;
+    const s = viewScale(cam.zoom, h, RENDER_H);
+    if (s < DETAIL_MIN_SCALE) return null;
+    const density = Math.min(DETAIL_MAX_DENSITY, Math.max(1, dpr));
+    const totalW = Math.round(RENDER_W * s * density);
+    const totalH = Math.round(totalW / 2);
+    const k = totalW / RENDER_W;
+    const vw = w / s, vh = h / s; // 地図 px
+    const mx0 = cam.cx - (vw / 2) * (1 + 2 * DETAIL_PAD);
+    const my0 = Math.max(0, cam.cy - (vh / 2) * (1 + 2 * DETAIL_PAD));
+    const my1 = Math.min(RENDER_H, cam.cy + (vh / 2) * (1 + 2 * DETAIL_PAD));
+    let x0 = Math.floor(mx0 * k);
+    x0 = ((x0 % totalW) + totalW) % totalW;
+    const y0 = Math.floor(my0 * k);
+    return {
+      totalW,
+      totalH,
+      x0,
+      y0,
+      w: Math.min(totalW, Math.ceil(vw * (1 + 2 * DETAIL_PAD) * k)),
+      h: Math.min(totalH - y0, Math.ceil((my1 - my0) * k)),
+    };
+  }
+
+  /** 既存の詳細画像が現在のビューを同じ解像度で覆っているか */
+  function covers(have: RenderRegion, want: RenderRegion): boolean {
+    if (Math.abs(have.totalW - want.totalW) / want.totalW > 0.08) return false;
+    const { w, h } = sizeRef.current;
+    const cam = camRef.current;
+    const s = viewScale(cam.zoom, h, RENDER_H);
+    const kk = have.totalW / RENDER_W;
+    const vx0 = (cam.cx - w / 2 / s) * kk, vx1 = (cam.cx + w / 2 / s) * kk;
+    const vy0 = Math.max(0, (cam.cy - h / 2 / s) * kk), vy1 = Math.min(have.totalH, (cam.cy + h / 2 / s) * kk);
+    // 東西周期: 左端を have.x0 以降の周期に合わせる
+    const shift = Math.floor((vx0 - have.x0) / have.totalW) * have.totalW;
+    const ax0 = vx0 - shift, ax1 = vx1 - shift;
+    return ax0 >= have.x0 && ax1 <= have.x0 + have.w && vy0 >= have.y0 && vy1 <= have.y0 + have.h;
+  }
+
+  function sendDetail(job: { world: World; layer: LayerId; region: RenderRegion }) {
+    let worker = workerRef.current;
+    if (!worker) {
+      worker = new Worker(new URL('../renderer/renderWorker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (e: MessageEvent<WorkerResponse>) => onDetail(e.data);
+      workerRef.current = worker;
+    }
+    const st = detailState.current;
+    if (st.sentWorld !== job.world) {
+      st.worldId++;
+      st.sentWorld = job.world;
+      worker.postMessage({ type: 'world', worldId: st.worldId, world: job.world } satisfies WorkerRequest);
+    }
+    st.req++;
+    st.inFlight = job;
+    setDetailBusy(true);
+    worker.postMessage({ type: 'render', req: st.req, worldId: st.worldId, layer: job.layer, region: job.region } satisfies WorkerRequest);
+  }
+
+  function onDetail(m: WorkerResponse) {
+    const st = detailState.current;
+    const job = st.inFlight;
+    st.inFlight = null;
+    if (job && m.worldId === st.worldId && job.world === worldRef.current && m.layer === layerRef.current) {
+      const canvas = document.createElement('canvas');
+      canvas.width = m.region.w;
+      canvas.height = m.region.h;
+      const img = new ImageData(m.region.w, m.region.h);
+      img.data.set(m.pixels);
+      canvas.getContext('2d')!.putImageData(img, 0, 0);
+      detailRef.current = { world: job.world, layer: m.layer, region: m.region, canvas };
+      requestDrawRef.current();
+    }
+    const next = st.next;
+    st.next = null;
+    if (next && next.world === worldRef.current && next.layer === layerRef.current) sendDetail(next);
+    else setDetailBusy(false);
+  }
+
+  function requestDetailNow() {
+    const wld = worldRef.current;
+    if (!wld || !imgRef.current) return;
+    const region = wantedRegion();
+    if (!region) return;
+    const layer = layerRef.current;
+    const det = detailRef.current;
+    if (det && det.world === wld && det.layer === layer && covers(det.region, region)) return;
+    const job = { world: wld, layer, region };
+    if (detailState.current.inFlight) detailState.current.next = job;
+    else sendDetail(job);
+  }
+
+  function scheduleDetail() {
+    clearTimeout(detailTimer.current);
+    detailTimer.current = window.setTimeout(requestDetailNow, DETAIL_DEBOUNCE);
+  }
+
+  useEffect(
+    () => () => {
+      clearTimeout(detailTimer.current);
+      workerRef.current?.terminate();
+    },
+    [],
+  );
+  const [hover, setHover] = useState<Hover | null>(null);
+
+  worldRef.current = world;
+  layerRef.current = effectiveLayer(layer);
+  selRef.current = selected;
+
+  const draw = useCallback(() => {
+    frameRef.current = 0;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const { w, h, dpr } = sizeRef.current;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#070b14';
+    ctx.fillRect(0, 0, w, h);
+    const img = imgRef.current;
+    const wld = worldRef.current;
+    if (!img || !wld) return;
+
+    const cam = normalizeCamera(camRef.current, h, RENDER_W, RENDER_H);
+    camRef.current = cam;
+    const s = viewScale(cam.zoom, h, RENDER_H);
+    const top = h / 2 - cam.cy * s;
+    const tw = RENDER_W * s;
+    const th = RENDER_H * s;
+    const tiles = tileOffsets(cam, w, h, RENDER_W, RENDER_H);
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    for (const x of tiles) ctx.drawImage(img, x, top, tw, th);
+
+    // 詳細レイヤー（地図空間に固定されているので、パン・ズーム中もそのまま重ねられる）
+    const det = detailRef.current;
+    if (det && det.world === wld && det.layer === layerRef.current && s >= DETAIL_MIN_SCALE * 0.9) {
+      const k = RENDER_W / det.region.totalW;
+      const mx = det.region.x0 * k;
+      const my = det.region.y0 * k;
+      const mw = det.region.w * k * s;
+      const mh = det.region.h * k * s;
+      for (const x of [tiles[0] - tw, ...tiles]) {
+        const sx = x + mx * s;
+        if (sx > w || sx + mw < 0) continue;
+        ctx.drawImage(det.canvas, sx, top + my * s, mw, mh);
+      }
+    }
+    scheduleDetail();
+
+    // 古地図: 10° ごとの細い方眼（海図の罫線）
+    if (layerRef.current === 'parchment' || layerRef.current === 'political') {
+      ctx.lineWidth = 0.6;
+      ctx.strokeStyle = 'rgba(30,50,70,0.22)';
+      ctx.beginPath();
+      for (let lat = -80; lat <= 80; lat += 10) {
+        const y = top + ((90 - lat) / 180) * th;
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+      }
+      for (const x0 of tiles) {
+        for (let lon = -180; lon < 180; lon += 10) {
+          const x = x0 + ((lon + 180) / 360) * tw;
+          if (x < -1 || x > w + 1) continue;
+          ctx.moveTo(x, Math.max(0, top));
+          ctx.lineTo(x, Math.min(h, top + th));
+        }
+      }
+      ctx.stroke();
+    }
+
+    // 経緯線
+    ctx.lineWidth = 1;
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const y = top + ((90 - lat) / 180) * th;
+      ctx.strokeStyle = lat === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.13)';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(255,220,150,0.18)';
+    for (const lat of [23.44, -23.44, 66.56, -66.56]) {
+      const y = top + ((90 - lat) / 180) * th;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+    for (const x0 of tiles) {
+      for (let lon = -180; lon < 180; lon += 30) {
+        const x = x0 + ((lon + 180) / 360) * tw;
+        if (x < -1 || x > w + 1) continue;
+        ctx.strokeStyle = lon === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.13)';
+        ctx.beginPath();
+        ctx.moveTo(x, Math.max(0, top));
+        ctx.lineTo(x, Math.min(h, top + th));
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '10px ui-monospace, monospace';
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const y = top + ((90 - lat) / 180) * th;
+      ctx.fillText(lat === 0 ? '0°' : `${Math.abs(lat)}°${lat > 0 ? 'N' : 'S'}`, 6, y - 3);
+    }
+
+    const grid = getGrid();
+    const lyr = layerRef.current;
+
+    // 政治: 国の塗り分けと国境（河川・ラベルより下）
+    const hist = historyRef.current && historyRef.current.world === wld ? historyRef.current : null;
+    if (lyr === 'political' && hist) {
+      const ov = politicalCanvas(hist, yearRef.current, modeRef.current);
+      for (const x of tiles) ctx.drawImage(ov, x, top, tw, th);
+    }
+
+    // 河川（ベクター, 中点補間ベジエ）
+    if (lyr !== 'tectonic') {
+      const color =
+        lyr === 'parchment' || lyr === 'political'
+          ? 'rgba(46,84,120,0.92)'
+          : lyr === 'hydrology'
+            ? 'rgba(120,220,255,0.95)'
+            : lyr === 'climate'
+              ? 'rgba(20,40,110,0.85)'
+              : lyr === 'arcane'
+                ? 'rgba(140,200,255,0.7)'
+              : 'rgba(64,130,190,0.95)';
+      drawRivers(ctx, buildRiverGeometry(wld), tiles, top, s, cam.zoom, w, h, color);
+    }
+
+    // 魔石の鉱床とホットスポット（マナ）
+    if (lyr === 'arcane') {
+      const res = wld.resources.manaCrystal;
+      const r0 = 3 * Math.min(2, Math.sqrt(cam.zoom));
+      ctx.lineWidth = 1;
+      for (let i = 0; i < grid.N; i++) {
+        if (res[i] < DEPOSIT_THRESHOLD) continue;
+        const gx = i % grid.W, gy = (i - gx) / grid.W;
+        for (const x0 of tiles) {
+          const sx = x0 + ((gx + 0.5) / grid.W) * tw;
+          const sy = top + ((gy + 0.5) / grid.H) * th;
+          if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - r0 * 1.4);
+          ctx.lineTo(sx + r0, sy);
+          ctx.lineTo(sx, sy + r0 * 1.4);
+          ctx.lineTo(sx - r0, sy);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(235,200,255,0.95)';
+          ctx.strokeStyle = 'rgba(60,20,90,0.9)';
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.strokeStyle = 'rgba(255,230,140,0.9)';
+      ctx.lineWidth = 1.5;
+      for (const hs of wld.mana.hotspots) {
+        for (const x0 of tiles) {
+          const sx = x0 + ((hs.lon + 180) / 360) * tw;
+          const sy = top + ((90 - hs.lat) / 180) * th;
+          if (sx < -30 || sx > w + 30 || sy < -30 || sy > h + 30) continue;
+          for (const rr of [6, 11]) {
+            ctx.beginPath();
+            ctx.arc(sx, sy, rr * Math.min(2, Math.sqrt(cam.zoom)), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // 表層海流
+    if (lyr === 'hydrology') {
+      const step = cam.zoom >= 3 ? 3 : 6;
+      const cl = wld.climate;
+      ctx.lineWidth = 1;
+      for (let gy = Math.floor(step / 2); gy < grid.H; gy += step) {
+        for (let gx = Math.floor(step / 2); gx < grid.W; gx += step) {
+          const i = gy * grid.W + gx;
+          if (wld.elevation[i] >= 0) continue;
+          const u = cl.currentU[i];
+          const v = cl.currentV[i];
+          const m = Math.hypot(u, v);
+          if (m < 0.08) continue;
+          const an = cl.sstAnomaly[i];
+          ctx.strokeStyle = an > 0.8 ? 'rgba(255,170,150,0.8)' : an < -0.8 ? 'rgba(150,210,255,0.8)' : 'rgba(220,230,240,0.45)';
+          const k = 9 * Math.min(1.6, m) * Math.min(2, Math.sqrt(cam.zoom));
+          const dx = (u / m) * k;
+          const dy = (-v / m) * k;
+          for (const x0 of tiles) {
+            const sx = x0 + ((gx + 0.5) / grid.W) * tw;
+            const sy = top + ((gy + 0.5) / grid.H) * th;
+            if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            ctx.beginPath();
+            ctx.moveTo(sx - dx / 2, sy - dy / 2);
+            ctx.lineTo(sx + dx / 2, sy + dy / 2);
+            const a = Math.atan2(dy, dx);
+            ctx.lineTo(sx + dx / 2 - 3.5 * Math.cos(a - 0.6), sy + dy / 2 - 3.5 * Math.sin(a - 0.6));
+            ctx.moveTo(sx + dx / 2, sy + dy / 2);
+            ctx.lineTo(sx + dx / 2 - 3.5 * Math.cos(a + 0.6), sy + dy / 2 - 3.5 * Math.sin(a + 0.6));
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // プレート運動ベクトル
+    if (lyr === 'tectonic') {
+      const step = cam.zoom >= 3 ? 4 : 8;
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1.2;
+      for (let gy = step / 2; gy < grid.H; gy += step) {
+        for (let gx = step / 2; gx < grid.W; gx += step) {
+          const i = gy * grid.W + gx;
+          const p = wld.plates[wld.plateId[i]];
+          const lat = grid.rowLat[gy];
+          const lon = grid.colLon[gx];
+          const [vx, vy, vz] = plateVelocity(p, grid.vx[i], grid.vy[i], grid.vz[i]);
+          const east = -Math.sin(lon) * vx + Math.cos(lon) * vy;
+          const north = -Math.sin(lat) * Math.cos(lon) * vx - Math.sin(lat) * Math.sin(lon) * vy + Math.cos(lat) * vz;
+          const k = 900 * Math.min(2, cam.zoom);
+          const dx = east * k;
+          const dy = -north * k;
+          for (const x0 of tiles) {
+            const sx = x0 + ((gx + 0.5) / grid.W) * tw;
+            const sy = top + ((gy + 0.5) / grid.H) * th;
+            if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(sx + dx, sy + dy);
+            ctx.stroke();
+            const a = Math.atan2(dy, dx);
+            ctx.beginPath();
+            ctx.moveTo(sx + dx, sy + dy);
+            ctx.lineTo(sx + dx - 4 * Math.cos(a - 0.5), sy + dy - 4 * Math.sin(a - 0.5));
+            ctx.lineTo(sx + dx - 4 * Math.cos(a + 0.5), sy + dy - 4 * Math.sin(a + 0.5));
+            ctx.closePath();
+            ctx.fill();
+          }
+        }
+      }
+    }
+
+    // 交易路: 州の中心を結ぶ折れ線（海路は青の点線、陸路は茶の破線）。線幅は交易量
+    if (lyr === 'political' && hist && showTradeRef.current && modeRef.current !== 'culture') {
+      const k = tw / RENDER_W;
+      const te = tradeAt(hist, yearRef.current);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let m = te.edges.length - 1; m >= 0; m--) {
+        const e = te.edges[m];
+        const [ax, ay] = provincePixel(hist, e.a);
+        let [bx, by] = provincePixel(hist, e.b);
+        // 日付変更線をまたぐ区間は連続した座標に直す
+        if (bx - ax > RENDER_W / 2) bx -= RENDER_W;
+        else if (ax - bx > RENDER_W / 2) bx += RENDER_W;
+        const lw = (0.8 + 3 * e.flow) * Math.max(1, Math.sqrt(k));
+        ctx.beginPath();
+        for (const x0 of [tiles[0] - tw, ...tiles]) {
+          const sx = x0 + ax * k, ex = x0 + bx * k;
+          if (Math.max(sx, ex) < 0 || Math.min(sx, ex) > w) continue;
+          ctx.moveTo(sx, top + ay * k);
+          ctx.lineTo(ex, top + by * k);
+        }
+        // 下地の淡い縁取り（国の塗りの上でも読めるように）→ 破線
+        ctx.setLineDash([]);
+        ctx.lineWidth = lw + 2;
+        ctx.strokeStyle = `rgba(250,240,215,${0.25 + 0.4 * e.flow})`;
+        ctx.stroke();
+        ctx.setLineDash(e.sea ? [2, 4] : [7, 4]);
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = e.sea ? `rgba(20,55,130,${0.45 + 0.5 * e.flow})` : `rgba(130,25,10,${0.45 + 0.5 * e.flow})`;
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      // 交易の要衝（通行量の上位）: 金の菱形
+      const hubs = Array.from(te.traffic, (v, i) => [v, i] as const).sort((a, b) => b[0] - a[0]).slice(0, 10);
+      ctx.fillStyle = 'rgba(200,150,30,0.95)';
+      ctx.strokeStyle = 'rgba(60,40,10,0.9)';
+      ctx.lineWidth = 1;
+      for (const [v, i] of hubs) {
+        if (v < 0.5) continue;
+        const [px, py] = provincePixel(hist, i);
+        for (const x0 of tiles) {
+          const sx = x0 + px * k, sy = top + py * k + 9;
+          if (sx < -10 || sx > w + 10) continue;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - 4); ctx.lineTo(sx + 4, sy); ctx.lineTo(sx, sy + 4); ctx.lineTo(sx - 4, sy); ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 国名と首都
+    if (lyr === 'political' && hist) {
+      const yr = yearRef.current;
+      const k = tw / RENDER_W;
+      const placed: [number, number, number, number][] = [];
+      const mode = modeRef.current;
+      const labels = polityLabels(hist, yr, mode);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const L of labels) {
+        const size = Math.min(mode === 'nation' ? 34 : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5);
+        if (size < 10 || (L.provinces < 3 && size < 13)) continue;
+        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
+        ctx.font = `600 ${size.toFixed(1)}px "Yu Mincho", "Hiragino Mincho ProN", serif`;
+        const tw2 = ctx.measureText(title).width;
+        for (const x0 of tiles) {
+          const sx = x0 + L.x * k;
+          const sy = top + L.y * k;
+          if (sx < -tw2 || sx > w + tw2 || sy < -20 || sy > h + 20) continue;
+          const box: [number, number, number, number] = [sx - tw2 / 2, sy - size / 2, sx + tw2 / 2, sy + size / 2];
+          if (placed.some((b) => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3])) continue;
+          placed.push(box);
+          ctx.lineWidth = Math.max(2, size / 6);
+          ctx.strokeStyle = 'rgba(245,235,210,0.85)';
+          ctx.strokeText(title, sx, sy);
+          ctx.fillStyle = mode === 'nation' && polityRef.current === L.id ? '#7a1010' : mode === 'religion' ? 'rgba(30,20,70,0.92)' : 'rgba(40,28,20,0.92)';
+          ctx.fillText(title, sx, sy);
+        }
+      }
+      // 首都（★）
+      const snap = snapshotAt(hist, yr);
+      ctx.font = `${Math.max(9, Math.min(16, 7 * k))}px serif`;
+      const counts = new Map(labels.map((L) => [L.id, L.provinces]));
+      snap.capital.forEach((cap, id) => {
+        if (mode !== 'nation' || cap < 0 || ((counts.get(id) ?? 0) < 3 && k < 1.3)) return;
+        const [px, py] = provincePixel(hist, cap);
+        for (const x0 of tiles) {
+          const sx = x0 + px * k;
+          const sy = top + py * k;
+          if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = 'rgba(245,235,210,0.9)';
+          ctx.strokeText('★', sx, sy);
+          ctx.fillStyle = polityRef.current === id ? '#b91c1c' : 'rgba(60,30,20,0.9)';
+          ctx.fillText('★', sx, sy);
+        }
+      });
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    // 選択地点
+    const sel = selRef.current;
+    if (sel) {
+      for (const x0 of tiles) {
+        const sx = x0 + ((sel.gx + 0.5) / grid.W) * tw;
+        const sy = top + ((sel.gy + 0.5) / grid.H) * th;
+        if (sx < -20 || sx > w + 20) continue;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 7, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }, []);
+
+  const requestDraw = useCallback(() => {
+    if (!frameRef.current) frameRef.current = requestAnimationFrame(draw);
+  }, [draw]);
+  requestDrawRef.current = requestDraw;
+
+  // レイヤー画像の生成（重い処理は 1 フレーム遅延）
+  useEffect(() => {
+    if (!world) return;
+    const l = effectiveLayer(layer);
+    if (hasLayerCanvas(world, l)) {
+      imgRef.current = getLayerCanvas(world, l);
+      requestDraw();
+      return;
+    }
+    setRendering(true);
+    const id = setTimeout(() => {
+      imgRef.current = getLayerCanvas(world, l);
+      setRendering(false);
+      requestDraw();
+    }, 20);
+    return () => clearTimeout(id);
+  }, [world, layer, requestDraw]);
+
+  useEffect(() => requestDraw(), [selected, requestDraw]);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, politicalMode, requestDraw]);
+
+  // リサイズ
+  useEffect(() => {
+    const el = wrapRef.current;
+    const canvas = canvasRef.current;
+    if (!el || !canvas) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      sizeRef.current = { w: r.width, h: r.height, dpr };
+      canvas.width = Math.max(1, Math.round(r.width * dpr));
+      canvas.height = Math.max(1, Math.round(r.height * dpr));
+      canvas.style.width = `${r.width}px`;
+      canvas.style.height = `${r.height}px`;
+      requestDraw();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [requestDraw]);
+
+  // ホイールズーム（passive: false）
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = canvas.getBoundingClientRect();
+      const { w, h } = sizeRef.current;
+      const factor = Math.exp(-e.deltaY * 0.0015);
+      camRef.current = zoomAround(camRef.current, e.clientX - r.left, e.clientY - r.top, factor, w, h, RENDER_W, RENDER_H);
+      requestDraw();
+    };
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheel);
+  }, [requestDraw]);
+
+  const drag = useRef<{ x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null);
+
+  const updateHover = (sx: number, sy: number) => {
+    const wld = worldRef.current;
+    if (!wld) return;
+    const { w, h } = sizeRef.current;
+    const { mx, my } = screenToMap(camRef.current, sx, sy, w, h, RENDER_W, RENDER_H);
+    if (my < 0 || my >= RENDER_H) {
+      setHover(null);
+      return;
+    }
+    const t = buildTerrain(wld);
+    const px = Math.min(t.W - 1, Math.floor((mx / RENDER_W) * t.W));
+    const py = Math.min(t.H - 1, Math.floor((my / RENDER_H) * t.H));
+    const grid = getGrid();
+    const gx = Math.floor((mx / RENDER_W) * grid.W) % grid.W;
+    const gy = Math.min(grid.H - 1, Math.floor((my / RENDER_H) * grid.H));
+    setHover({
+      lon: (mx / RENDER_W) * 360 - 180,
+      lat: 90 - (my / RENDER_H) * 180,
+      elevation: t.elevation[py * t.W + px],
+      plate: wld.plateId[gy * grid.W + gx],
+      temperature: t.temperature[py * t.W + px],
+      precipitation: t.precipitation[py * t.W + px],
+      koppen: t.lake[py * t.W + px] ? -1 : t.koppen[py * t.W + px],
+      mana: wld.mana.index[gy * grid.W + gx],
+    });
+  };
+
+  return (
+    <div ref={wrapRef} className="relative min-w-0 flex-1 overflow-hidden bg-[#070b14]">
+      <canvas
+        ref={canvasRef}
+        className="block cursor-grab touch-none active:cursor-grabbing"
+        onPointerDown={(e) => {
+          (e.target as HTMLElement).setPointerCapture(e.pointerId);
+          drag.current = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false };
+        }}
+        onPointerMove={(e) => {
+          const r = (e.target as HTMLElement).getBoundingClientRect();
+          const d = drag.current;
+          if (d) {
+            const { h } = sizeRef.current;
+            const s = viewScale(camRef.current.zoom, h, RENDER_H);
+            camRef.current = {
+              ...camRef.current,
+              cx: camRef.current.cx - (e.clientX - d.x) / s,
+              cy: camRef.current.cy - (e.clientY - d.y) / s,
+            };
+            d.x = e.clientX;
+            d.y = e.clientY;
+            if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) d.moved = true;
+            requestDraw();
+          }
+          updateHover(e.clientX - r.left, e.clientY - r.top);
+        }}
+        onPointerUp={(e) => {
+          const d = drag.current;
+          drag.current = null;
+          if (!d || d.moved || !worldRef.current) return;
+          const r = (e.target as HTMLElement).getBoundingClientRect();
+          const { w, h } = sizeRef.current;
+          const { mx, my } = screenToMap(camRef.current, e.clientX - r.left, e.clientY - r.top, w, h, RENDER_W, RENDER_H);
+          if (my < 0 || my >= RENDER_H) return;
+          const grid = getGrid();
+          const cgx = Math.floor((mx / RENDER_W) * grid.W) % grid.W;
+          const cgy = Math.min(grid.H - 1, Math.floor((my / RENDER_H) * grid.H));
+          const hist = historyRef.current;
+          if (layerRef.current === 'political' && hist && hist.world === worldRef.current) {
+            const prov = hist.map.cellProvince[cgy * grid.W + cgx];
+            const o = prov >= 0 ? snapshotAt(hist, yearRef.current).owner[prov] : -1;
+            selectPolity(o >= 0 ? o : null);
+          }
+          select({
+            gx: cgx,
+            gy: cgy,
+          });
+        }}
+        onPointerLeave={() => setHover(null)}
+      />
+
+      {hover && (
+        <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/80 px-3 py-1.5 font-mono text-[11px] text-slate-200 shadow">
+          {fmtLat(hover.lat)} {fmtLon(hover.lon)} · {fmtElevation(hover.elevation)} ·{' '}
+          {hover.koppen === -1 ? '湖' : hover.elevation < 0 ? terrainClass(hover.elevation) : KOPPEN_INFO[hover.koppen].name} ·{' '}
+          {hover.temperature.toFixed(1)}°C
+          {hover.elevation >= 0 && ` · ${Math.round(hover.precipitation).toLocaleString()} mm/年`} · マナ {hover.mana.toFixed(1)} · プレート #{hover.plate}
+        </div>
+      )}
+      {layerRef.current === 'climate' && (
+        <div className="pointer-events-none absolute right-3 top-3 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+          <div className="mb-1 font-semibold text-slate-300">ケッペン気候区分</div>
+          {Object.values(Koppen)
+            .filter((k) => k !== Koppen.Ocean)
+            .map((k) => (
+              <div key={k} className="flex items-center gap-1.5 leading-4">
+                <span className="inline-block h-2.5 w-3.5 rounded-sm" style={{ background: `rgb(${KOPPEN_INFO[k].color.join(',')})` }} />
+                <span className="w-7 font-mono text-slate-400">{KOPPEN_INFO[k].code}</span>
+                {KOPPEN_INFO[k].name}
+              </div>
+            ))}
+        </div>
+      )}
+      {layerRef.current === 'hydrology' && (
+        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+          <div className="font-semibold text-slate-300">水文・海流</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-gradient-to-r from-[#5c4c38] to-[#1e6a7e]" />年降水量（乾燥 → 湿潤）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#a83c30]" />暖流（海面水温 +）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#1a6eb0]" />寒流（海面水温 −）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 bg-[#78dcff]" />大河川（流量で線幅 0.8〜3px）</div>
+        </div>
+      )}
+      {detailBusy && !rendering && (
+        <div className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-1.5 rounded bg-slate-950/75 px-2.5 py-1 text-[11px] text-slate-300 shadow">
+          <LoaderCircle className="h-3 w-3 animate-spin text-sky-400" />
+          拡大部分を高精細化中…
+        </div>
+      )}
+      {layerRef.current === 'arcane' && (
+        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+          <div className="font-semibold text-slate-300">マナ</div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block h-2 w-10 rounded-sm" style={{ background: 'linear-gradient(90deg,#120c22,#462282,#963cc8,#dc6ee6,#96e6ff,#f5faff)' }} />
+            体感マナ指数（希薄 → 魔境）
+          </div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 bg-[#aaf0ff]" />地脈（プレート境界の破砕帯）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm" style={{ background: 'repeating-linear-gradient(45deg,#eb3c32 0 2px,transparent 2px 5px)' }} />魔物の脅威</div>
+          <div className="flex items-center gap-1.5"><span className="text-[#ebc8ff]">◆</span>魔石の鉱床</div>
+          <div className="flex items-center gap-1.5"><span className="text-[#ffe68c]">◎</span>ホットスポット</div>
+        </div>
+      )}
+      {layerRef.current === 'political' && history && history.world === world && <Timeline />}
+      <div className="pointer-events-none absolute bottom-3 right-3 rounded bg-slate-950/60 px-2 py-1 text-[10px] text-slate-400">
+        ドラッグ: 東西無限スクロール / ホイール: ズーム / クリック: 地点選択
+      </div>
+
+      {(busy || rendering || !world) && (
+        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
+          <div className="flex items-center gap-2 rounded bg-slate-900/90 px-4 py-2 text-sm text-slate-200 shadow-lg">
+            <LoaderCircle className="h-4 w-4 animate-spin text-sky-400" />
+            {busy ?? (rendering ? '高解像度レンダリング中…' : '準備中…')}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
