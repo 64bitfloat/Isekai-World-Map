@@ -352,3 +352,49 @@ describe('§4 海の深さを海棚・深海平原・海溝ごとに較正し、
     expect(r.waterVolume).not.toBeCloseTo(w0.waterVolume, 0);
   });
 });
+
+import { ConvergentRole } from '../plates';
+import { manaSourceParts } from '../mana';
+import { BoundaryType } from '../../types/world';
+
+describe('§5 沈み込む側・上盤・大陸衝突を境界の対ごとに決め、地形・鉱床・マナで共有する', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 境界の対で役割が対応し、符号付き距離は上盤側が正', (seed) => {
+    const w = reviewWorld(seed);
+    const b = w.boundary;
+    let pairs = 0, consistent = 0;
+    for (let i = 0; i < b.type.length; i++) {
+      if (b.otherCell[i] >= 0) expect(w.plateId[b.otherCell[i]]).toBe(b.otherPlate[i]); // 三重点でも相手のセルとプレートは同じ対
+      if (b.type[i] !== BoundaryType.Convergent || b.role[i] === 0) continue;
+      const oc = b.otherCell[i];
+      if (b.type[oc] !== BoundaryType.Convergent || b.otherPlate[oc] !== w.plateId[i]) continue;
+      pairs++;
+      const r = b.role[i], ro = b.role[oc];
+      if ((r === ConvergentRole.Overriding && ro === ConvergentRole.Subducting) || (r === ConvergentRole.Subducting && ro === ConvergentRole.Overriding) || (r === ConvergentRole.Collision && ro === ConvergentRole.Collision)) consistent++;
+    }
+    expect(pairs).toBeGreaterThan(20);
+    expect(consistent / pairs).toBeGreaterThan(0.9);
+    for (let i = 0; i < b.type.length; i++) {
+      const r = b.nearest[i] >= 0 ? b.role[b.nearest[i]] : 0;
+      if (r === ConvergentRole.Overriding) expect(b.signedKm[i]).toBeGreaterThanOrEqual(0);
+      else if (r === ConvergentRole.Subducting) expect(b.signedKm[i]).toBeLessThanOrEqual(0);
+      else expect(b.signedKm[i]).toBe(0);
+    }
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 斑岩銅鉱床とマナの火山弧は上盤側だけ、衝突圧のマナは大陸衝突帯だけ', (seed) => {
+    const w = reviewWorld(seed);
+    const b = w.boundary;
+    let arcCells = 0;
+    for (let i = 0; i < b.type.length; i++) {
+      const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
+      const parts = manaSourceParts(w, i, w.mana.hotspots);
+      if (parts.arc > 0) {
+        arcCells++;
+        expect(b.role[near]).toBe(ConvergentRole.Overriding);
+      }
+      if (parts.collision > 0) expect(b.role[near]).toBe(ConvergentRole.Collision);
+      if (w.resources.copper[i] > 0) expect(b.role[near]).toBe(ConvergentRole.Overriding);
+    }
+    expect(arcCells).toBeGreaterThan(0);
+  });
+});

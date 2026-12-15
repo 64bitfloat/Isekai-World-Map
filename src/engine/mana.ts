@@ -14,6 +14,7 @@ import { BoundaryType, type World } from '../types/world';
 import type { EcologyField } from './ecology';
 import { Rng } from './random';
 import { getGrid, smoothstep } from './sphere';
+import { ConvergentRole } from './plates';
 
 /** 反復回数（定常解の収束: 保存則の誤差 < 0.5% をテストで確認） */
 export let CRUST_ITERS = 900;
@@ -99,7 +100,7 @@ export const MANA = {
 };
 
 /** 発生源の内訳（説明用にも使う） */
-export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; mountain: number; hotspot: number } {
+export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; collision: number; mountain: number; hotspot: number } {
   const g = getGrid();
   const b = world.boundary;
   const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
@@ -108,8 +109,11 @@ export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): {
   const e = world.elevation[i];
   // 発散境界・リフト: マントル上昇流の真上
   const rift = bt === BoundaryType.Divergent ? Math.exp(-d / 250) : 0;
-  // 火山弧: 沈み込むスラブから脱水したマナがマグマと上昇
-  const arc = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 ? 0.5 * smoothstep(650, 200, d) : 0;
+  // 火山弧: 沈み込むスラブから脱水したマナがマグマと上昇する。上盤側だけ（沈み込む側・大陸衝突では生じない）
+  const role = b.role[near];
+  const arc = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 && role === ConvergentRole.Overriding ? 0.5 * smoothstep(650, 200, d) : 0;
+  // 衝突圧: 大陸どうしが押し合う境界では、圧縮された地殻からマナが絞り出される（火山弧とは別の発生項）
+  const collision = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 && role === ConvergentRole.Collision ? 0.3 * smoothstep(700, 150, d) : 0;
   // 高山: 厚い山根が深部の地脈に届き、断層からマナが漏れ出す
   const mountain = 0.8 * smoothstep(1500, 5000, e);
   // ホットスポット: マントルプルーム
@@ -120,7 +124,7 @@ export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): {
     const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
     hotspot += h.strength * Math.exp(-((km / 350) ** 2));
   }
-  return { rift, arc, mountain, hotspot };
+  return { rift, arc, collision, mountain, hotspot };
 }
 
 export function generateHotspots(seed: string): Hotspot[] {
@@ -164,7 +168,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
   const emitRate = new Float64Array(N);
   for (let i = 0; i < N; i++) {
     const p = manaSourceParts(world, i, hotspots);
-    source[i] = out * (p.rift + p.arc + p.mountain + p.hotspot);
+    source[i] = out * (p.rift + p.arc + p.collision + p.mountain + p.hotspot);
     ley[i] = Math.exp(-world.boundary.distanceKm[i] / 200);
     emitRate[i] = M.emitBase + M.emitMountain * smoothstep(1000, 4000, elev[i]) + M.emitLey * ley[i];
   }

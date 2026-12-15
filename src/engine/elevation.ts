@@ -142,8 +142,8 @@ const gauss = (d: number, c: number, w: number) => {
 /** プレート境界によるテクトニクス隆起・沈降（正規化高度単位） */
 export function tectonicUplift(
   grid: SphereGrid,
-  plates: Plate[],
-  plateId: Int16Array,
+  _plates: Plate[],
+  _plateId: Int16Array,
   crust: Float32Array,
   b: BoundaryField,
   noise: Noise3D,
@@ -159,29 +159,29 @@ export function tectonicUplift(
     const oc = b.otherCell[src];
     const op = b.otherPlate[src];
     if (oc < 0 || op < 0) continue;
-    const self = plates[plateId[i]];
-    const other = plates[op];
     const selfCont = crust[src] > 0.45;
     const otherCont = crust[oc] > 0.45;
+    const role = b.role[src];
     const s = Math.min(1, Math.max(0.3, Math.abs(b.convergence[src]) * 1.8));
     const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
     const ridge = noise.ridged(x * 3.2 + 1.7, y * 3.2 - 4.4, z * 3.2 + 8.2, 4);
     const rough = 0.45 + 1.0 * ridge;
     let v = 0;
     if (t === BoundaryType.Convergent) {
-      if (selfCont && otherCont) {
+      // 沈み込む側・上盤・大陸衝突は assignSubductionRoles の判定を共有する
+      if (role === 2) {
         // 大陸衝突: 褶曲山脈 + 高原
         v = (0.3 * gauss(d, 0, 480) * rough + 0.08 * gauss(d, 0, 1100)) * s;
-      } else if (selfCont && !otherCont) {
+      } else if (role === 1 && selfCont) {
         // 沈み込み帯の上盤側: 陸弧山脈（アンデス型）
         v = 0.27 * gauss(d, 180, 300) * rough * s;
-      } else if (!selfCont && otherCont) {
-        // 沈み込む海洋プレート: 海溝
-        v = -0.17 * gauss(d, 0, 110) * s;
-      } else if (self.density < other.density) {
+      } else if (role === 1) {
         // 海洋-海洋: 上盤側に弧状列島
         v = 0.24 * gauss(d, 140, 110) * rough * s;
-      } else {
+      } else if (role === -1 && otherCont) {
+        // 沈み込む海洋プレート: 海溝
+        v = -0.17 * gauss(d, 0, 110) * s;
+      } else if (role === -1) {
         v = -0.19 * gauss(d, 0, 100) * s;
       }
     } else if (t === BoundaryType.Divergent) {

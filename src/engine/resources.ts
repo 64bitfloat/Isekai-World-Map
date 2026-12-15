@@ -4,6 +4,7 @@ import { BoundaryType, Koppen, type World } from '../types/world';
 import type { EcologyField } from './ecology';
 import { Noise3D } from './noise';
 import { Rng } from './random';
+import { ConvergentRole } from './plates';
 import { getGrid, smoothstep } from './sphere';
 
 export const RESOURCE_TYPES = ['copper', 'gold', 'iron', 'tin', 'salt', 'coal', 'timber', 'fish', 'manaCrystal'] as const;
@@ -43,7 +44,7 @@ export function computeResources(world: World, eco: EcologyField): ResourceField
   const g = getGrid();
   const N = g.N;
   const out = Object.fromEntries(RESOURCE_TYPES.map((k) => [k, new Float32Array(N)])) as ResourceField;
-  const { boundary: b, elevation: elev, crust, climate: c, hydrology: hyd, plates, plateId } = world;
+  const { boundary: b, elevation: elev, crust, climate: c, hydrology: hyd } = world;
   // 鉱床の偏在（同じ成因でも濃集する場所は限られる）
   const noise = new Noise3D(new Rng(world.params.seed).fork('ore'));
   const patch = (i: number, k: number) => {
@@ -61,13 +62,11 @@ export function computeResources(world: World, eco: EcologyField): ResourceField
     const conv = b.convergence[near];
     const d = b.distanceKm[i];
     const continental = crust[i] > 0.5;
-    const other = b.otherPlate[near];
-    const otherOceanic = other >= 0 ? plates[other].isOceanic : false;
-    const selfOceanic = plates[plateId[i]].isOceanic;
-    // 火山弧: 海洋プレートが沈み込む収束境界の陸側 150〜500km
-    const arc = bt === BoundaryType.Convergent && conv > 0.1 && (otherOceanic || selfOceanic) ? smoothstep(600, 250, d) * smoothstep(0, 100, d + 60) : 0;
+    const role = b.role[near];
+    // 火山弧（斑岩銅鉱床）: 沈み込み帯の上盤側だけ、境界から 150〜500km
+    const arc = bt === BoundaryType.Convergent && conv > 0.1 && role === ConvergentRole.Overriding ? smoothstep(600, 250, d) * smoothstep(0, 100, d + 60) : 0;
     // 大陸衝突帯: 大陸どうしの収束境界
-    const collision = bt === BoundaryType.Convergent && !otherOceanic && !selfOceanic && continental ? smoothstep(700, 150, d) : 0;
+    const collision = bt === BoundaryType.Convergent && role === ConvergentRole.Collision && continental ? smoothstep(700, 150, d) : 0;
     // クラトン: 境界から遠い安定大陸
     const craton = continental ? smoothstep(900, 1600, d) * (1 - smoothstep(600, 1500, e)) : 0;
     out.copper[i] = arc * (0.4 + 0.6 * patch(i, 1));

@@ -264,9 +264,9 @@ export function computeBoundaries(
   for (let i = 0; i < N; i++) {
     const pid = plateId[i];
     const k = grid.neighbors4(i, nb);
-    let conv = 0;
-    let shear = 0;
-    let cnt = 0;
+    // 三重点では隣接する他プレートが複数ある: プレートごとに集計し、収束・発散が最も強い相手を採る
+    // （速度と相手側の地殻が同じプレートの対から来るように）
+    const per = new Map<number, { conv: number; shear: number; cnt: number; cell: number }>();
     const px = grid.vx[i], py = grid.vy[i], pz = grid.vz[i];
     for (let n = 0; n < k; n++) {
       const j = nb[n];
@@ -282,18 +282,28 @@ export function computeBoundaries(
       const vo = plateVelocity(plates[oid], px, py, pz);
       const rx = vo[0] - vs[0], ry = vo[1] - vs[1], rz = vo[2] - vs[2];
       const normal = rx * dx + ry * dy + rz * dz;
-      conv += -normal; // 相手がこちらへ向かう → 正（収束）
-      shear += Math.hypot(rx - normal * dx, ry - normal * dy, rz - normal * dz);
-      cnt++;
-      if (otherCell[i] === -1) {
-        otherCell[i] = j;
-        otherPlate[i] = oid;
+      const e = per.get(oid) ?? { conv: 0, shear: 0, cnt: 0, cell: j };
+      e.conv += -normal; // 相手がこちらへ向かう → 正（収束）
+      e.shear += Math.hypot(rx - normal * dx, ry - normal * dy, rz - normal * dz);
+      e.cnt++;
+      per.set(oid, e);
+    }
+    let bestP = -1;
+    let bestMag = -1;
+    for (const [oid, e] of per) {
+      const mag = Math.abs(e.conv / e.cnt);
+      if (mag > bestMag) {
+        bestMag = mag;
+        bestP = oid;
       }
     }
-    if (cnt > 0) {
+    if (bestP >= 0) {
+      const e = per.get(bestP)!;
       isBoundary[i] = 1;
-      rawConv[i] = conv / cnt;
-      rawShear[i] = shear / cnt;
+      rawConv[i] = e.conv / e.cnt;
+      rawShear[i] = e.shear / e.cnt;
+      otherCell[i] = e.cell;
+      otherPlate[i] = bestP;
     }
   }
 
@@ -347,7 +357,10 @@ export function computeBoundaries(
   }
   for (let i = 0; i < N; i++) if (!isFinite(distanceKm[i])) distanceKm[i] = 1e5;
 
-  return { type, convergence, otherPlate, otherCell, nearest, distanceKm };
+  return {
+    type, convergence, otherPlate, otherCell, nearest, distanceKm,
+    role: new Int8Array(N), signedKm: new Float32Array(N),
+  };
 }
 
 function rotationMatrix(axis: Vec3, angle: number): Float64Array {
@@ -452,4 +465,47 @@ export function advectPlates(
 
   cleanupFragments(grid, newId, P);
   return { plateId: newId, fields: newFields, collision, newCrust };
+}
+
+/** 収束境界での役割 */
+export const ConvergentRole = {
+  None: 0,
+  /** 上盤（沈み込まれる側）: 火山弧・陸弧山脈・弧状列島ができる */
+  Overriding: 1,
+  /** 沈み込む側: 海溝 */
+  Subducting: -1,
+  /** 大陸どうしの衝突: 褶曲山脈（火山弧はできない） */
+  Collision: 2,
+} as const;
+
+/** 大陸地殻とみなす地殻率 */
+export const CONTINENTAL_CRUST = 0.45;
+
+/**
+ * 収束境界の対ごとに、沈み込む側・上盤・大陸衝突を決め、各セルに「最寄り境界からの符号付き距離」
+ * （上盤側 +、沈み込む側 −）を与える。地形・鉱床・マナはすべてこの結果を共有する。
+ *  - 大陸 × 大陸: 衝突（どちらも沈み込まない）
+ *  - 大陸 × 海洋: 海洋側が沈み込み、大陸側が上盤
+ *  - 海洋 × 海洋: 密度の大きい（古く冷たい）側が沈み込む
+ */
+export function assignSubductionRoles(b: BoundaryField, plates: Plate[], plateId: Int16Array, crust: Float32Array): void {
+  const N = plateId.length;
+  b.role.fill(0);
+  for (let i = 0; i < N; i++) {
+    if (b.type[i] !== BoundaryType.Convergent) continue;
+    const oc = b.otherCell[i];
+    const op = b.otherPlate[i];
+    if (oc < 0 || op < 0) continue;
+    const selfCont = crust[i] > CONTINENTAL_CRUST;
+    const otherCont = crust[oc] > CONTINENTAL_CRUST;
+    if (selfCont && otherCont) b.role[i] = ConvergentRole.Collision;
+    else if (selfCont) b.role[i] = ConvergentRole.Overriding;
+    else if (otherCont) b.role[i] = ConvergentRole.Subducting;
+    else b.role[i] = plates[plateId[i]].density < plates[op].density ? ConvergentRole.Overriding : ConvergentRole.Subducting;
+  }
+  for (let i = 0; i < N; i++) {
+    const src = b.nearest[i];
+    const r = src >= 0 ? b.role[src] : 0;
+    b.signedKm[i] = r === ConvergentRole.Overriding ? b.distanceKm[i] : r === ConvergentRole.Subducting ? -b.distanceKm[i] : 0;
+  }
 }

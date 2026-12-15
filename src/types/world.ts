@@ -76,6 +76,10 @@ export interface BoundaryField {
   nearest: Int32Array;
   /** 最寄り境界までの大円距離 [km] */
   distanceKm: Float32Array;
+  /** 収束境界セルの役割（1 = 上盤, -1 = 沈み込む側, 2 = 大陸衝突, 0 = なし） */
+  role: Int8Array;
+  /** 最寄りの収束境界からの符号付き距離 [km]（上盤側 +、沈み込む側 −、それ以外 0） */
+  signedKm: Float32Array;
 }
 
 export interface HypsometryStats {

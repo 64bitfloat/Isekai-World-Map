@@ -354,6 +354,7 @@ function explainMana(world: World, i: number): Explanation {
   const reasons: Reason[] = [];
   if (parts.rift > 0.2) reasons.push({ cause: '発散境界・リフトの近く', effect: 'マントルの上昇流とともにマナが湧き上がる', sign: 'up' });
   if (parts.arc > 0.15) reasons.push({ cause: '沈み込み帯の火山弧', effect: '沈み込むプレートから絞り出されたマナがマグマとともに上昇する', sign: 'up' });
+  if (parts.collision > 0.1) reasons.push({ cause: '大陸どうしの衝突帯', effect: '押し合う地殻の圧力でマナが絞り出される（火山弧とは別の発生源）', sign: 'up' });
   if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(world.elevation[i])} m の高山`, effect: '厚い山根が深部の地脈に届き、断層からマナが漏れ出す', sign: 'up' });
   if (parts.hotspot > 0.2) reasons.push({ cause: 'ホットスポット（マントルプルーム）', effect: '地球深部から直接マナが噴き上がる', sign: 'up' });
   if (m.ley[i] > 0.5) reasons.push({ cause: `地脈 ${fmt(m.ley[i] * 100)}%`, effect: 'プレート境界の破砕帯がマナの通り道（レイライン）になっている', sign: 'up' });

@@ -26,7 +26,7 @@ import {
   tectonicUplift,
 } from './elevation';
 import { Noise3D } from './noise';
-import { advectPlates, computeBoundaries, computePlateAreas, generatePlates } from './plates';
+import { advectPlates, assignSubductionRoles, computeBoundaries, computePlateAreas, generatePlates } from './plates';
 import { Rng } from './random';
 import { getGrid } from './sphere';
 
@@ -51,6 +51,7 @@ export function generateWorld(input: Partial<WorldParams> = {}): World {
   );
   const boundary = computeBoundaries(grid, plates, plateId);
   const { crust, baseHeight } = initCrustAndBase(grid, plates, plateId, boundary, noise);
+  assignSubductionRoles(boundary, plates, plateId, crust);
   const N = grid.N;
   const world: World = {
     width: grid.W,
@@ -229,6 +230,7 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   computePlateAreas(grid, plates, adv.plateId);
 
   const boundary = computeBoundaries(grid, plates, adv.plateId);
+  assignSubductionRoles(boundary, plates, adv.plateId, crust);
   const next: World = {
     ...world,
     ageMyr: world.ageMyr + dtMyr,
