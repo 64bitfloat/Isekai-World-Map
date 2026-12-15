@@ -126,37 +126,85 @@ export function computeOceanCurrents(grid: SphereGrid, ocean: Uint8Array): Ocean
   return { u, v, anomaly };
 }
 
+/** 降水の季節配分の型（ケッペンの乾燥限界の補正に使う） */
+export interface RainRegime {
+  /** 乾燥限界への加算 [mm]: 夏集中 280・偏りなし 140・冬集中 0 */
+  offset: number;
+  label: string;
+}
+
+/**
+ * 降水の季節配分の型（Köppen–Geiger の判定表 A2 / Peel et al. 2007）:
+ * 夏半年の降水が 70% 以上なら夏集中、30% 以下なら冬集中、それ以外は偏りなし。
+ */
+export function rainRegime(summerFrac: number): RainRegime {
+  if (summerFrac >= 0.7) return { offset: 280, label: '夏に集中（夏半年 70% 以上）' };
+  if (summerFrac <= 0.3) return { offset: 0, label: '冬に集中（夏半年 30% 以下）' };
+  return { offset: 140, label: '季節の偏りが小さい' };
+}
+
+/** ケッペンの乾燥限界 [mm] = 20 × 年平均気温 + 季節配分の補正 */
+export function aridityThreshold(t: number, summerFrac: number): number {
+  return 20 * t + rainRegime(summerFrac).offset;
+}
+
+/**
+ * 月別降水の推定 [mm]。月別の降水は計算していないので、半年ごとの量を 6 か月に配り、
+ * 月ごとのばらつき（最少月は半年平均の 0.5 倍、最多月は 1.5 倍）を仮定する。
+ */
+export function monthlyRain(p: number, summerFrac: number) {
+  const summer = (p * summerFrac) / 6;
+  const winter = (p * (1 - summerFrac)) / 6;
+  return {
+    driest: 0.5 * Math.min(summer, winter),
+    driestSummer: 0.5 * summer,
+    wettestWinter: 1.5 * winter,
+  };
+}
+
+/**
+ * 夏半年に降る降水の割合 0..1（推定）。月別の大気循環は解いていないので、季節移動の知られた循環から推定する:
+ * - 熱帯収束帯の季節移動（緯度 5〜25°）: 雨帯が来る夏が雨季（サバナ・モンスーン）
+ * - 亜熱帯高圧帯の夏の北上・南下（30〜45° の海洋性の地域 = summerDry）: 夏が乾季（地中海性）
+ * - 中高緯度の大陸内部: 夏の対流性の雨が多い
+ * 赤道付近（雨季が年 2 回）と中緯度の海洋性の地域は偏りが小さい。
+ */
+export function summerRainFraction(latDeg: number, continentality: number, summerDry: number): number {
+  const a = Math.abs(latDeg);
+  let f = 0.5;
+  f += 0.32 * smoothstep(3, 10, a) * (1 - smoothstep(18, 27, a));
+  f -= 0.42 * summerDry;
+  f += 0.2 * continentality * smoothstep(25, 40, a);
+  return Math.min(0.92, Math.max(0.08, f));
+}
+
 /**
  * ケッペン気候区分（簡略 10 区分）
- * @param t 年平均気温, tWarm 最暖月, tCold 最寒月 [°C], p 年降水量 [mm], summerDry 夏季乾燥度 0..1
+ * @param t 年平均気温, tWarm 最暖月, tCold 最寒月 [°C], p 年降水量 [mm], summerFrac 夏半年の降水割合 0..1
+ * 熱帯モンスーン（Am）は分けず、最少月 60 mm 未満は Aw とする。
  */
 export function classifyKoppen(
   t: number,
   tWarm: number,
   tCold: number,
   p: number,
-  summerDry: number,
-  latDeg: number,
+  summerFrac: number,
+  _latDeg: number,
   iced: boolean,
 ): Koppen {
   if (iced || tWarm < 0) return Koppen.EF;
   if (tWarm < 10) return Koppen.ET;
-  // 乾燥限界（冬雨型ほど低い）
-  const pth = aridityThreshold(t, summerDry);
+  // 乾燥限界（緯度では制限しない。季節配分で補正する）
+  const pth = aridityThreshold(t, summerFrac);
   if (p < pth) return p < pth / 2 ? Koppen.BW : Koppen.BS;
-  if (tCold >= 18) {
-    return p >= 2400 || (p >= 1500 && Math.abs(latDeg) < 10) ? Koppen.Af : Koppen.Aw;
-  }
+  const m = monthlyRain(p, summerFrac);
+  if (tCold >= 18) return m.driest >= 60 ? Koppen.Af : Koppen.Aw;
   if (tCold >= -3) {
-    if (summerDry > 0.5 && p < 1200) return Koppen.Cs;
+    // 地中海性: 夏の最少月 40 mm 未満、かつ冬の最多月の 1/3 未満
+    if (m.driestSummer < 40 && m.driestSummer < m.wettestWinter / 3) return Koppen.Cs;
     return tWarm >= 22 ? Koppen.Cfa : Koppen.Cfb;
   }
   return Koppen.D;
-}
-
-/** ケッペンの乾燥限界 [mm]（冬雨型ほど低い） */
-export function aridityThreshold(t: number, summerDry: number): number {
-  return 20 * t + 280 - 140 * summerDry;
 }
 
 /** 年較差: 高緯度・内陸ほど大きい */
@@ -334,6 +382,7 @@ export function computeClimate(world: World): ClimateField {
   const amplitude = new Float32Array(N);
   const continentality = new Float32Array(N);
   const summerDry = new Float32Array(N);
+  const summerFrac = new Float32Array(N);
   const sstAnomaly = new Float32Array(N);
   const koppen = new Uint8Array(N);
   for (let i = 0; i < N; i++) {
@@ -353,12 +402,13 @@ export function computeClimate(world: World): ClimateField {
     continentality[i] = 1 - m;
     amplitude[i] = seasonalAmplitude(lat, continentality[i]);
     summerDry[i] = summerDryness(lat, m);
+    summerFrac[i] = summerRainFraction(lat, continentality[i], summerDry[i]);
     koppen[i] = classifyKoppen(
       temperature[i],
       temperature[i] + amplitude[i] / 2,
       temperature[i] - amplitude[i] / 2,
       precipitation[i],
-      summerDry[i],
+      summerFrac[i],
       lat,
       world.ice[i] > 50,
     );
@@ -371,6 +421,7 @@ export function computeClimate(world: World): ClimateField {
     precipitation,
     continentality,
     summerDry,
+    summerFrac,
     windU,
     windV,
     currentU: currents.u,

@@ -302,7 +302,7 @@ export function buildTerrainRegion(world: World, r: RenderRegion): HiResTerrain 
   const seaLevelTemp = sampleBilinear(c.seaLevelTemp, gW, gH, r);
   const amplitude = sampleBilinear(c.amplitude, gW, gH, r);
   const precipitation = sampleBilinear(c.precipitation, gW, gH, r);
-  const summerDry = sampleBilinear(c.summerDry, gW, gH, r);
+  const summerFrac = sampleBilinear(c.summerFrac, gW, gH, r);
   const sstAnomaly = sampleBilinear(c.sstAnomaly, gW, gH, r);
   const lakeness = sampleBilinear(world.hydrology.lake, gW, gH, r);
   const lake = new Uint8Array(W * H);
@@ -323,9 +323,9 @@ export function buildTerrainRegion(world: World, r: RenderRegion): HiResTerrain 
       const t = seaLevelTemp[i] - (LAPSE_RATE * e) / 1000;
       temperature[i] = t;
       tWarm[i] = t + amplitude[i] / 2;
-      aridity[i] = precipitation[i] / Math.max(60, aridityThreshold(t, summerDry[i]));
+      aridity[i] = precipitation[i] / Math.max(60, aridityThreshold(t, summerFrac[i]));
       if (lakeness[i] + 0.18 * detail[i] > 0.5) lake[i] = 1;
-      koppen[i] = classifyKoppen(t, t + amplitude[i] / 2, t - amplitude[i] / 2, precipitation[i], summerDry[i], lat, ice[i] > 50);
+      koppen[i] = classifyKoppen(t, t + amplitude[i] / 2, t - amplitude[i] / 2, precipitation[i], summerFrac[i], lat, ice[i] > 50);
     }
   }
   return {

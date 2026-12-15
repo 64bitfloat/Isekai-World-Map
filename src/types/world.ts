@@ -178,6 +178,8 @@ export interface ClimateField {
   continentality: Float32Array;
   /** 夏季乾燥度 0..1（地中海性） */
   summerDry: Float32Array;
+  /** 夏半年に降る降水の割合 0..1（季節の大気循環からの推定。乾燥限界の補正に使う） */
+  summerFrac: Float32Array;
   /** 卓越風（東向き・北向き成分, |v|≤1） */
   windU: Float32Array;
   windV: Float32Array;

@@ -2,7 +2,7 @@
 // すべてシミュレーション結果そのものから計算し、後付けの物語は作らない。
 // LLM 対話（Phase 4）にも、この構造化された事実だけを根拠として渡す。
 import { BoundaryType, Koppen, type World } from '../types/world';
-import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailingWind } from './climate';
+import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailingWind, rainRegime, monthlyRain } from './climate';
 import { IRRIGATION_RATIO, LIMIT_INFO, Limit, SOIL_INFO, Soil } from './ecology';
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
@@ -223,13 +223,27 @@ export function explainCell(world: World, i: number): Explanation[] {
     const tw = t + c.amplitude[i] / 2;
     const tc = t - c.amplitude[i] / 2;
     const k = c.koppen[i];
-    const pth = aridityThreshold(t, c.summerDry[i]);
+    const sf = c.summerFrac[i];
+    const regime = rainRegime(sf);
+    const pth = aridityThreshold(t, sf);
     const reasons: Reason[] = [];
     if (k === Koppen.EF || k === Koppen.ET) reasons.push({ cause: `最暖月 ${fmt(tw, 1)}°C`, effect: k === Koppen.EF ? '夏でも 0°C 未満で氷が融けない' : '夏でも 10°C 未満で樹木が育たない', sign: 'down' });
-    else if (k === Koppen.BW || k === Koppen.BS) reasons.push({ cause: `年降水 ${fmt(c.precipitation[i])} mm < 乾燥限界 ${fmt(pth)} mm`, effect: '蒸発が降水を上回る', sign: 'down' });
-    else {
+    else if (k === Koppen.BW || k === Koppen.BS) {
+      reasons.push({ cause: `年降水 ${fmt(c.precipitation[i])} mm < 乾燥限界 ${fmt(pth)} mm`, effect: '蒸発が降水を上回る', sign: 'down' });
+    }
+    // 乾燥限界の内訳（すべての陸で表示: 判定を保存値から再現できるように）
+    if (k !== Koppen.EF && k !== Koppen.ET) {
+      reasons.push({
+        cause: `乾燥限界 ${fmt(pth)} mm = 20 × ${fmt(t, 1)}°C + ${regime.offset}（降水の季節配分: ${regime.label}、夏半年 ${Math.round(sf * 100)}%・推定）`,
+        effect: `砂漠（BW）の境界は ${fmt(pth / 2)} mm、ステップ（BS）は ${fmt(pth)} mm 未満（最暖月 ${fmt(tw, 1)}°C）`,
+        sign: 'neutral',
+      });
+    }
+    if (k !== Koppen.EF && k !== Koppen.ET && k !== Koppen.BW && k !== Koppen.BS) {
+      const m = monthlyRain(c.precipitation[i], sf);
       reasons.push({ cause: `最寒月 ${fmt(tc, 1)}°C`, effect: tc >= 18 ? '一年中 18°C 以上 → 熱帯' : tc >= -3 ? '冬も −3°C 以上 → 温帯' : '冬は −3°C 未満 → 冷帯', sign: 'neutral' });
-      if (k === Koppen.Cs) reasons.push({ cause: '夏の乾燥', effect: '夏は亜熱帯高圧帯に覆われ、冬に偏西風の雨が降る', sign: 'neutral' });
+      if (k === Koppen.Af || k === Koppen.Aw) reasons.push({ cause: `最少月の降水 約 ${fmt(m.driest)} mm（推定）`, effect: k === Koppen.Af ? '60 mm 以上で乾季がない → 熱帯雨林' : '60 mm 未満の乾季がある → サバナ', sign: 'neutral' });
+      if (k === Koppen.Cs) reasons.push({ cause: `夏の最少月 約 ${fmt(m.driestSummer)} mm・冬の最多月 約 ${fmt(m.wettestWinter)} mm（推定）`, effect: '夏の最少月が 40 mm 未満かつ冬の最多月の 1/3 未満 → 夏は亜熱帯高圧帯に覆われ、冬に偏西風の雨が降る', sign: 'neutral' });
     }
     out.push({ topic: '気候区分', result: `${KOPPEN_INFO[k].code} ${KOPPEN_INFO[k].name}`, reasons });
   }

@@ -41,16 +41,17 @@ describe('大気大循環（卓越風）', () => {
 
 describe('ケッペン気候区分', () => {
   it('代表的な気候値を正しく分類する', () => {
-    expect(classifyKoppen(27, 28, 26, 3000, 0, 2, false)).toBe(Koppen.Af);
-    expect(classifyKoppen(25, 28, 22, 1200, 0, 15, false)).toBe(Koppen.Aw);
-    expect(classifyKoppen(25, 30, 20, 100, 0, 22, false)).toBe(Koppen.BW);
-    expect(classifyKoppen(20, 26, 14, 450, 0, 25, false)).toBe(Koppen.BS);
-    expect(classifyKoppen(16, 24, 9, 600, 0.8, 38, false)).toBe(Koppen.Cs);
-    expect(classifyKoppen(16, 26, 6, 1300, 0, 32, false)).toBe(Koppen.Cfa);
-    expect(classifyKoppen(10, 16, 4, 1200, 0, 50, false)).toBe(Koppen.Cfb);
-    expect(classifyKoppen(2, 18, -14, 500, 0, 55, false)).toBe(Koppen.D);
-    expect(classifyKoppen(-12, 6, -30, 300, 0, 72, false)).toBe(Koppen.ET);
-    expect(classifyKoppen(-30, -10, -50, 100, 0, 85, false)).toBe(Koppen.EF);
+    // 第 5 引数は夏半年の降水割合（0.5 = 偏りなし、0.8 = 夏雨型、0.15 = 冬雨型）
+    expect(classifyKoppen(27, 28, 26, 3000, 0.5, 2, false)).toBe(Koppen.Af);
+    expect(classifyKoppen(25, 28, 22, 1200, 0.8, 15, false)).toBe(Koppen.Aw);
+    expect(classifyKoppen(25, 30, 20, 100, 0.5, 22, false)).toBe(Koppen.BW);
+    expect(classifyKoppen(20, 26, 14, 450, 0.5, 25, false)).toBe(Koppen.BS);
+    expect(classifyKoppen(16, 24, 9, 600, 0.15, 38, false)).toBe(Koppen.Cs);
+    expect(classifyKoppen(16, 26, 6, 1300, 0.5, 32, false)).toBe(Koppen.Cfa);
+    expect(classifyKoppen(10, 16, 4, 1200, 0.5, 50, false)).toBe(Koppen.Cfb);
+    expect(classifyKoppen(2, 18, -14, 500, 0.6, 55, false)).toBe(Koppen.D);
+    expect(classifyKoppen(-12, 6, -30, 300, 0.5, 72, false)).toBe(Koppen.ET);
+    expect(classifyKoppen(-30, -10, -50, 100, 0.5, 85, false)).toBe(Koppen.EF);
     expect(classifyKoppen(10, 20, 0, 900, 0, 70, true)).toBe(Koppen.EF);
   });
 
@@ -68,7 +69,9 @@ describe('ケッペン気候区分', () => {
     expect(seen.size).toBeGreaterThanOrEqual(8);
   });
 
-  it.each(SEEDS)('seed=%s: 乾燥気候（BW+BS）は陸地の 15〜50%（地球型 ≈ 30%）', (seed) => {
+  // 下限は 15% だったが、それは夏の乾燥がない地域をすべて夏雨型（乾燥限界 +280 mm）とみなしていた頃の値。
+  // 降水の季節配分を推定するようにしてから（レビュー §2）、乾燥限界が下がる地域があるため 8% に下げた。
+  it.each(SEEDS)('seed=%s: 乾燥気候（BW+BS）は陸地の 8〜50%（地球型 ≈ 30%）', (seed) => {
     const w = world(seed);
     let land = 0, arid = 0;
     for (let i = 0; i < g.N; i++) {
@@ -77,7 +80,7 @@ describe('ケッペン気候区分', () => {
       const k = w.climate.koppen[i];
       if (k === Koppen.BW || k === Koppen.BS) arid += g.area[i];
     }
-    expect(arid / land).toBeGreaterThan(0.15);
+    expect(arid / land).toBeGreaterThan(0.08);
     expect(arid / land).toBeLessThan(0.5);
   });
 

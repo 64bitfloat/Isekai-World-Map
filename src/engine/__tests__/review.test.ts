@@ -24,7 +24,7 @@ describe('§1 標高を確定してから気候と流量を計算する', () => 
       const T = c.temperature[i];
       const A = c.amplitude[i];
       const lat = (g.rowLat[Math.floor(i / g.W)] * 180) / Math.PI;
-      const k = classifyKoppen(T, T + A / 2, T - A / 2, c.precipitation[i], c.summerDry[i], lat, w.ice[i] > 50);
+      const k = classifyKoppen(T, T + A / 2, T - A / 2, c.precipitation[i], c.summerFrac[i], lat, w.ice[i] > 50);
       if (k !== c.koppen[i]) mismatch++;
     }
     expect(mismatch).toBe(0);
@@ -89,6 +89,40 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
       const first = p.kindCandidates.find((c) => c.met)!;
       expect(first.kind === 'irrigation' ? 'kingdom' : first.kind).toBe(p.kind);
       for (const c of p.kindCandidates) for (const f of c.facts) if (f.met !== undefined && f.test) expect(c.met || !f.met || c.facts.some((g) => g.met === false)).toBe(true);
+    }
+  });
+});
+
+import { aridityThreshold, monthlyRain, rainRegime } from '../climate';
+
+describe('§2 乾燥限界は降水の季節配分で補正し、緯度で決めない', () => {
+  it('季節配分の型は Köppen–Geiger の表 A2 どおり（夏集中 280・偏りなし 140・冬集中 0）', () => {
+    expect(rainRegime(0.8).offset).toBe(280);
+    expect(rainRegime(0.5).offset).toBe(140);
+    expect(rainRegime(0.2).offset).toBe(0);
+    expect(aridityThreshold(1.25, 0.5)).toBeCloseTo(165, 6);
+  });
+
+  it('レビューの事例（seed e, セル 27136: 南緯 59.8 度・年降水 約 110 mm）は偏りなしなら BS', () => {
+    const w = reviewWorld('e');
+    const c = w.climate;
+    const i = 27136;
+    expect(rainRegime(c.summerFrac[i]).offset).toBe(140);
+    expect(c.koppen[i]).toBe(Koppen.BS);
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 地中海性は冬雨型・サバナは夏雨型で、月別の乾季条件を満たす', (seed) => {
+    const w = reviewWorld(seed);
+    const c = w.climate;
+    for (let i = 0; i < w.elevation.length; i++) {
+      const k = c.koppen[i];
+      const m = monthlyRain(c.precipitation[i], c.summerFrac[i]);
+      if (k === Koppen.Cs) {
+        expect(m.driestSummer).toBeLessThan(40);
+        expect(m.driestSummer).toBeLessThan(m.wettestWinter / 3);
+      }
+      if (k === Koppen.Af) expect(m.driest).toBeGreaterThanOrEqual(60);
+      if (k === Koppen.Aw) expect(m.driest).toBeLessThan(60);
     }
   });
 });

@@ -85,7 +85,7 @@ function emptyClimate(N: number): ClimateField {
   const f = () => new Float32Array(N);
   return {
     temperature: f(), seaLevelTemp: f(), amplitude: f(), precipitation: f(), continentality: f(),
-    summerDry: f(), windU: f(), windV: f(), currentU: f(), currentV: f(), sstAnomaly: f(),
+    summerDry: f(), summerFrac: f(), windU: f(), windV: f(), currentU: f(), currentV: f(), sstAnomaly: f(),
     koppen: new Uint8Array(N),
   };
 }
