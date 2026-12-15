@@ -841,7 +841,6 @@ function runHistory(world: World): History {
       for (const i of myProv) for (const r of strategic[i]) hasRes.add(r);
       const hasCoast = myProv.some((i) => P[i].coastal);
       const hasSanct = myProv.some((i) => P[i].sanctuary > 0.5);
-      const myBasins = new Set(myProv.map((i) => P[i].basin).filter((b) => b >= 0));
       const capBasin = P[capital[a]].basin;
 
       // 隣接する他国の州ごとに動機を評価
@@ -868,8 +867,15 @@ function runHistory(world: World): History {
             motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
           }
-          if (tp.riverMouth && myBasins.has(tp.basin) && !myProv.includes(t)) {
-            motives.push({ kind: 'rivermouth', weight: 0.7, facts: [fact('相手の州に河口', 1, '= 1', true), fact('その水系の流域を自国が領有', 1, '= 1', true)], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ 河口を${polities[b].name}が押さえ、海への出口と交易に通行税をかけられる`, '→ 流域の出口を奪う'] });
+          // 河口争奪: 相手の州に海への河口があり、自国の州の水がその州を通ってその河口から海へ出る場合だけ
+          const upstreamMine = tp.seaMouths.length > 0 ? myProv.find((i) => tp.seaMouths.includes(P[i].basin) && P[i].downstream.includes(t)) : undefined;
+          if (upstreamMine !== undefined) {
+            motives.push({ kind: 'rivermouth', weight: 0.7, facts: [
+              fact('相手の州にある海への河口（水系 id）', P[upstreamMine].basin, '= 自国の上流の州の水系', true),
+              fact('自国の上流の州（州 id）', upstreamMine),
+              fact('その州の水が相手の州を通って海へ出る', 1, '= 1', true),
+              fact('相手の州までの下流の州の数', P[upstreamMine].downstream.indexOf(t) + 1),
+            ], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ その川は${polities[b].name}領の${regionName(t)}を通って海に注ぐ`, '→ 河口を押さえられると、海への出口と交易に通行税をかけられる', '→ 流域の出口を奪う'] });
           } else if (tp.basin >= 0 && tp.basin === capBasin) {
             motives.push({ kind: 'basin', weight: 0.35, facts: [fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true)], chain: ['同じ大河の流域は治水・水運で利害が一体', '→ 上流の森林伐採や取水が下流の死活問題になる', '→ 流域を一国にまとめようとする'] });
           }

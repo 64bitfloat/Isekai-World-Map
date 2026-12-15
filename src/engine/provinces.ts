@@ -27,10 +27,14 @@ export interface Province {
   /** 人口収容力 [人] */
   capacity: number;
   coastal: boolean;
-  /** 大河の河口（流域の出口）を含む */
+  /** 海に注ぐ大河の河口を含む（= seaMouths が空でない。湖に注ぐ川の終点は含めない） */
   riverMouth: boolean;
-  /** 州都が属する流域（河口セル index, 採用水系のみ。なければ -1） */
+  /** この州に海への河口がある水系 id */
+  seaMouths: number[];
+  /** 州都の水が行き着く水系 id（採用水系のみ。海・内陸湖・塩原のいずれか。なければ -1） */
   basin: number;
+  /** 州都の水が終点まで通る下流の州（近い順） */
+  downstream: number[];
   resources: ResourceType[];
   traits: Trait[];
   /** 尚武・城塞・魔法・聖地・遊牧の強さ（地域性スコア） */
@@ -137,21 +141,38 @@ export function buildProvinces(world: World): ProvinceMap {
   const P = seeds.length;
   const cellsOf: number[][] = Array.from({ length: P }, () => []);
   for (const i of habitable) if (cellProvince[i] >= 0) cellsOf[cellProvince[i]].push(i);
-  const mouths = new Set(world.hydrology.systems.map((s) => s.mouth));
-  const basinOfCell = (i: number): number => {
+  const hyd = world.hydrology;
+  // 水系の終点セル（海への河口、または内陸湖・塩原の底）→ 水系 id
+  const endToSystem = new Map<number, number>();
+  const seaMouthOf = new Map<number, number>();
+  for (const s of hyd.systems) {
+    if (s.terminal === 'sea') {
+      endToSystem.set(s.mouth, s.id);
+      seaMouthOf.set(s.mouth, s.id);
+    } else {
+      endToSystem.set(hyd.basins[s.basin].terminal, s.id);
+    }
+  }
+  const basinOfCell = (i: number): number => endToSystem.get(hyd.drainEnd[i]) ?? -1;
+  /** セル i から終点まで流れが通る州（i の州を除く、近い順） */
+  const downstreamOf = (i: number): number[] => {
+    const own = cellProvince[i];
+    const out: number[] = [];
     let j = i;
     for (let s = 0; s < 4000; s++) {
-      if (mouths.has(j)) return j;
-      const nx = world.hydrology.flowTo[j];
-      if (nx < 0 || world.elevation[nx] < 0) return -1;
+      const nx = hyd.flowTo[j];
+      if (nx < 0 || world.elevation[nx] < 0) break;
+      const p = cellProvince[nx];
+      if (p >= 0 && p !== own && out[out.length - 1] !== p && !out.includes(p)) out.push(p);
       j = nx;
     }
-    return -1;
+    return out;
   };
   const provinces: Province[] = cellsOf.map((cells, id) => {
     let center = cells[0];
     let capacity = 0, area = 0, threat = 0;
-    let coastal = false, riverMouth = false;
+    let coastal = false;
+    const seaMouths: number[] = [];
     const res = new Set<ResourceType>();
     for (const c of cells) {
       const a = g.area[c] * 510e6;
@@ -161,7 +182,8 @@ export function buildProvinces(world: World): ProvinceMap {
       if (eco.capacity[c] > eco.capacity[center]) center = c;
       const n = g.neighbors8(c, nb);
       for (let k = 0; k < n; k++) if (world.elevation[nb[k]] < 0) coastal = true;
-      if (mouths.has(c)) riverMouth = true;
+      const sm = seaMouthOf.get(c);
+      if (sm !== undefined) seaMouths.push(sm);
       for (const r of RESOURCE_TYPES) if (world.resources[r][c] >= DEPOSIT_THRESHOLD) res.add(r);
     }
     const traits = regionalTraits(world, center);
@@ -174,7 +196,8 @@ export function buildProvinces(world: World): ProvinceMap {
       return m;
     };
     return {
-      id, cells, center, areaKm2: area, capacity, coastal, riverMouth, basin: basinOfCell(center),
+      id, cells, center, areaKm2: area, capacity, coastal, riverMouth: seaMouths.length > 0, seaMouths, basin: basinOfCell(center),
+      downstream: downstreamOf(center),
       resources: [...res], traits,
       martial: score('martial'), fortress: score('fortress'), arcane: score('arcane'), sanctuary: score('sanctuary'),
       nomadic: eco.pastoral[center] > eco.agriculture[center] && eco.pastoral[center] > 1.5,

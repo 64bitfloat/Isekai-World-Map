@@ -6,7 +6,6 @@ import { getGrid, wrapX } from '../sphere';
 import { LAPSE_RATE, classifyKoppen, prevailingWind } from '../climate';
 import {
   LAKE_MAX_FRACTION,
-  LAKE_MIN_DEPTH,
   MAX_SYSTEMS_PER_CONTINENT,
   MIN_RIVER_LENGTH,
   MIN_TRIBUTARY_LENGTH,

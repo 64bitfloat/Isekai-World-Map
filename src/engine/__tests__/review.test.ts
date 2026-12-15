@@ -177,3 +177,66 @@ describe('§6 湖は盆地の水収支で決まる（越流湖・内陸湖・干
     expect(changed).toBeGreaterThan(0);
   });
 });
+
+import { buildProvinces } from '../provinces';
+
+describe('§8 河口争奪・商業共和国は「海に注ぐ河口」と上流の経路を照合して判定する', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 州の河口は海に注ぐ水系の河口だけ。湖に注ぐ川の終点は河口に数えない', (seed) => {
+    const w = reviewWorld(seed);
+    const { provinces, cellProvince } = buildProvinces(w);
+    const hyd = w.hydrology;
+    for (const p of provinces) {
+      expect(p.riverMouth).toBe(p.seaMouths.length > 0);
+      for (const s of p.seaMouths) {
+        const sys = hyd.systems[s];
+        expect(sys.terminal).toBe('sea');
+        expect(cellProvince[sys.mouth]).toBe(p.id);
+        expect(w.elevation[hyd.flowTo[sys.mouth]]).toBeLessThan(0); // 河口セルの先は海
+      }
+    }
+    // 湖・塩原に注ぐ水系の終点を含む州は、それだけでは河口を持たない
+    for (const sys of hyd.systems.filter((x) => x.terminal !== 'sea')) {
+      const p = cellProvince[sys.mouth];
+      if (p >= 0) expect(provinces[p].seaMouths.includes(sys.id)).toBe(false);
+    }
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 二流域にまたがる州の流域は州都の水の行き先で決まり、海への河口は州都の下流にある', (seed) => {
+    const w = reviewWorld(seed);
+    const { provinces, cellProvince } = buildProvinces(w);
+    const hyd = w.hydrology;
+    let twoBasins = 0;
+    for (const p of provinces) {
+      const ends = new Set(p.cells.map((c) => hyd.drainEnd[c]));
+      if (ends.size >= 2) twoBasins++;
+      if (p.basin < 0) continue;
+      const sys = hyd.systems[p.basin];
+      const end = sys.terminal === 'sea' ? sys.mouth : hyd.basins[sys.basin].terminal;
+      expect(hyd.drainEnd[p.center]).toBe(end);
+      if (sys.terminal === 'sea') {
+        const mp = cellProvince[sys.mouth];
+        if (mp >= 0) expect(mp === p.id || p.downstream.includes(mp)).toBe(true);
+      }
+    }
+    expect(twoBasins).toBeGreaterThan(0);
+  });
+
+  it('河口争奪の戦争は、攻撃側の上流の州の水が相手の州を通って海に出る場合だけ', () => {
+    let n = 0;
+    for (const seed of ['isekai', 'a', 'e']) {
+      const h = simulateHistory(reviewWorld(seed));
+      const P = h.map.provinces;
+      for (const e of h.events.filter((x) => x.kind === 'war')) {
+        const m = e.evidence!.find((x) => x.kind === 'rivermouth');
+        if (!m) continue;
+        n++;
+        const up = m.facts.find((f) => f.label.startsWith('自国の上流の州'))!.value;
+        const t = e.province;
+        expect(P[t].seaMouths).toContain(P[up].basin);
+        expect(P[up].downstream).toContain(t);
+        expect(h.world.hydrology.systems[P[up].basin].terminal).toBe('sea');
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+});
