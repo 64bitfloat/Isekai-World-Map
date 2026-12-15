@@ -1,12 +1,13 @@
 // 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
-import { ChevronLeft, Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem } from 'lucide-react';
+import { ChevronLeft, Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName } from './Timeline';
+import { explainWealth } from '../engine/wealth';
 
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
-const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem } as const;
+const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown } as const;
 
 function Chain({ chain }: { chain: string[] }) {
   return (
@@ -226,7 +227,7 @@ export function NationTab() {
         <div className="text-[11px] text-slate-400">
           建国 {p.founded} 年{p.fell !== null && p.fell <= year ? ` ・ 滅亡 ${p.fell} 年` : ''}
           {parent && ` ・ ${parent.name}から独立`}
-          {cur ? ` ・ ${cur.provinces} 州 ・ 人口 ${fmtPop(cur.population)} ・ 交易の富 ${snap.wealth[polity]?.toFixed(1) ?? '0'}` : year < p.founded ? '（まだ存在しない）' : ''}
+          {cur ? ` ・ ${cur.provinces} 州 ・ 人口 ${fmtPop(cur.population)} ・ 富 ${snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 ${snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 ${snap.magiWealth[polity]?.toFixed(1) ?? '0'}）` : year < p.founded ? '（まだ存在しない）' : ''}
           {snap.capital[polity] < 0 && year >= p.founded && '（この年には存在しない）'}
         </div>
         <div>
@@ -249,6 +250,7 @@ export function NationTab() {
             </details>
           )}
         </div>
+        <WealthSection h={history} id={polity} year={year} />
         <Composition h={history} snap={snap} id={polity} />
         <div>
           <h4 className="mb-1 text-xs font-semibold text-slate-300">年代記（{year} 年まで・戦争 {wars.length} 回）</h4>
@@ -292,6 +294,28 @@ export function NationTab() {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** 豊かさの内訳: 交易の富と魔導産業の富、その因果と計算値 */
+function WealthSection({ h, id, year }: { h: History; id: number; year: number }) {
+  const w = explainWealth(h, id, year);
+  if (!w) return null;
+  return (
+    <div>
+      <h4 className="text-xs font-semibold text-slate-300">
+        豊かさの内訳（富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}）
+      </h4>
+      <div className="my-1 flex h-1.5 overflow-hidden rounded bg-slate-800" title={`魔導産業 ${Math.round(w.magiShare * 100)}%`}>
+        <div className="bg-amber-500" style={{ width: `${(1 - w.magiShare) * 100}%` }} />
+        <div className="bg-violet-500" style={{ width: `${w.magiShare * 100}%` }} />
+      </div>
+      <Chain chain={w.chain} />
+      <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
+        <summary className="cursor-pointer text-[10px] text-sky-300">計算値</summary>
+        <Facts facts={w.facts} />
+      </details>
     </div>
   );
 }

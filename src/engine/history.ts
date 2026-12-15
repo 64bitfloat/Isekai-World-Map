@@ -80,7 +80,7 @@ export interface KindCandidate {
   facts: Fact[];
 }
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline';
 
 export interface HistEvent {
   year: number;
@@ -159,8 +159,16 @@ export interface Snapshot {
   owner: Int16Array;
   /** 国 → 首都の州（-1 = 滅亡） */
   capital: Int32Array;
-  /** 国 → 富（交易の通行税・関税） */
+  /** 国 → 富（= 交易の富 + 魔導産業の富） */
   wealth: Float32Array;
+  /** 国 → 交易の富（通行税・関税） */
+  tradeWealth: Float32Array;
+  /** 国 → 魔導産業の富（魔道具の生産と輸出） */
+  magiWealth: Float32Array;
+  /** 国 → 魔石の充足率 0..1（領内の採掘量 / 国の需要） */
+  crystalUse: Float32Array;
+  /** 州 → 魔導産業の稼働度 0..1（魔導適性 × 国の魔石の充足率） */
+  magi: Float32Array;
   /** 州 → 人口 [人] */
   population: Float32Array;
   /** 州 → 文化（-1 = 狩猟採集民） */
@@ -233,12 +241,25 @@ const RELIGION_SPREAD = 0.06;
 const CRISIS_RATE = 0.06;
 /** 魔石の在庫: 農耕以前に蓄積した年数、枯渇とみなす残量（初期在庫に対する比） */
 const CRYSTAL_ACCUM_YEARS = 3000;
-const DEPLETED = 0.05;
+export const DEPLETED = 0.05;
 /**
  * 魔石の 1 人あたり年間需要 [マナ / 人 / 年]。標準のマナ噴出量（×1）で、
  * 鉱床のある州の年間供給の中央値（約 1×10⁻⁶）を国家形成規模の人口 2 つ分（30 万人）で使い切る量。
  */
 const CRYSTAL_DEMAND = 3.5e-12;
+/**
+ * 魔石の産業利用。魔導産業の稼働度（州）= 魔導適性 × 国の魔石の充足率（0..1）。
+ * - 生産性: 魔道具（揚水・土壌の賦活・治癒）で、農耕で実現できる人口が最大 MAGI_YIELD 倍だけ増える
+ * - 交易収入: 魔道具を交易路で売る。富 = MAGI_TRADE × 稼働度 × 市場への近さ（0.3 + 0.7 × 交易の通行量）
+ * 魔石の充足率 = 国の採掘量 / 国の需要（1 人あたり需要 × 領内の人口）。採掘は鉱床のある州だけなので、
+ * 鉱床の州の人口が多い国ほど充足する。鉱山が枯渇すると採掘量が年間の結晶化量まで落ち、
+ * 充足率・稼働度・富・人口が下がる。
+ */
+export const MAGI_YIELD = 0.3;
+export const MAGI_TRADE = 0.8;
+/** 魔導産業の富が最盛期のこの比以下に落ちたら「魔導産業の衰退」とする（最盛期がこれ以上の国だけ） */
+const MAGI_DECLINE = 0.5;
+const MAGI_DECLINE_MIN = 0.15;
 /** 「軍備増強」とみなす兵力の前期比 */
 const ARMAMENT_GROWTH = 1.15;
 /** 青銅器時代の終わり・鉄器時代の始まり（年） */
@@ -374,6 +395,10 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
   const atWarUntil: number[] = [];
   const crisisUntil: number[] = [];
   const famineUntil = new Float32Array(n);
+  /** 州 → 魔導産業の稼働度（前のターンの値で人口の目標を決める） */
+  const magi = new Float32Array(n);
+  /** 州 → このターンの年間採掘量 [マナ/年] */
+  const minedYr = new Float32Array(n);
   const events: HistEvent[] = [];
   const snapshots: Snapshot[] = [];
 
@@ -628,6 +653,68 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
     trade.push({ year, traffic: traffic.slice(), edges, salt });
   };
   const wealthOf = new Map<number, number>();
+  const tradeWealthOf = new Map<number, number>();
+  const magiWealthOf = new Map<number, number>();
+  /** 国 → 魔石の充足率 */
+  const crystalUseOf = new Map<number, number>();
+  /** 国 → 年間の採掘量・需要 [マナ/年] */
+  const minedOf = new Map<number, number>();
+  const demandOf = new Map<number, number>();
+  /** 魔石の採掘量を国ごとに集め、領内の工房へ配る。稼働度 = 魔導適性 × 充足率 */
+  const updateMagi = () => {
+    minedOf.clear();
+    demandOf.clear();
+    for (let i = 0; i < n; i++) {
+      const o = owner[i];
+      if (o < 0) continue;
+      minedOf.set(o, (minedOf.get(o) ?? 0) + minedYr[i]);
+      demandOf.set(o, (demandOf.get(o) ?? 0) + demandPerPerson * pop[i]);
+    }
+    crystalUseOf.clear();
+    for (const [o, d] of demandOf) crystalUseOf.set(o, d > 0 ? Math.min(1, (minedOf.get(o) ?? 0) / d) : 0);
+    for (let i = 0; i < n; i++) magi[i] = owner[i] >= 0 ? P[i].arcane * (crystalUseOf.get(owner[i]) ?? 0) : 0;
+  };
+  /** 国 → 魔導産業の富の最盛期（値・年・その時の充足率）と、衰退を記録済みか */
+  const magiPeak = new Map<number, { w: number; year: number; use: number; declined: boolean }>();
+  const checkMagiDecline = (year: number) => {
+    for (const [o, w] of magiWealthOf) {
+      if (polities[o].fell !== null) continue;
+      const pk = magiPeak.get(o) ?? { w: 0, year, use: 0, declined: false };
+      if (w > pk.w) Object.assign(pk, { w, year, use: crystalUseOf.get(o) ?? 0 });
+      if (pk.declined && w > pk.w * 0.8) pk.declined = false;
+      magiPeak.set(o, pk);
+      if (pk.declined || pk.w < MAGI_DECLINE_MIN || w > pk.w * MAGI_DECLINE) continue;
+      // 衰退の主な原因が領内の鉱山の枯渇であるときだけ記録する（領土を失った・人口が増えて足りなくなった場合は記録しない）。
+      // 枯渇した鉱山が人口どおりに掘れていたら充足率がどこまで戻るかで、落ち込みのうち枯渇の分を測る
+      const mine = ownedBy(o);
+      // 鉱床（枯渇の出来事を記録する州）に限る
+      const dep = mine.filter((i) => strategic[i].includes('manaCrystal') && crystalStock[i] <= crystalInitial[i] * DEPLETED);
+      if (!dep.length) continue;
+      const use = crystalUseOf.get(o) ?? 0;
+      const lost = dep.reduce((a, i) => a + Math.max(0, demandPerPerson * pop[i] - minedYr[i]), 0);
+      const d = demandOf.get(o) ?? 0;
+      const useIf = d > 0 ? Math.min(1, ((minedOf.get(o) ?? 0) + lost) / d) : 0;
+      if (pk.use - use < 0.1 || useIf - use < 0.5 * (pk.use - use)) continue;
+      pk.declined = true;
+      const tw = tradeWealthOf.get(o) ?? 0;
+      record({
+        year, kind: 'decline', title: `${polities[o].name}の魔導産業が衰退`, polities: [o], province: dep[0],
+        chain: [
+          `${dep.map(regionName).slice(0, 2).join('・')}${dep.length > 2 ? ` ほか ${dep.length - 2} 州` : ''}の魔石鉱山が掘り尽くされた`,
+          `→ 魔石の充足率が ${pct(pk.use)}（${pk.year} 年）から ${pct(use)} に落ち、魔道具の工房が止まる`,
+          `→ 魔道具の輸出による富が ${pk.w.toFixed(2)} から ${w.toFixed(2)} に減り、交易の富（${tw.toFixed(2)}）だけでは傭兵・道路を支えにくくなる`,
+          '→ 魔道具に頼っていた揚水・土壌の賦活が衰え、農地の収量と人口も下がる',
+        ],
+        facts: [
+          fact('魔導産業の富', w, `≤ 最盛期 ${pk.w.toFixed(2)} × ${MAGI_DECLINE}`, true),
+          fact('魔石の充足率', use, `最盛期 ${pct(pk.use)}`),
+          fact('枯渇がなければの充足率', useIf, `− 現在 ≥ (最盛期 − 現在) × 0.5`, true),
+          fact('領内の枯渇した魔石鉱山', dep.length, '≥ 1', true, '州'),
+          fact('交易の富', tw),
+        ],
+      });
+    }
+  };
   /** 統治の到達範囲: 富があれば道路・駅伝・官僚制を維持でき、遠くまで支配できる */
   const reachOf = (id: number, year: number) => reachAt(year) * (1 + 0.6 * smoothstep(0, 3, wealthOf.get(id) ?? 0));
 
@@ -668,7 +755,8 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
     const drought = droughtAt(trng);
     for (let i = 0; i < n; i++) {
       const farming = !Number.isNaN(agri[i]) && agri[i] <= year;
-      const target = P[i].capacity * (farming ? farmFrac : FORAGER_FRAC) * (1 - drought[i]);
+      // 魔導産業（魔道具による揚水・土壌の賦活・治癒）が農耕の生産性を上げる
+      const target = P[i].capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
       if (pop[i] > target * 1.08 && farming && drought[i] > 0.25) famineUntil[i] = year + HISTORY_STEP;
       pop[i] += (target - pop[i]) * (pop[i] < target ? 0.18 : 0.5);
       pop[i] = Math.max(pop[i], 0);
@@ -681,6 +769,7 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       const supply = crystalSupply[i] * HISTORY_STEP;
       const mined = owner[i] >= 0 ? Math.min(before + supply, demandPerPerson * pop[i] * HISTORY_STEP) : 0;
       crystalStock[i] = before + supply - mined;
+      minedYr[i] = mined / HISTORY_STEP;
       const limit = crystalInitial[i] * DEPLETED;
       if (strategic[i].includes('manaCrystal') && before > limit && crystalStock[i] <= limit) {
         const minedYr = mined / HISTORY_STEP;
@@ -689,12 +778,17 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
           chain: [
             `川が運ぶマナの結晶化は年 ${fmtMana(crystalSupply[i])}、採掘は年 ${fmtMana(minedYr)}（人口 ${fmtPop(pop[i])}）`,
             '→ 掘る量が結晶化する量を上回り、何千年もかけて溜まった鉱床が減り続ける',
-            '→ 鉱山が枯渇し、魔道具の触媒を他の土地に求めるしかなくなる',
+            '→ 鉱山が枯渇し、採掘は年々の結晶化量だけになる',
+            '→ 魔道具の触媒が足りず、魔導産業（農耕の生産性と魔道具の輸出）が落ちる。触媒を他の土地に求めるしかなくなる',
           ],
           facts: [
             fact('年間供給（結晶化量）', crystalSupply[i], undefined, undefined, 'マナ/年'),
             fact('年間採掘量', minedYr, '> 年間供給', minedYr > crystalSupply[i], 'マナ/年'),
             fact('在庫 / 初期在庫', crystalStock[i] / crystalInitial[i], `≤ ${DEPLETED}`, true),
+            ...(owner[i] >= 0 && (demandOf.get(owner[i]) ?? 0) > 0
+              ? [fact('この鉱山が国の魔石の需要に占めていた割合（枯渇前の採掘量 / 国の需要）', Math.min(1, (demandPerPerson * pop[i]) / demandOf.get(owner[i])!)),
+                 fact('枯渇後に掘れる量（年間の結晶化量）/ 国の需要', Math.min(1, crystalSupply[i] / demandOf.get(owner[i])!))]
+              : []),
           ],
         });
       }
@@ -702,8 +796,6 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
 
     // ---- 交易網の更新（50 年ごと）と各国の富
     if (year % TRADE_EVERY === 0) computeTrade(year);
-    wealthOf.clear();
-    for (let i = 0; i < n; i++) if (owner[i] >= 0) wealthOf.set(owner[i], (wealthOf.get(owner[i]) ?? 0) + provWealth[i]);
 
     // ---- 3. 国家形成: 余剰食糧で専業の支配層を養える人口に達した無主の州
     for (let i = 0; i < n; i++) {
@@ -1205,11 +1297,31 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       }
     }
 
+    // ---- 魔導産業と各国の富: このターンの終わりの領土で計算する（戦争・建国で領土が変わった後）。
+    // 戦争の兵力・統治の到達範囲は、前のターンの終わりの富を使う
+    updateMagi();
+    wealthOf.clear();
+    tradeWealthOf.clear();
+    magiWealthOf.clear();
+    for (let i = 0; i < n; i++) {
+      const o = owner[i];
+      if (o < 0) continue;
+      const mw = MAGI_TRADE * magi[i] * (0.3 + 0.7 * traffic[i]);
+      tradeWealthOf.set(o, (tradeWealthOf.get(o) ?? 0) + provWealth[i]);
+      magiWealthOf.set(o, (magiWealthOf.get(o) ?? 0) + mw);
+      wealthOf.set(o, (wealthOf.get(o) ?? 0) + provWealth[i] + mw);
+    }
+    checkMagiDecline(year);
+
     snapshots.push({
       year,
       owner: owner.slice(),
       capital: Int32Array.from(capital.map((c, id) => (polities[id].fell === null ? c : -1))),
       wealth: Float32Array.from(polities.map((p) => wealthOf.get(p.id) ?? 0)),
+      tradeWealth: Float32Array.from(polities.map((p) => tradeWealthOf.get(p.id) ?? 0)),
+      magiWealth: Float32Array.from(polities.map((p) => magiWealthOf.get(p.id) ?? 0)),
+      crystalUse: Float32Array.from(polities.map((p) => crystalUseOf.get(p.id) ?? 0)),
+      magi: magi.slice(),
       population: pop.slice(),
       culture: cultureOf.slice(),
       religion: relOf.slice(),

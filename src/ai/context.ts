@@ -1,5 +1,6 @@
 // AI 対話に渡す「地点の環境データ」。すべてシミュレーション値から組み立て、項目ごとに根拠 ID（E1, E2, …）を振る。
 // AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
+import { explainWealth } from '../engine/wealth';
 import type { World } from '../types/world';
 import { getGrid } from '../engine/sphere';
 import { KOPPEN_INFO } from '../engine/climate';
@@ -145,6 +146,12 @@ export function buildPointContext(world: World, history: History | null, gx: num
       add('資源', '塩の収支（州）', st);
       const edges = tr.edges.filter((x) => x.a === p || x.b === p);
       add('交易', '交易路', edges.length ? `通行量 ${pct(tr.traffic[p])}（世界最大 = 100%）、${edges.length} 区間が接続（${edges.some((x) => x.sea) ? '海路を含む' : '陸路のみ'}）` : '交易路が通っていない');
+      const magiNow = snap.magi[p] ?? 0;
+      add('交易', '魔導産業（州）', owner >= 0 ? `稼働度 ${magiNow.toFixed(2)}（魔導適性 ${prov.arcane.toFixed(2)} × 国の魔石の充足率 ${pct(snap.crystalUse[owner] ?? 0)}）` : '国家の支配外のため魔導産業はない');
+      if (owner >= 0) {
+        const w = explainWealth(history, owner, year);
+        if (w) add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）。${chainText(w.chain)}`);
+      }
       add('交易', '州の立地', [prov.coastal ? '海岸' : '内陸', prov.riverMouth ? '大河の河口' : '', prov.lakeCells.length ? '湖岸' : ''].filter(Boolean).join('・'));
 
       // 歴史の説明（chain / facts）のうち、この州・支配国・民族・宗教に関係するもの
