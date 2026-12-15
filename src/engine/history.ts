@@ -13,6 +13,7 @@ import { buildProvinces, STRATEGIC, type Province, type ProvinceMap } from './pr
 import { RESOURCE_INFO, type ResourceType } from './resources';
 import { MinHeap } from './hydrology';
 import { Rng } from './random';
+import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, type Decision, type DecisionOption, type DecisionReply } from './factors';
 import { getGrid, smoothstep } from './sphere';
 
 export const HISTORY_STEP = 10;
@@ -99,7 +100,14 @@ export interface HistEvent {
   motives?: MotiveKind[];
   /** 戦争: 勝敗（攻撃側が勝ったか） */
   success?: boolean;
+  /** フェーズ 2 で、提示した分岐点のカードから選ばれた結果（乱数で決まった場合はなし） */
+  decision?: { id: string; key: string; mode: DecisionReply['mode'] };
 }
+
+/** 歴史の計算が 1 歩ごとに返すもの: 分岐点（応答を待つ）か、ターンの終わり */
+export type HistoryYield =
+  | { type: 'decision'; decision: Decision }
+  | { type: 'turn'; year: number; history: History };
 
 export type PolityKind = 'kingdom' | 'theocracy' | 'march' | 'horde' | 'merchant' | 'arcane';
 
@@ -253,6 +261,8 @@ export interface History {
 // ------------------------------------------------------------------ 定数
 /** 国家形成に必要な人口（首長制 → 国家: 専業の支配層・兵を養える余剰） */
 export const STATE_POP = 150_000;
+/** 統治の限界による独立の確率（50 年ごとの判定 1 回あたり。仮置き） */
+export const SECESSION_P = 0.35;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -401,6 +411,18 @@ export function simulateHistory(world: World, options: HistoryOptions = {}): His
 }
 
 function runHistory(world: World, options: HistoryOptions = {}): History {
+  const it = historyRun(world, options);
+  let r = it.next();
+  while (!r.done) r = it.next(undefined);
+  return r.value;
+}
+
+/**
+ * 歴史を 10 年ずつ進める生成器（フェーズ 2）。分岐点では { type: 'decision' } を返して応答を待ち、
+ * 応答がなければ（undefined）乱数で決める。ターンの終わりごとに { type: 'turn' } を返す。
+ * 大陸（world）は読むだけで変更しない。変わるのは国・民族・宗教・人口などの文化の側だけ
+ */
+export function* historyRun(world: World, options: HistoryOptions = {}): Generator<HistoryYield, History, DecisionReply | undefined> {
   const saltTrade = options.saltTrade ?? true;
   const g = getGrid();
   const map = buildProvinces(world);
@@ -628,12 +650,20 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
   };
 
   const record = (e: HistEvent) => events.push(e);
+  /** この国の州が、国に属する州全体に占める割合（分岐点の重要度） */
+  const ownedShare = (ids: number[]) => {
+    let mine = 0, all = 0;
+    for (let i = 0; i < n; i++) if (owner[i] >= 0) { all++; if (ids.includes(owner[i])) mine++; }
+    return all > 0 ? mine / all : 0;
+  };
   // 各国の兵力（前のターン）: 「軍備増強」の判定に使う
   let lastPower = new Map<number, number>();
   let prevPower = new Map<number, number>();
 
   // ---- 交易網: 大きな都市どうしを結ぶ最短経路（重力モデル）。経路が集中する州が交易の要衝になる
   const trade: TradeEpoch[] = [];
+  /** 計算中の歴史（配列は進むにつれて伸びる）。ターンの終わりごとに返す */
+  const history: History = { world, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -1343,12 +1373,56 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       if (ratio < 1.1) continue;
       // 同じ信仰の国どうしは教会・神殿が調停し、戦争は起きにくい
       const sameFaith = stateReligion(a) >= 0 && stateReligion(a) === stateReligion(b);
-      const pStart = Math.min(0.9, 0.75 * best.score) * smoothstep(1.1, 1.9, ratio) * (sameFaith ? 0.55 : 1);
+      // 開戦確率: 動機を共通因果にまとめ（同じ共通因果は最大値だけ）、その圧力のロジスティック関数 × 機会（兵力比）× 調停
+      const groups = groupByCause(best.motives);
+      const pressure = causePressure(groups);
+      const pPressure = logistic(pressure, WAR_LOGISTIC.mid, WAR_LOGISTIC.slope);
+      const pStart = pPressure * smoothstep(1.1, 1.9, ratio) * (sameFaith ? 0.55 : 1);
       const rollStart = trng.next();
-      if (rollStart > pStart) continue;
+      const pWin = ratio * ratio / (1 + ratio * ratio);
+      // 分岐点: 共通因果ごとに 1 枚（最大 4 枚）+「開戦しない」。確率は開戦確率を共通因果の圧力の比で分ける
+      const warOptions: DecisionOption[] = groups.slice(0, 4).map((gr) => ({
+        key: `war:${gr.cause}`,
+        title: `${gr.factors[0].name}で${polities[b].name}と開戦`,
+        factor: gr.factors[0],
+        also: gr.factors.slice(1),
+        cause: gr.cause,
+        p: pStart * (gr.weight / groups.slice(0, 4).reduce((x, y) => x + y.weight, 0)),
+        facts: gr.motives[0].facts,
+        chain: gr.motives[0].chain,
+        ripple: [
+          `勝つ見込み ${pct(pWin)}（兵力比 ${ratio.toFixed(2)}）。勝てば${regionName(t)}を得る${ratio > 2.2 ? '（兵力比 2.2 超: 周辺の州や併合もありうる）' : ''}`,
+          `負ければ${polities[a].name}の人口が 3% 減る。戦時は魔石の消費が ${WAR_MULT} 倍`,
+          gr.factors[0].ripple,
+        ],
+      }));
+      warOptions.push({
+        key: 'none', title: '開戦しない', factor: null, also: [], cause: null, p: 1 - pStart, facts: [], chain: [`${polities[a].name}は${polities[b].name}への攻撃を見送る`],
+        ripple: ['国境の緊張は残り、動機は次のターンも評価される'],
+      });
+      const decisionFacts = [
+        fact('共通因果の圧力（同じ共通因果は最大値だけ）', pressure, groups.map((gr) => `${CAUSE_NAME[gr.cause]} ${gr.weight.toFixed(2)}`).join(' + ')),
+        fact('圧力のロジスティック関数', pPressure, `1 / (1 + exp(−${WAR_LOGISTIC.slope} × (圧力 − ${WAR_LOGISTIC.mid})))`),
+        fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '1.1〜1.9 で機会が 0 → 1', ratio >= 1.1),
+        fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0),
+        fact('開戦確率', pStart),
+      ];
+      const reply: DecisionReply | undefined = yield {
+        type: 'decision',
+        decision: {
+          id: `war:${year}:${a}:${b}:${t}`, year, kind: 'war', title: `${polities[a].name}が${polities[b].name}（${regionName(t)}）を攻めるか`,
+          polities: [a, b], province: t, p: pStart, importance: ownedShare([a, b]), options: warOptions, facts: decisionFacts,
+        },
+      };
+      const chosen = reply ? warOptions.find((o) => o.key === reply.key) : undefined;
+      if (chosen ? chosen.key === 'none' : rollStart > pStart) continue;
+      // 選ばれた共通因果の動機を先頭（主な動機）にする
+      if (chosen?.cause) {
+        const head = groups.find((gr) => gr.cause === chosen.cause)!.motives;
+        best.motives = [...head, ...best.motives.filter((m) => !head.includes(m))];
+      }
 
       // 戦争の結果
-      const pWin = ratio * ratio / (1 + ratio * ratio);
       const rollWin = trng.next();
       const win = rollWin < pWin;
       atWarUntil[a] = year + HISTORY_STEP;
@@ -1371,7 +1445,7 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
         for (const i of ownedBy(a)) pop[i] *= 0.97;
       }
       pop[t] *= 0.95;
-      const motives = best.motives.sort((x, y) => y.weight - x.weight);
+      const motives = chosen?.cause ? best.motives : best.motives.sort((x, y) => y.weight - x.weight);
       const chain = [
         ...motives[0].chain,
         ...motives.slice(1).map((m) => `（加えて: ${MOTIVE_INFO[m.kind].name}）`),
@@ -1389,8 +1463,10 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
         year, kind: 'war', title: `${polities[a].name}・${polities[b].name}戦争（${MOTIVE_INFO[motives[0].kind].name}）`,
         chain, polities: [a, b, ...allies], province: t, motives: motives.map((m) => m.kind), success: win,
         evidence: motives.map((m) => ({ kind: m.kind, weight: m.weight, facts: m.facts })),
+        ...(chosen && reply ? { decision: { id: `war:${year}:${a}:${b}:${t}`, key: chosen.key, mode: reply.mode } } : {}),
         facts: [
           fact('動機の重みの合計', best.score, '≥ 0.4', true),
+          fact('共通因果の圧力（同じ共通因果は最大値だけ）', pressure),
           fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '≥ 1.1', true),
           fact('加勢した国の数', allies.length),
           fact('魔石による戦力の上乗せ（攻撃側、総合軍事力に占める割合）', (MIL_BONUS * milUseOf(a)) / (1 + MIL_BONUS * milUseOf(a))),
@@ -1401,7 +1477,9 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
           fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0),
           fact('相手は王位継承の危機', crisisUntil[b] >= year ? 1 : 0),
           fact('開戦確率', pStart),
-          fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦`, true),
+          chosen
+            ? fact('開戦の乱数（丸めない値。カードで決めたので使っていない）', rollStart)
+            : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦`, true),
           fact('攻撃側の勝利確率', pWin),
           fact('勝敗の乱数（丸めない値）', rollWin, `< 勝利確率 ${pWin} で攻撃側の勝利`, win),
         ],
@@ -1436,10 +1514,31 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
         const alien = (i: number) => cultureOf[i] >= 0 && cultureOf[i] !== sc && relOf[i] !== sr;
         // 遠すぎる州、または言語も信仰も支配層と違い、首都からある程度離れた州
         const far = mine.filter((i) => pop[i] > STATE_POP * 0.8 && ((dist.get(i) ?? Infinity) > rp * 1.6 || (alien(i) && (dist.get(i) ?? Infinity) > rp * 0.8)));
-        if (far.length === 0 || trng.next() > 0.35) continue;
+        if (far.length === 0) continue;
+        const rollSec = trng.next();
         const core = far.reduce((m, i) => (pop[i] > pop[m] ? i : m), far[0]);
         const d = dist.get(core);
         const ethnic = alien(core);
+        const secFactor = FACTOR_BY_ID[ethnic ? 'ethnic-secession' : 'overreach'];
+        const secFacts = [
+          fact('首都からの距離', Number.isFinite(d) ? d! : Infinity, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
+          fact('統治の到達範囲', rp, undefined, undefined, '日'),
+          fact('遠すぎる州（独立の候補）', far.length, '≥ 1', true, '州'),
+          fact('独立の確率（1 回の判定あたり、仮置き）', SECESSION_P),
+        ];
+        const secReply: DecisionReply | undefined = yield {
+          type: 'decision',
+          decision: {
+            id: `sec:${year}:${id}`, year, kind: 'secession', title: `${regionName(core)}が${polities[id].name}から独立するか`,
+            polities: [id], province: core, p: SECESSION_P, importance: ownedShare([id]), facts: secFacts,
+            options: [
+              { key: `sec:${secFactor.cause}`, title: `${regionName(core)}が独立する`, factor: secFactor, also: [], cause: secFactor.cause, p: SECESSION_P, facts: secFacts,
+                chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国は分離元の政体を継承する'] },
+              { key: 'none', title: '統治が保たれる', factor: null, also: [], cause: null, p: 1 - SECESSION_P, facts: [], chain: [`${polities[id].name}は地方を引き留める`], ripple: ['50 年後にまた独立の判定がある'] },
+            ],
+          },
+        };
+        if (secReply ? secReply.key === 'none' : rollSec > SECESSION_P) continue;
         const origin = ethnic
           ? [
               `${regionName(core)}の住民は${cultures[cultureOf[core]].name}で${relOf[core] >= 0 ? religions[relOf[core]].name : '祖霊信仰'}を奉じる`,
@@ -1464,7 +1563,8 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) owner[i] = nid;
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) owner[l.to] = nid;
         const dd = Number.isFinite(d) ? d! : Infinity;
-        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core, facts: [
+        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core,
+          ...(secReply ? { decision: { id: `sec:${year}:${id}`, key: secReply.key, mode: secReply.mode } } : {}), facts: [
           fact('首都からの距離', dd, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
           fact('統治の到達範囲', rp, undefined, undefined, '日'),
           fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0),
@@ -1519,9 +1619,10 @@ function runHistory(world: World, options: HistoryOptions = {}): History {
       religion: relOf.slice(),
       crystalStock: crystalStock.slice(),
     });
+    yield { type: 'turn', year, history };
   }
 
-  return { world, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions };
+  return history;
 }
 
 /** ある年に存在する国の一覧（領土の大きい順） */

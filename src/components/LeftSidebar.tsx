@@ -63,6 +63,8 @@ export function LeftSidebar() {
   const setParams = useWorldStore((s) => s.setParams);
   const recalibrate = useWorldStore((s) => s.recalibrate);
   const generate = useWorldStore((s) => s.generate);
+  // フェーズ 2 では惑星パラメータと大陸図を固定する（変えられるのは文化だけ）
+  const locked = useWorldStore((s) => s.phase === 2);
 
   const set = (k: keyof WorldParams) => (v: number) => setParams({ [k]: v } as Partial<WorldParams>);
   const commitIfChanged = (k: keyof WorldParams, fn: () => void) => () => {
@@ -73,6 +75,7 @@ export function LeftSidebar() {
     <aside className="flex w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-slate-800 bg-slate-900/80 p-4 text-slate-200">
       <section className="space-y-4">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">惑星パラメータ</h2>
+        {locked && <p className="rounded bg-amber-900/30 px-2 py-1 text-[11px] text-amber-200">フェーズ 2（歴史）中は惑星と大陸図を固定しています。変えるにはフェーズ 1 に戻ってください。</p>}
         <Slider
           label="海面水準（海洋面積）"
           value={params.oceanFraction}
@@ -81,7 +84,7 @@ export function LeftSidebar() {
           step={0.01}
           display={fmtPct(params.oceanFraction, 0)}
           note="h_sea を二分探索で自動較正"
-          disabled={!!busy}
+          disabled={!!busy || locked}
           onChange={set('oceanFraction')}
           onCommit={commitIfChanged('oceanFraction', recalibrate)}
         />
@@ -93,7 +96,7 @@ export function LeftSidebar() {
           step={0.5}
           display={`${params.globalTemperature.toFixed(1)} °C`}
           note={world ? `氷床緯度 ≈ ${world.iceLatitude.toFixed(0)}°（気候・河川も再計算）` : undefined}
-          disabled={!!busy}
+          disabled={!!busy || locked}
           onChange={set('globalTemperature')}
           onCommit={commitIfChanged('globalTemperature', recalibrate)}
         />
@@ -105,7 +108,7 @@ export function LeftSidebar() {
           step={0.05}
           display={`× ${params.moisture.toFixed(2)}`}
           note="全球平均降水量 = 1,000 mm × 倍率（気候・河川を再計算）"
-          disabled={!!busy}
+          disabled={!!busy || locked}
           onChange={set('moisture')}
           onCommit={commitIfChanged('moisture', recalibrate)}
         />
@@ -117,7 +120,7 @@ export function LeftSidebar() {
           step={0.05}
           display={`× ${params.manaOutput.toFixed(2)}`}
           note="惑星内部からのマナ湧出量（マナ場・魔物・地域性を再計算）"
-          disabled={!!busy}
+          disabled={!!busy || locked}
           onChange={set('manaOutput')}
           onCommit={commitIfChanged('manaOutput', recalibrate)}
         />
@@ -129,7 +132,7 @@ export function LeftSidebar() {
           step={1}
           display={`${params.plateCount} 枚 + 小 2〜3`}
           note="変更すると同じシードで再生成"
-          disabled={!!busy}
+          disabled={!!busy || locked}
           onChange={set('plateCount')}
           onCommit={commitIfChanged('plateCount', () => generate())}
         />

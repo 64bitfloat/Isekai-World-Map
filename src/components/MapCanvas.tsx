@@ -32,6 +32,7 @@ import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/histor
 import { politicalCanvas, polityLabels, provincePixel } from '../renderer/politicalRenderer';
 import { polityTiers } from '../engine/mapStatus';
 import { Timeline } from './Timeline';
+import { DecisionCards } from './DecisionCards';
 
 interface Hover {
   lat: number;
@@ -821,6 +822,7 @@ export function MapCanvas() {
         </div>
       )}
       {layerRef.current === 'political' && history && history.world === world && <Timeline />}
+      {history && history.world === world && <DecisionCards />}
       <div className="pointer-events-none absolute bottom-3 right-3 rounded bg-slate-950/60 px-2 py-1 text-[10px] text-slate-400">
         ドラッグ: 東西無限スクロール / ホイール: ズーム / クリック: 地点選択
       </div>

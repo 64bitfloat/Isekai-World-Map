@@ -50,6 +50,9 @@ export function Header() {
   const generate = useWorldStore((s) => s.generate);
   const deepTime = useWorldStore((s) => s.deepTime);
   const setLayer = useWorldStore((s) => s.setLayer);
+  const phase = useWorldStore((s) => s.phase);
+  const startPhase2 = useWorldStore((s) => s.startPhase2);
+  const backToPhase1 = useWorldStore((s) => s.backToPhase1);
   const [seedText, setSeedText] = useState(seed);
 
   useEffect(() => setSeedText(seed), [seed]);
@@ -81,7 +84,7 @@ export function Header() {
           type="submit"
           title="このシードの世界を再生成（同じシードなら必ず同じ世界になります）"
           className="rounded border border-slate-700 p-1.5 text-slate-300 hover:bg-slate-800"
-          disabled={!!busy}
+          disabled={!!busy || phase === 2}
         >
           <RotateCcw className="h-4 w-4" />
         </button>
@@ -93,7 +96,7 @@ export function Header() {
             setSeedText(s);
             generate(s);
           }}
-          disabled={!!busy}
+          disabled={!!busy || phase === 2}
           className="flex items-center gap-1.5 whitespace-nowrap rounded bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-500 disabled:opacity-50"
         >
           <Dices className="h-4 w-4" />
@@ -103,7 +106,7 @@ export function Header() {
 
       <button
         onClick={deepTime}
-        disabled={!world || !!busy}
+        disabled={!world || !!busy || phase === 2}
         title="全プレートをオイラー極まわりに 5,000万年分 剛体回転させる"
         className="flex items-center gap-1.5 whitespace-nowrap rounded border border-amber-700/70 bg-amber-900/30 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-amber-800/40 disabled:opacity-50"
       >
@@ -113,6 +116,28 @@ export function Header() {
           {world ? `${world.ageMyr} Myr` : ''}
         </span>
       </button>
+
+      <div className="flex items-center gap-1 text-[11px]" title="フェーズ 1 で惑星と大陸図を決め、フェーズ 2 ではその大陸図を固定して歴史だけを作ります">
+        <button
+          type="button"
+          disabled={!!busy || phase === 1}
+          onClick={() => {
+            if (window.confirm('フェーズ 1（惑星づくり）に戻りますか？ 歴史の進行はこの大陸の保存データとして残ります。大陸図を変えると、別の大陸として扱われます。')) backToPhase1();
+          }}
+          className={`rounded px-2 py-1 ${phase === 1 ? 'bg-sky-700 text-white' : 'border border-slate-700 text-slate-300 hover:bg-slate-800'}`}
+        >
+          1 惑星
+        </button>
+        <span className="text-slate-500">→</span>
+        <button
+          type="button"
+          disabled={!world || !!busy || phase === 2}
+          onClick={() => startPhase2(true)}
+          className={`rounded px-2 py-1 ${phase === 2 ? 'bg-amber-600 text-slate-950' : 'border border-amber-700/70 text-amber-200 hover:bg-amber-900/40'}`}
+        >
+          2 歴史
+        </button>
+      </div>
 
       <nav className="ml-auto flex items-center gap-1" aria-label="レイヤー">
         {LAYERS.map((l) => {

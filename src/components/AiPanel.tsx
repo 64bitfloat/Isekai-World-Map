@@ -266,7 +266,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
         <>
           {ctx.year === null && (
             <button onClick={ensureHistory} className="w-full rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
-              歴史を計算して、支配する国・民族・言語・宗教・交易も AI に渡す
+              フェーズ 2（歴史）を始めて、支配する国・民族・言語・宗教・交易も AI に渡す
             </button>
           )}
           <div className="space-y-2">

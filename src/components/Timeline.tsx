@@ -1,9 +1,10 @@
 // 歴史の年表バー（政治レイヤー）: 年の移動・再生、出来事の目盛り
 import { useEffect, useMemo, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play, Settings2 } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
-import { BLANK_INFO, blankCounts, polityTiers, type BlankKind } from '../engine/mapStatus';
+import { BLANK_INFO, blankCounts, polityTiers, TIER_NAME, type BlankKind, type PolityTier } from '../engine/mapStatus';
+import type { SessionSave } from '../engine/historySession';
 
 export function eraName(year: number): string {
   return year < 1000 ? '青銅器時代' : year < 1500 ? '青銅器・鉄器の移行期' : year < 2400 ? '鉄器時代' : '中世後期';
@@ -18,16 +19,21 @@ export function Timeline() {
   const setShowTrade = useWorldStore((s) => s.setShowTrade);
   const mode = useWorldStore((s) => s.politicalMode);
   const setMode = useWorldStore((s) => s.setPoliticalMode);
+  const session = useWorldStore((s) => s.session);
+  useWorldStore((s) => s.sessionRev);
+  /** 計算済みの最後の年（フェーズ 2 ではこれより先は見られない） */
+  const maxYear = session ? Math.max(0, session.year) : HISTORY_YEARS;
 
   useEffect(() => {
     if (!playing) return;
     const id = setInterval(() => {
       const y = useWorldStore.getState().year;
-      if (y >= HISTORY_YEARS) {
+      const max = useWorldStore.getState().session?.year ?? HISTORY_YEARS;
+      if (y >= max) {
         setPlaying(false);
         return;
       }
-      setYear(Math.min(HISTORY_YEARS, y + HISTORY_STEP * 2));
+      setYear(Math.min(max, y + HISTORY_STEP * 2));
     }, 120);
     return () => clearInterval(id);
   }, [playing, setYear]);
@@ -47,7 +53,7 @@ export function Timeline() {
         <button
           type="button"
           onClick={() => {
-            if (!playing && year >= HISTORY_YEARS) setYear(0);
+            if (!playing && year >= maxYear) setYear(0);
             setPlaying(!playing);
           }}
           className="flex h-6 w-6 items-center justify-center rounded bg-sky-600 hover:bg-sky-500"
@@ -96,7 +102,15 @@ export function Timeline() {
           ))}
         </div>
       )}
+      {session && <Phase2Controls viewYear={year} />}
       <div className="relative">
+        {session && (
+          <div
+            className="pointer-events-none absolute -bottom-0.5 right-0 h-1 rounded bg-slate-700/80"
+            style={{ left: `${(maxYear / HISTORY_YEARS) * 100}%` }}
+            title="まだ計算していない期間"
+          />
+        )}
         <div className="pointer-events-none absolute inset-x-0 -top-0.5 h-1.5">
           {ticks.map((e, k) => (
             <span
@@ -114,11 +128,114 @@ export function Timeline() {
           value={year}
           onChange={(e) => {
             setPlaying(false);
-            setYear(Number(e.target.value));
+            // まだ計算していない年へは行けない（フェーズ 2）
+            setYear(Math.min(maxYear, Number(e.target.value)));
           }}
           className="mt-1 w-full accent-amber-400"
         />
       </div>
+    </div>
+  );
+}
+
+/** フェーズ 2 の操作: 進める・自動と手動・やり直し・保存 */
+function Phase2Controls({ viewYear }: { viewYear: number }) {
+  const session = useWorldStore((s) => s.session)!;
+  useWorldStore((s) => s.sessionRev);
+  const busy = useWorldStore((s) => s.busy);
+  const last = useWorldStore((s) => s.lastAdvance);
+  const advance = useWorldStore((s) => s.advanceHistory);
+  const restart = useWorldStore((s) => s.restartHistory);
+  const setPolicy = useWorldStore((s) => s.setPolicy);
+  const loadSave = useWorldStore((s) => s.loadSave);
+  const [open, setOpen] = useState(false);
+  const pol = session.policy;
+  const dis = !!busy || !!session.pending || session.done;
+  const btn = 'rounded border border-slate-700 px-1.5 py-0.5 hover:bg-slate-800 disabled:opacity-40';
+  const toggleTier = (t: PolityTier) => setPolicy({ tiers: pol.tiers.includes(t) ? pol.tiers.filter((x) => x !== t) : [...pol.tiers, t] });
+  const exportSave = () => {
+    const blob = new Blob([JSON.stringify(session.save())], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `isekai-history-${session.phase1.params.seed}-${session.year}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const importSave = (f: File) => {
+    f.text().then((t) => {
+      try {
+        const save = JSON.parse(t) as SessionSave;
+        if (save.version !== 1 || !save.phase1) throw new Error('形式が違います');
+        loadSave(save);
+      } catch (e) {
+        window.alert(`保存ファイルを読み込めませんでした: ${(e as Error).message}`);
+      }
+    });
+  };
+  return (
+    <div className="mb-1 space-y-1 text-[11px]">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="text-slate-400">進める:</span>
+        <button type="button" disabled={dis} className={btn} onClick={() => advance({ turns: 1 })}>1 ターン</button>
+        <button type="button" disabled={dis} className={btn} onClick={() => advance({ turns: 10 })}>100 年</button>
+        <button type="button" disabled={dis} className={`${btn} border-amber-600/70 text-amber-200`} onClick={() => advance({ untilCard: true })}>選択が出るまで</button>
+        <button type="button" disabled={dis} className={btn} onClick={() => advance({ untilYear: HISTORY_YEARS })} title="手動の分岐点では止まります">3000 年まで</button>
+        <span className="text-slate-500">
+          計算済み {Math.max(0, session.year)} 年{session.done ? '（完了）' : ''}
+          {last === 'card' && session.pending ? ' ・ 分岐点で停止中' : ''}
+          {session.choices.length ? ` ・ 選択 ${session.choices.length} 回` : ''}
+        </span>
+        <button type="button" className={`${btn} ml-auto flex items-center gap-1`} onClick={() => setOpen(!open)}>
+          <Settings2 className="h-3 w-3" /> 自動と手動・保存
+        </button>
+      </div>
+      {open && (
+        <div className="space-y-1 rounded bg-slate-900/90 p-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-slate-400">手動にする国:</span>
+            {(['major', 'middle', 'minor'] as PolityTier[]).map((t) => (
+              <label key={t} className="flex items-center gap-1">
+                <input type="checkbox" className="accent-amber-400" checked={pol.tiers.includes(t)} onChange={() => toggleTier(t)} />
+                {TIER_NAME[t]}
+              </label>
+            ))}
+            <label className="flex items-center gap-1">
+              <input type="checkbox" className="accent-amber-400" checked={pol.all} onChange={(e) => setPolicy({ all: e.target.checked })} />
+              すべて手動
+            </label>
+            <span className="text-slate-400">
+              注目国 {pol.watched.length}
+              {pol.watched.length > 0 && (
+                <>
+                  （注目国の分岐点だけ提示）
+                  <button type="button" className="ml-1 text-sky-300 hover:underline" onClick={() => setPolicy({ watched: [] })}>解除</button>
+                </>
+              )}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1" title="関係する国の州が、国に属する州全体に占める割合">
+              重要度の下限 {Math.round(pol.minImportance * 100)}%
+              <input type="range" min={0} max={0.2} step={0.01} value={pol.minImportance} onChange={(e) => setPolicy({ minImportance: Number(e.target.value) })} className="w-24 accent-amber-400" />
+            </label>
+            <label className="flex items-center gap-1" title="確率がこれ以上（またはその逆以下）のアクションは提示せずに自動で進める">
+              ほぼ確実とみなす確率 {Math.round(pol.certain * 100)}%
+              <input type="range" min={0.8} max={0.99} step={0.01} value={pol.certain} onChange={(e) => setPolicy({ certain: Number(e.target.value) })} className="w-24 accent-amber-400" />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-slate-400">やり直す（同じ大陸）:</span>
+            <button type="button" disabled={!!busy} className={btn} onClick={() => window.confirm(`${viewYear} 年から歴史をやり直しますか？ それより前の選択は残ります。`) && restart(viewYear)}>表示中の {viewYear} 年から</button>
+            <button type="button" disabled={!!busy} className={btn} onClick={() => window.confirm('同じ大陸で、歴史を最初からやり直しますか？ これまでの選択は消えます。') && restart(0)}>最初から</button>
+            <span className="ml-2 text-slate-400">保存（進行はこのブラウザに自動保存）:</span>
+            <button type="button" className={btn} onClick={exportSave}>ファイルに書き出す</button>
+            <label className={`${btn} cursor-pointer`}>
+              ファイルから読み込む
+              <input type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importSave(e.target.files[0])} />
+            </label>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
