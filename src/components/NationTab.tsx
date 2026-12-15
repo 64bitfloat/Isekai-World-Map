@@ -4,7 +4,9 @@ import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
-import { CLAIM_LABEL, nationTraits, type Claim, type ClaimKind } from '../engine/nationTraits';
+import { nationTraits } from '../engine/nationTraits';
+import { eventClaims, NATURE_DESC, NATURE_LABEL, SUBJECT_DESC, SUBJECT_LABEL, type Claim, type ClaimNature, type ClaimSubject } from '../engine/claims';
+import { CONTACT_LABEL, speciesName } from '../engine/demons';
 import { loadSessionSave } from '../store/useWorldStore';
 import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, type PolityTier } from '../engine/mapStatus';
 import { CELL_NOTE, term } from './terms';
@@ -67,6 +69,23 @@ export function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
+/** 出来事の連鎖を主張として表示する（性質と対象の由来の印、根拠 ID） */
+function EventChain({ e, h }: { e: HistEvent; h: History }) {
+  const idx = h.events.indexOf(e);
+  if (idx < 0) return <Chain chain={e.chain} />;
+  const { chain } = eventClaims(h, idx);
+  return (
+    <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
+      {chain.map((c, k) => (
+        <li key={k} className={c.text.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>
+          <ClaimBadge c={c} />
+          {term(c.text)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -85,8 +104,8 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
           ))}
         </div>
       )}
-      {(e.facts || e.evidence) && <div className="mt-1 text-[10px] text-slate-500">解釈（地理から立てた仮説）</div>}
-      <Chain chain={e.chain} />
+      {(e.facts || e.evidence) && <div className="mt-1 text-[10px] text-slate-500">解釈（地理から立てた仮説）。根拠 ID は ev:{h.events.indexOf(e)}</div>}
+      <EventChain e={e} h={h} />
       {(e.facts || e.evidence) && (
         <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
           <summary className="cursor-pointer text-[10px] text-sky-300">計算した根拠（判定に使った値・閾値）</summary>
@@ -175,12 +194,32 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
   return (
     <div className="mt-1 space-y-0.5 text-[11px]">
       <div className="text-slate-300">
-        <span className="text-slate-400">言語</span> {L.name}（{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">魔族との接触言語</span>}
+        <span className="text-slate-400">言語</span> {L.name}（{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">{CONTACT_LABEL[ph.contact.mode]}</span>}
       </div>
+      {ph.contact && (
+        <div className="text-slate-300">
+          <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族
+          {ph.contact.partners.length > 0 && <>（主体: {ph.contact.partners.map(speciesName).join('・')}）</>}
+          {ph.manaSense && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">共通語は第六感の言語</span>}
+        </div>
+      )}
       <div className="text-slate-300"><span className="text-slate-400">系譜</span> {L.lineage.map((c) => languageName(h, c)).join(' → ')}</div>
       <details className="rounded bg-slate-950/50 px-1.5 py-0.5">
         <summary className="cursor-pointer text-[10px] text-sky-300">音韻（子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}）</summary>
         <div className="mt-0.5 font-mono text-[11px] text-slate-200">/{ph.consonants.join(' ')}/ ・ /{ph.vowels.join(' ')}/</div>
+        {ph.rules.length > 0 && (
+          <table className="mt-0.5 w-full text-[10px] leading-snug">
+            <tbody>
+              {ph.rules.map((r, k) => (
+                <tr key={k} className="align-top">
+                  <td className="pr-1 text-slate-400">{speciesName(r.species)}</td>
+                  <td className="whitespace-nowrap pr-1 font-mono text-slate-200">{r.from} → {r.to}</td>
+                  <td className="text-slate-500">{r.how}{r.merged ? '（共通語で合流）' : '（同じ音素の別の発音）'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         <div className="mt-0.5 space-y-0.5">{ph.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
       </details>
     </div>
@@ -212,7 +251,7 @@ function FamilyList({ h, snap }: { h: History; snap: Snapshot }) {
             <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.langs.size} 言語・{v.n} 区画 {fmtPop(v.pop)}</span>
           </summary>
           <ul className="mt-1 space-y-0.5 text-[11px] text-slate-300">
-            {[...v.langs].map((c) => <li key={c}>{lineageOf(h, c).map((x) => languageName(h, x)).join(' → ')}{phonologyOf(h, c).contact ? '（魔族との接触言語）' : ''}</li>)}
+            {[...v.langs].map((c) => <li key={c}>{lineageOf(h, c).map((x) => languageName(h, x)).join(' → ')}{phonologyOf(h, c).contact ? `（${CONTACT_LABEL[phonologyOf(h, c).contact!.mode]}）` : ''}</li>)}
           </ul>
         </details>
       ))}
@@ -431,20 +470,29 @@ export function WealthSection({ h, id, year }: { h: History; id: number; year: n
   );
 }
 
-/** 国の特色の材料（計算値による分類）。説明文の生成は第 3 ラウンド §5 で行う */
-const CLAIM_STYLE: Record<ClaimKind, string> = {
-  fact: 'bg-emerald-950 text-emerald-300',
+/** 主張の性質の色と、対象の由来の印（架空の対象は紫の枠） */
+const NATURE_STYLE: Record<ClaimNature, string> = {
+  computed: 'bg-emerald-950 text-emerald-300',
   model: 'bg-sky-950 text-sky-300',
   inference: 'bg-amber-950 text-amber-300',
-  fiction: 'bg-fuchsia-950 text-fuchsia-300',
+  premise: 'bg-slate-800 text-slate-200',
 };
-/** 主張の種類（計算値・モデル・解釈・架空）の印をつけて 1 文を表示する */
+const SUBJECT_STYLE: Record<ClaimSubject, string> = { earth: '', fictional: 'ring-1 ring-fuchsia-500' };
+function ClaimBadge({ c }: { c: Claim }) {
+  const title = `${NATURE_LABEL[c.nature]}（${NATURE_DESC[c.nature]}）・対象: ${SUBJECT_LABEL[c.subject]}${c.ref ? `・根拠 ID ${c.ref.id}・対象 ${c.ref.target}${c.ref.year != null ? `・${c.ref.year}年` : ''}${c.ref.formula ? `・式 ${c.ref.formula}` : ''}` : ''}`;
+  return (
+    <span title={title} className={`mr-0.5 rounded px-0.5 align-[1px] text-[9px] ${NATURE_STYLE[c.nature]} ${SUBJECT_STYLE[c.subject]}`}>
+      {NATURE_LABEL[c.nature]}{c.subject === 'fictional' ? '・架空' : ''}
+    </span>
+  );
+}
+/** 主張の性質（計算値・モデル・解釈・設定）と対象の由来（地球・架空）の印をつけて 1 文を表示する */
 export function ClaimLine({ claims }: { claims: Claim[] }) {
   return (
     <p className="text-[11px] leading-relaxed text-slate-200">
       {claims.map((c, k) => (
         <span key={k}>
-          <span className={`mr-0.5 rounded px-0.5 align-[1px] text-[9px] ${CLAIM_STYLE[c.kind]}`}>{CLAIM_LABEL[c.kind]}</span>
+          <ClaimBadge c={c} />
           {term(c.text)}
         </span>
       ))}
@@ -454,24 +502,22 @@ export function ClaimLine({ claims }: { claims: Claim[] }) {
 export function ClaimLegend() {
   return (
     <p className="mt-1 text-[10px] leading-snug text-slate-500">
-      {(Object.keys(CLAIM_LABEL) as ClaimKind[]).map((k) => (
-        <span key={k} className="mr-2"><span className={`rounded px-0.5 text-[9px] ${CLAIM_STYLE[k]}`}>{CLAIM_LABEL[k]}</span> {CLAIM_DESC[k]}</span>
+      {(Object.keys(NATURE_LABEL) as ClaimNature[]).map((k) => (
+        <span key={k} className="mr-2"><span className={`rounded px-0.5 text-[9px] ${NATURE_STYLE[k]}`}>{NATURE_LABEL[k]}</span> {NATURE_DESC[k]}</span>
       ))}
+      {(Object.keys(SUBJECT_LABEL) as ClaimSubject[]).map((k) => (
+        <span key={k} className="mr-2"><span className={`rounded px-0.5 text-[9px] bg-slate-800 text-slate-300 ${SUBJECT_STYLE[k]}`}>{k === 'fictional' ? '・架空' : '印なし'}</span> {SUBJECT_DESC[k]}</span>
+      ))}
+      <span>印に触れると根拠 ID・対象・年・式が出ます。</span>
     </p>
   );
 }
-const CLAIM_DESC: Record<ClaimKind, string> = {
-  fact: 'この世界で計算した値',
-  model: '地球の知見に基づく仮定・仮置きの係数',
-  inference: '計算値からの解釈',
-  fiction: 'マナ・魔石・魔物に関わる設定',
-};
 
 export function TraitsSection({ h, id, year }: { h: History; id: number; year: number }) {
   const t = nationTraits(h, id, year);
   if (!t) return null;
   const rows: [string, string, Fact[], string[]][] = [
-    ['主要産業', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
+    ['特化部門（世界平均との比）', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
     ['統治の形', t.regime.label, t.regime.facts, t.regime.chain],
     ['食の基盤', t.food.label, t.food.facts, t.food.chain],
     ['魔物との関係', t.monsters.label, t.monsters.facts, t.monsters.chain],

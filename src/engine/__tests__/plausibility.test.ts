@@ -5,7 +5,7 @@ import { politiesAt, simulateHistory, snapshotAt } from '../history';
 import { nationTraits } from '../nationTraits';
 import { formatFact, formatValue } from '../factFormat';
 import { provinceEnv, provinceSuitability, specialtiesOf } from '../specialties';
-import { languageOf, lineageOf, phonologyOf } from '../language';
+import { languageOf, lineageOf } from '../language';
 import { overlayKeys } from '../../renderer/politicalRenderer';
 
 const h = simulateHistory(generateWorld({ seed: 'isekai' }));
@@ -106,12 +106,15 @@ describe('3. 説明文', () => {
       else expect(e.chain.join('')).toContain('国家の政策による国教化かは計算していない');
     }
   });
-  it('説明文の主張は 4 種類（計算値・モデル・解釈・架空）に分かれる', () => {
+  it('説明文の主張は、性質（計算値・モデル・解釈・設定）と対象の由来（地球・架空）の 2 軸で分かれる', () => {
     const t = nationTraits(h, politiesAt(h, 2000)[0].id, 2000)!;
-    const kinds = new Set(t.claims.flat().map((c) => c.kind));
-    for (const k of kinds) expect(['fact', 'model', 'inference', 'fiction']).toContain(k);
-    expect(kinds.has('fact')).toBe(true);
-    expect(kinds.has('fiction')).toBe(true);
+    const cs = t.claims.flat();
+    for (const c of cs) {
+      expect(['computed', 'model', 'inference', 'premise']).toContain(c.nature);
+      expect(['earth', 'fictional']).toContain(c.subject);
+    }
+    expect(cs.some((c) => c.nature === 'computed' && c.subject === 'earth')).toBe(true);
+    expect(cs.some((c) => c.nature === 'computed' && c.subject === 'fictional')).toBe(true);
   });
 });
 
@@ -137,7 +140,7 @@ describe('4. 特産物', () => {
         ids.add(x.id);
         expect(x.basis).toBe('earth');
         expect(x.reasons.length).toBeGreaterThan(1);
-        expect(x.advantage).toBeGreaterThanOrEqual(1.2);
+        expect(x.production.lq).toBeGreaterThanOrEqual(1.5);
       }
       for (const x of sp.mana) expect(x.basis).toBe('mana');
     }
@@ -154,14 +157,6 @@ describe('5. 言語', () => {
       expect(h.cultures[L[0]].parent).toBe(-1);
       for (const x of L) expect(h.cultures[x].family).toBe(c.family);
       expect(languageOf(h, c.id)!.familyName).toMatch(/語族$/);
-    }
-  });
-  it('魔族との接触言語は、唇音・円唇母音を持たず、音節は CV', () => {
-    for (const x of [h, h2]) for (const c of x.cultures) {
-      const ph = phonologyOf(x, c.id);
-      if (!ph.contact) continue;
-      for (const s of ['p', 'b', 'm', 'f', 'v', 'w', 'u', 'o']) expect([...ph.consonants, ...ph.vowels]).not.toContain(s);
-      expect(ph.syllable).toBe('CV');
     }
   });
   it('語族で塗ると、同じ語族の民族の州は同じ色になる', () => {

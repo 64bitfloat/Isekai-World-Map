@@ -223,7 +223,7 @@ describe('国家の特色の材料（計算値による分類）', () => {
     const id = traits[0].id;
     const cell = base.map.provinces[last.capital[id]].center;
     const ctx = buildPointContext(base.world, base, cell % g.W, Math.floor(cell / g.W), HISTORY_YEARS);
-    for (const l of ['国の主要産業', '国の食の基盤', '国と魔物の関係', '国の魔法の使われ方', '国の気風（保守的・革新的）', '近隣との関係']) {
+    for (const l of ['国の特化部門（世界平均と比べた偏り）', '国の食の基盤', '国と魔物の関係', '国の魔法の使われ方', '国の気風（保守的・革新的）', '近隣との関係']) {
       expect(ctx.evidence.find((e) => e.label === l)?.group, l).toBe('国の特色');
     }
   });

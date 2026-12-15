@@ -1,7 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
-import { contextToText, type PointContext } from './context';
+import { contextToText, type Evidence, type EvidenceGroup, type PointContext } from './context';
 
 export interface Proposal {
   field: RecordField;
@@ -74,6 +74,7 @@ export function systemPrompt(ctx: PointContext): string {
     '- すべての提案に「なぜここでそうなるのか」を付ける。引用する根拠 ID（E1 など）の値を挙げ、原因 → 結果の連鎖で説明する。',
     '- 根拠 ID は下の一覧にあるものだけを使う。根拠を示せない提案はしない。データから言えないことを聞かれたら、言えないと答え、代わりにデータから言えることを示す。',
     '- 推測を含むときは「推測」と明記する。',
+    '- 根拠の〔 〕は、対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・架空の対象かを示す。提案の項目に関係する分野の根拠を引用する（都市名なら民族・言語、宗教なら宗教・マナ・因果など）。解釈だけを根拠にしない。',
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
     '- 都市名は、その土地の民族・言語の響き（データの民族名・国名の音）に合わせる。',
     '- reply は簡潔な日本語で。提案の中身は proposals に入れ、reply で繰り返さない。',
@@ -83,9 +84,28 @@ export function systemPrompt(ctx: PointContext): string {
   ].join('\n');
 }
 
-/** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない */
+/** 提案の項目ごとに、根拠になりうる分野（型）。都市名は民族・言語・国の根拠が要る */
+export const FIELD_GROUPS: Record<RecordField, EvidenceGroup[]> = {
+  name: ['人の営み'],
+  climateCulture: ['位置', '地形', '気候', '水', '人の営み', '因果'],
+  ecosystem: ['位置', '地形', '気候', '水', 'マナ・魔物', '因果'],
+  industry: ['地形', '気候', '水', '資源', '交易', '国の特色', 'マナ・魔物', '人の営み', '因果'],
+  religion: ['人の営み', 'マナ・魔物', '因果', '国の特色', '気候', '水'],
+};
+const NAME_LABELS = /^(民族|言語|支配する国|国の成り立ち|民族の成り立ち)/;
+/** 根拠がその項目に関係するか（型と対象で判定） */
+export function relevant(field: RecordField, e: Evidence): boolean {
+  if (!FIELD_GROUPS[field].includes(e.group) && !(field === 'name' && e.group === '因果' && NAME_LABELS.test(e.label))) return false;
+  if (field === 'name') return NAME_LABELS.test(e.label);
+  if (field === 'religion' && e.group === '人の営み') return /宗教|民族|言語/.test(e.label);
+  return true;
+}
+
+/** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
+ *  実在する ID でも、項目に関係しない根拠だけ・解釈だけを引いた提案は採用しない */
 export function checkProposals(ctx: PointContext, proposals: Proposal[]): CheckedProposal[] {
   const ids = new Set(ctx.evidence.map((e) => e.id));
+  const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
   return proposals.map((p) => {
     let rejected: string | null = null;
     if (!RECORD_FIELDS.includes(p.field)) rejected = `未知の項目 ${p.field}`;
@@ -95,6 +115,12 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
     else {
       const bad = p.evidence.filter((id) => !ids.has(id));
       if (bad.length) rejected = `存在しない根拠 ID を引用: ${bad.join(', ')}`;
+      else {
+        const cited = p.evidence.map((id) => byId.get(id)!);
+        const rel = cited.filter((e) => relevant(p.field, e));
+        if (!rel.length) rejected = `引用した根拠が項目「${RECORD_FIELD_LABEL[p.field]}」に関係しない: ${cited.map((e) => `${e.id}（${e.group}: ${e.label}）`).join(', ')}`;
+        else if (rel.every((e) => e.nature === 'inference')) rejected = `解釈だけを根拠にしている: ${rel.map((e) => e.id).join(', ')}（計算値かモデルの根拠を引用する）`;
+      }
     }
     return { ...p, rejected };
   });

@@ -155,8 +155,8 @@ describe('5. 国家の特色の説明文は facts の分類条件に合わせる
         expect(story).not.toContain('優先して回され');
         expect(story).not.toContain('ので魔導適性が高く');
         expect(t.industry.chain.join('')).not.toContain('魔導適性が高い');
-        if (t.industry.kind !== t.food.kind) expect(story).toContain('1.5 以上で最大の部門を主要産業に分類');
-        if (t.magic.kind === 'military' || t.magic.kind === 'industry') expect(story).toContain('10 ポイント以上上回れば軍事中心に分類');
+        if (t.industry.kind !== t.food.kind) expect(story).toContain('1.5 以上で最大の部門を特化部門に分類');
+        if (t.magic.kind === 'military' || t.magic.kind === 'industry') expect(story).toContain('10 ポイント以上上回れば「軍事 > 産業」に分類');
         // 説明文は主張の種類つきの文をつないだもの
         expect(t.story).toEqual(t.claims.map((cs) => `${cs.map((c) => c.text).join('')}。`));
       }

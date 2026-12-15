@@ -432,8 +432,8 @@ const MAGI_DECLINE_MIN = 0.15;
 /** 「軍備増強」とみなす兵力の前期比 */
 const ARMAMENT_GROWTH = 1.15;
 /** 青銅器時代の終わり・鉄器時代の始まり（年） */
-const BRONZE_END = 1500;
-const IRON_START = 1000;
+export const BRONZE_END = 1500;
+export const IRON_START = 1000;
 /** 狩猟採集の人口（収容力に対する比） */
 const FORAGER_FRAC = 0.002;
 /** 統治の到達範囲（移動日数）: 技術・道路の発達で伸びる */

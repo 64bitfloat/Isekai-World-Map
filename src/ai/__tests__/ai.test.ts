@@ -28,6 +28,7 @@ const oceanCell = (() => {
 })();
 
 const val = (ctx: ReturnType<typeof buildPointContext>, label: string) => ctx.evidence.find((e) => e.label === label)?.value;
+const idOf = (ctx: ReturnType<typeof buildPointContext>, label: string) => ctx.evidence.find((e) => e.label === label)!.id;
 
 describe('環境データ（AI に渡す地点の情報）', () => {
   const ctx = buildPointContext(world, history, gx, gy, year);
@@ -93,6 +94,43 @@ describe('提案の根拠検査', () => {
     expect(out.map((p) => p.rejected === null)).toEqual([true, false, false, false]);
     expect(out[2].rejected).toContain('E999');
   });
+
+  it('実在する ID でも、項目に関係しない根拠だけ・解釈だけを引いた提案は採用しない', () => {
+    const lang = idOf(ctx, '言語');
+    const story = idOf(ctx, '国の特色の説明（解釈）');
+    const rel = idOf(ctx, '宗教');
+    const out = checkProposals(ctx, [
+      { field: 'name', value: 'アルカ', why: '緯度から', evidence: ['E1'] },
+      { field: 'name', value: 'アルカ', why: '言語の響きから', evidence: [lang] },
+      { field: 'religion', value: '海神', why: '国の特色の説明から', evidence: [story] },
+      { field: 'religion', value: '海神', why: '国教と国の特色から', evidence: [rel, story] },
+      { field: 'ecosystem', value: '照葉樹林', why: '民族から', evidence: [lang] },
+    ]);
+    expect(out.map((p) => p.rejected === null)).toEqual([false, true, false, true, false]);
+    expect(out[0].rejected).toContain('関係しない');
+    expect(out[2].rejected).toContain('解釈だけ');
+  });
+
+  it('根拠には型・対象範囲（地点・州・国・民族と年）・性質・対象の由来が付き、テキストにも出る', () => {
+    const e1 = ctx.evidence[0];
+    expect(e1.scope.level).toBe('cell');
+    expect(e1.scope.year).toBeNull();
+    const lang = ctx.evidence.find((e) => e.label === '言語')!;
+    expect(lang.scope.level).toBe('culture');
+    expect(lang.scope.year).toBe(year);
+    expect(ctx.evidence.find((e) => e.label === '支配する国')!.scope.level).toBe('polity');
+    expect(ctx.evidence.find((e) => e.label === '体感マナ')!.subject).toBe('fictional');
+    expect(ctx.evidence.find((e) => e.label === '年降水量')!.subject).toBe('earth');
+    const ev = ctx.evidence.find((e) => e.label.startsWith('この州の出来事'));
+    if (ev) {
+      expect(ev.ref).toMatch(/^ev:\d+$/);
+      const idx = Number(ev.ref!.slice(3));
+      expect(ev.label).toContain(history.events[idx].title);
+      expect(ev.scope.year).toBe(history.events[idx].year);
+    }
+    const text = contextToText(ctx);
+    expect(text).toContain(`${lang.id} 言語: ${lang.value} 〔民族 #${lang.scope.target}・${year}年・計算値〕`);
+  });
 });
 
 /** メモリ上の Storage */
@@ -150,7 +188,7 @@ describe('API の往復（通信は差し替え）', () => {
     let sent: { headers: Headers; body: Record<string, unknown> } | null = null;
     const f = (async (_url: string, init: RequestInit) => {
       sent = { headers: new Headers(init.headers), body: JSON.parse(String(init.body)) };
-      const text = JSON.stringify({ reply: '提案です', proposals: [{ field: 'name', value: 'ミラ', why: 'E1 の位置から', evidence: ['E1'] }, { field: 'industry', value: '金鉱', why: '', evidence: [] }] });
+      const text = JSON.stringify({ reply: '提案です', proposals: [{ field: 'name', value: 'ミラ', why: '言語の響きから', evidence: [idOf(ctx, '言語')] }, { field: 'industry', value: '金鉱', why: '', evidence: [] }] });
       return new Response(JSON.stringify(message(text)), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as unknown as typeof fetch;
     const { turn, assistant } = await askClaude('sk-ant-test', 'claude-opus-5-5', ctx, [{ role: 'user', content: '都市を作るなら？' }], f);
@@ -201,7 +239,7 @@ describe('Gemini（既定のプロバイダ、通信は差し替え）', () => {
       const text = JSON.stringify({
         reply: '提案です',
         proposals: [
-          { field: 'name', value: 'ミラ', why: 'E1 の位置から', evidence: ['E1'] },
+          { field: 'name', value: 'ミラ', why: '言語の響きから', evidence: [idOf(ctx, '言語')] },
           { field: 'religion', value: '海神', why: '海が近い', evidence: ['E999'] },
           { field: 'industry', value: '金鉱', why: ' ', evidence: ['E2'] },
           { field: 'industry', value: '製塩', why: 'E2 から', evidence: 'E2' },
@@ -228,9 +266,10 @@ describe('Gemini（既定のプロバイダ、通信は差し替え）', () => {
   });
 
   it('同じ提案は Gemini でも Claude でも同じ判定になる（プロバイダで検査を緩めない）', () => {
+    const L = idOf(ctx, '言語');
     const ps = [
-      { field: 'name', value: 'ミラ', why: 'E1 から', evidence: ['E1'] },
-      { field: 'name', value: 'ミラ', why: 'E1 から', evidence: ['E1', 'E0'] },
+      { field: 'name', value: 'ミラ', why: '言語から', evidence: [L] },
+      { field: 'name', value: 'ミラ', why: '言語から', evidence: [L, 'E0'] },
       { field: 'unknown', value: 'x', why: 'E1 から', evidence: ['E1'] },
     ];
     const t = parseTurn(ctx, JSON.stringify({ reply: '', proposals: ps }));

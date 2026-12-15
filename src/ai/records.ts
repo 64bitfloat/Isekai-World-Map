@@ -27,6 +27,8 @@ export interface RecordEntry {
   why: string;
   /** 引用した根拠 ID（E1, E2, …） */
   evidence: string[];
+  /** 引用した根拠の写し（ID は地点・年ごとに振り直すので、保存時の型・対象範囲・値を残す） */
+  cited?: { id: string; group: string; label: string; value: string; scope: { level: string; target: number; year: number | null } }[];
 }
 
 export interface PointRecord {

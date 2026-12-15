@@ -88,3 +88,47 @@ export function computeResources(world: World, eco: EcologyField): ResourceField
   }
   return out;
 }
+
+/** 鉱床の成因となる地質の場（豊度の偏在ノイズを除いた、成因の条件だけ）。
+ *  鉱床の豊度（computeResources）はこの場 × 偏在で決まるので、「可能な成因」（場がある）と
+ *  「確認された成因」（豊度が鉱床の閾値を超えた）を分けて示せる。地質の履歴は蓄積造山量（orogeny: 過去の造山運動が
+ *  プレートと共に移流・侵食されて残った量）で見る */
+export interface OreSetting {
+  /** 火山弧（沈み込み帯の上盤側、境界から 150〜500 km） */
+  arc: number;
+  /** 活火山の前線（上盤側、境界から 300 km 以内） */
+  volcanicFront: number;
+  /** 大陸衝突帯（今の収束境界） */
+  collision: number;
+  /** 古い造山帯（蓄積造山量が多いが、今の収束境界から離れている = 過去の衝突・沈み込みの跡） */
+  oldOrogen: number;
+  /** 安定大陸（クラトン） */
+  craton: number;
+  /** 大陸内部の沈降盆地 */
+  sedBasin: number;
+  /** 境界の種類・役割・距離・地殻 */
+  boundary: BoundaryType;
+  role: number;
+  distanceKm: number;
+  continental: boolean;
+  orogeny: number;
+}
+
+export function oreSetting(world: World, i: number): OreSetting {
+  const b = world.boundary;
+  const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
+  const bt = b.type[near] as BoundaryType;
+  const conv = b.convergence[near];
+  const d = b.distanceKm[i];
+  const e = world.elevation[i];
+  const continental = world.crust[i] > 0.5;
+  const role = b.role[near];
+  const arc = bt === BoundaryType.Convergent && conv > 0.1 && role === ConvergentRole.Overriding ? smoothstep(600, 250, d) * smoothstep(0, 100, d + 60) : 0;
+  const volcanicFront = bt === BoundaryType.Convergent && conv > 0.1 && role === ConvergentRole.Overriding ? smoothstep(350, 150, d) : 0;
+  const collision = bt === BoundaryType.Convergent && role === ConvergentRole.Collision && continental ? smoothstep(700, 150, d) : 0;
+  const craton = continental ? smoothstep(900, 1600, d) * (1 - smoothstep(600, 1500, e)) : 0;
+  const sedBasin = continental ? smoothstep(400, 900, d) * smoothstep(700, 150, e) : 0;
+  const orogeny = world.orogeny[i];
+  const oldOrogen = continental ? smoothstep(0.03, 0.12, orogeny) * smoothstep(400, 900, d) : 0;
+  return { arc, volcanicFront, collision, oldOrogen, craton, sedBasin, boundary: bt, role, distanceKm: d, continental, orogeny };
+}

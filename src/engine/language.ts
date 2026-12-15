@@ -2,12 +2,13 @@
 // 音韻は地球の言語学の知見で作る:
 //  - 祖語の音素目録は、地球の言語での出現頻度（PHOIBLE の概数）に比例して選ぶ（/m/ /k/ /i/ /a/ はほぼ普遍、/q/ /ʕ/ はまれ）
 //  - 分化した言語は、親の目録から音の合流・脱落・獲得で少しずつ変わる（時間と距離が大きいほど多く変わる）
-//  - 魔族と共存する地域では、両者が発音できる音だけの体系に収束した接触言語が生まれる
-//    （地球のピジン・クレオールは、話し手どうしに共通の音に寄り、音節も単純な CV に寄る傾向がある）
-// 魔族の発音器官（唇がなく、口蓋垂・咽頭の音が得意）は架空の設定。名前は後から変えられる（setLanguageNames）。
+//  - 魔族と接する地域では、話者構成で変わり方が決まる（demons.ts）。接触の主体の種族が出せない音だけが対象で、
+//    少数の側は同じ音素の別の発音（対応規則）で話し、出せない側が話者の大きな割合を占めると共通語の中で合流する
+// 名前は後から変えられる（setLanguageNames）。
 import type { History } from './history';
 import { Rng } from './random';
-import type { Claim } from './nationTraits';
+import { claim, type Claim } from './claims';
+import { demonContactAt, MERGE_SHARE, speciesDef, speciesName, type DemonContact, type SpeciesId } from './demons';
 
 /** 子音: 記号・出現頻度（地球の言語のうち持つ割合の概数）・唇を使うか */
 const CONSONANTS: { s: string; f: number; labial?: boolean; back?: boolean }[] = [
@@ -17,21 +18,30 @@ const CONSONANTS: { s: string; f: number; labial?: boolean; back?: boolean }[] =
   { s: 'r', f: 0.44 }, { s: 'tʃ', f: 0.4 }, { s: 'ʃ', f: 0.37 }, { s: 'z', f: 0.3 }, { s: 'v', f: 0.29, labial: true },
   { s: 'x', f: 0.17, back: true }, { s: 'ts', f: 0.2 }, { s: 'ɲ', f: 0.42 }, { s: 'q', f: 0.14, back: true }, { s: 'ʁ', f: 0.05, back: true },
   { s: 'ħ', f: 0.04, back: true }, { s: 'ʕ', f: 0.03, back: true }, { s: 'ʔ', f: 0.48 }, { s: 'θ', f: 0.06 }, { s: 'ɬ', f: 0.09 },
+  { s: 'ɣ', f: 0.14 }, { s: 'ɰ', f: 0.02 }, { s: 'ǃ', f: 0.01 },
 ];
 const VOWELS: { s: string; f: number; round?: boolean }[] = [
   { s: 'i', f: 0.92 }, { s: 'a', f: 0.87 }, { s: 'u', f: 0.88, round: true }, { s: 'e', f: 0.6 }, { s: 'o', f: 0.6, round: true },
   { s: 'ɛ', f: 0.37 }, { s: 'ɔ', f: 0.33, round: true }, { s: 'ə', f: 0.22 }, { s: 'ɨ', f: 0.15 }, { s: 'y', f: 0.07, round: true },
+  { s: 'ɯ', f: 0.06 }, { s: 'ɤ', f: 0.03 }, { s: 'ʌ', f: 0.05 },
 ];
-/** 魔族が発音できない音（架空: 唇がない → 唇音・円唇母音が出せない） */
-const DEMON_CANNOT = (s: string) => CONSONANTS.find((c) => c.s === s)?.labial || VOWELS.find((v) => v.s === s)?.round;
+const isVowel = (s: string) => VOWELS.some((v) => v.s === s);
+/** 唇を使う子音・円唇母音（テスト・表示用） */
+export const LABIAL = new Set([...CONSONANTS.filter((c) => c.labial).map((c) => c.s), ...VOWELS.filter((v) => v.round).map((v) => v.s)]);
 
 export type Syllable = 'CV' | 'CVC' | 'CCVC';
 export interface Phonology {
   consonants: string[];
   vowels: string[];
   syllable: Syllable;
-  /** 魔族との接触言語 */
-  contact: boolean;
+  /** 魔族との接触（交易・共住・魔族主体。接触がない・敵対なら null） */
+  contact: DemonContact | null;
+  /** 接触の主体の種族ごとの対応規則（merged = 共通語で合流した。false なら魔族の側の発音の違いだけ） */
+  rules: { species: SpeciesId; from: string; to: string; how: string; merged: boolean }[];
+  /** 親の言語から受け継いだ合流 */
+  inherited?: string[];
+  /** 共通語が第六感の言語（マナの揺らぎで意図を伝える。架空） */
+  manaSense: boolean;
   /** 親の言語から変わった音（獲得 +、脱落 −） */
   changes: string[];
   /** 理由（主張の種類つき） */
@@ -71,17 +81,6 @@ export function lineageOf(h: History, culture: number): number[] {
   return out;
 }
 
-/** 魔族と共存する土地の条件（魔性生物量・攻撃性。仮置き） */
-export const CONTACT_BIOMASS = 5;
-export const CONTACT_AGGRESSION = 0.25;
-/** 魔族と共存する土地: 魔性生物が多く、攻撃性が低い（架空の要素の計算値で判定） */
-export function demonContact(h: History, culture: number): { contact: boolean; biomass: number; aggression: number } {
-  const c = h.map.provinces[h.cultures[culture].origin]?.center ?? 0;
-  const biomass = h.world.monsters.magicBiomass[c];
-  const aggression = h.world.monsters.aggression[c];
-  return { contact: biomass >= CONTACT_BIOMASS && aggression < CONTACT_AGGRESSION, biomass, aggression };
-}
-
 const cache = new WeakMap<History, Map<number, Phonology>>();
 
 function proto(seed: string, family: number): Phonology {
@@ -93,12 +92,55 @@ function proto(seed: string, family: number): Phonology {
   const u = r.next();
   const syllable: Syllable = u < 0.3 ? 'CV' : u < 0.8 ? 'CVC' : 'CCVC';
   return {
-    consonants, vowels, syllable, contact: false, changes: [],
+    consonants, vowels, syllable, contact: null, rules: [], manaSense: false, changes: [],
     reasons: [
-      { kind: 'model', text: `祖語の音は、地球の言語での出現頻度に比例して選ぶ（/m/ /k/ /i/ /a/ はほぼどの言語にもあり、/q/ /ʕ/ はまれ）` },
-      { kind: 'fact', text: `子音 ${consonants.length}・母音 ${vowels.length}・音節 ${syllable}（地球の言語の中央値は子音 21・母音 5 前後）` },
+      claim('model', 'earth', `祖語の音は、地球の言語での出現頻度に比例して選ぶ（/m/ /k/ /i/ /a/ はほぼどの言語にもあり、/q/ /ʕ/ はまれ）`),
+      claim('computed', 'earth', `子音 ${consonants.length}・母音 ${vowels.length}・音節 ${syllable}（地球の言語の中央値は子音 21・母音 5 前後）`),
     ],
   };
+}
+
+/** 接触の主体の種族が出せない音について、対応規則（少数の側の発音）か合流（共通語の変化）を決める（テストでも使う） */
+export function applyContact(ph: Phonology, dc: DemonContact): Phonology {
+  if (dc.mode === 'none' || dc.mode === 'hostile') {
+    return dc.mode === 'hostile' ? { ...ph, reasons: [...ph.reasons, ...dc.reasons, claim('model', 'earth', '敵対する相手とは言葉を交わす場がなく、音は変わらない')] } : ph;
+  }
+  let cons = [...ph.consonants], vow = [...ph.vowels];
+  const rules: Phonology['rules'] = [];
+  const changes = [...ph.changes];
+  // 魔族主体で第六感の言語を使う社会では、人の言葉は少数の側の言葉として残り、合流は起きない
+  const spokenCommon = dc.register === 'spoken';
+  for (let pass = 0; pass < 2; pass++) {
+    for (const sp of dc.partners) {
+      const share = dc.demonShare * (dc.species.find((x) => x.id === sp)?.share ?? 0);
+      const merge = spokenCommon && share >= MERGE_SHARE;
+      for (const r of speciesDef(sp).rules) {
+        const inV = isVowel(r.from);
+        const inv = inV ? vow : cons;
+        if (!inv.includes(r.from)) continue;
+        if (rules.some((x) => x.species === sp && x.from === r.from)) continue;
+        rules.push({ species: sp, from: r.from, to: r.to, how: r.how, merged: merge });
+        if (!merge) continue;
+        inv.splice(inv.indexOf(r.from), 1);
+        if (!inv.includes(r.to)) inv.push(r.to);
+        changes.push(`${r.from}→${r.to}`);
+      }
+    }
+    cons = [...new Set(cons)]; vow = [...new Set(vow)];
+  }
+  const merged = rules.filter((r) => r.merged), kept = rules.filter((r) => !r.merged);
+  const reasons: Claim[] = [...ph.reasons, ...dc.reasons];
+  if (dc.partners.length) {
+    reasons.push(claim('premise', 'fictional', `接触の主体: ${dc.partners.map((s) => `${speciesName(s)}（${speciesDef(s).form}）`).join('・')}`));
+  }
+  if (merged.length) {
+    reasons.push(claim('model', 'earth', `出せない種族が話者の ${Math.round(MERGE_SHARE * 100)}% 以上を占める音は、共通語の中で合流する: ${merged.map((r) => `${r.from}→${r.to}`).join(' ')}（地球の例: ピュージェット湾のサリシュ諸語の鼻音の消失 m n → b d、バントゥー諸語が接触で吸着音を取り込んだ例）`));
+  }
+  if (kept.length) {
+    reasons.push(claim('model', 'earth', `少数の側の発音の違いは、同じ音素の対応として残る（聞き手は同じ音と受け取る。側音化構音に似る）: ${kept.map((r) => `${speciesName(r.species)}は ${r.from} を ${r.to}（${r.how}）`).join('、')}`));
+  }
+  if (!rules.length && dc.partners.length) reasons.push(claim('model', 'earth', '接触の主体の種族は人の言語の音をすべて出せるので、音は変わらない'));
+  return { ...ph, consonants: cons, vowels: vow, contact: dc, rules, manaSense: dc.register === 'manaSense', changes, reasons };
 }
 
 export function phonologyOf(h: History, culture: number): Phonology {
@@ -111,6 +153,7 @@ export function phonologyOf(h: History, culture: number): Phonology {
   if (c.parent < 0) ph = proto(String(h.world.params.seed), c.family);
   else {
     const par = phonologyOf(h, c.parent);
+    const inherited = par.rules.filter((x) => x.merged).map((x) => `${x.from}→${x.to}`);
     const r = new Rng(`${h.world.params.seed}|lang-change|${culture}`);
     const years = Math.max(0, c.founded - h.cultures[c.parent].founded);
     // 音変化の数: 千年あたり 2〜3 音（地球の語族で観察される変化の速さの概数）
@@ -136,30 +179,17 @@ export function phonologyOf(h: History, culture: number): Phonology {
       }
     }
     ph = {
-      consonants: cons, vowels: vow, syllable: par.syllable, contact: false, changes,
+      // 親の言語で起きた合流は受け継ぐ（地球でも、子孫の言語は親の音変化を引き継ぐ）
+      consonants: cons, vowels: vow, syllable: par.syllable, contact: null, rules: [], manaSense: false, changes,
       reasons: [
-        { kind: 'fact', text: `${h.cultures[c.parent].name}から ${years} 年の隔たりで分化` },
-        { kind: 'model', text: `音変化は千年あたり 2〜3 音（脱落はまれな音ほど起きやすい）: ${changes.length ? changes.join(' ') : '変化なし'}` },
+        claim('computed', 'earth', `${h.cultures[c.parent].name}から ${years} 年の隔たりで分化`),
+        claim('model', 'earth', `音変化は千年あたり 2〜3 音（脱落はまれな音ほど起きやすい）: ${changes.length ? changes.join(' ') : '変化なし'}`),
+        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
       ],
+      inherited,
     };
   }
-  const dc = demonContact(h, culture);
-  if (dc.contact) {
-    const lost = [...ph.consonants, ...ph.vowels].filter((s) => DEMON_CANNOT(s));
-    const gained = CONSONANTS.filter((x) => x.back && !ph.consonants.includes(x.s)).map((x) => x.s);
-    ph = {
-      consonants: [...ph.consonants.filter((s) => !DEMON_CANNOT(s)), ...gained],
-      vowels: ph.vowels.filter((s) => !DEMON_CANNOT(s)),
-      syllable: 'CV',
-      contact: true,
-      changes: [...ph.changes, ...lost.map((s) => `−${s}`), ...gained.map((s) => `+${s}`)],
-      reasons: [
-        ...ph.reasons,
-        { kind: 'fiction', text: `故地は魔性生物量 ${dc.biomass.toFixed(2)}・攻撃性 ${dc.aggression.toFixed(2)} で、魔族と共存する土地（魔性生物量 ≥ ${CONTACT_BIOMASS}、攻撃性 < ${CONTACT_AGGRESSION}）。魔族には唇がなく、唇音（p b m f v w）と円唇母音（u o）を出せない` },
-        { kind: 'model', text: '話し手どうしに共通の音だけが残り、音節は CV に単純化する（地球のピジン・クレオールの傾向）。魔族の得意な口蓋垂・咽頭の音（q x ʁ ħ ʕ）は人も出せるので取り込まれる' },
-      ],
-    };
-  }
+  ph = applyContact(ph, demonContactAt(h, c.origin));
   m.set(culture, ph);
   return ph;
 }

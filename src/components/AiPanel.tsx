@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { KeyRound, Send, Trash2, Check, Sparkles } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { getGrid } from '../engine/sphere';
-import { buildPointContext, type PointContext } from '../ai/context';
+import { buildPointContext, scopeText, type PointContext } from '../ai/context';
+import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
 import { AiError, ERROR_TITLE, type AiErrorKind, type CheckedProposal } from '../ai/common';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
@@ -80,7 +81,7 @@ function EvidenceChips({ ids, ctx }: { ids: string[]; ctx: PointContext }) {
       {ids.map((id) => {
         const e = byId.get(id);
         return (
-          <span key={id} title={e ? `${e.label}: ${e.value}` : '（この地点のデータにない ID）'} className="cursor-help rounded bg-sky-950 px-1 font-mono text-[10px] text-sky-300">
+          <span key={id} title={e ? `${e.label}: ${e.value}（${e.group}・${scopeText(e.scope)}・${NATURE_LABEL[e.nature]}${e.subject === 'fictional' ? '・架空の対象' : ''}）` : '（この地点のデータにない ID）'} className="cursor-help rounded bg-sky-950 px-1 font-mono text-[10px] text-sky-300">
             {id}
             {e ? ` ${e.label}` : ''}
           </span>
@@ -118,7 +119,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
       cell: ctx.cell,
       gx: ctx.gx,
       gy: ctx.gy,
-      fields: { [p.field]: { value: p.value, why: p.why, evidence: p.evidence } },
+      fields: { [p.field]: { value: p.value, why: p.why, evidence: p.evidence, cited: ctx.evidence.filter((e) => p.evidence.includes(e.id)).map((e) => ({ id: e.id, group: e.group, label: e.label, value: e.value, scope: e.scope })) } },
       savedAt: new Date().toISOString(),
     };
     save(rec);

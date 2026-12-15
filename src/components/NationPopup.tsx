@@ -125,7 +125,7 @@ export function NationPopup() {
                 )}
                 <dt className="text-slate-400">統治の形</dt>
                 <dd className="text-slate-100">{traits.regime.label}</dd>
-                <dt className="text-slate-400">主要産業</dt>
+                <dt className="text-slate-400" title="世界平均と比べて最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない">特化部門</dt>
                 <dd className="text-slate-100">{traits.industry.label}</dd>
                 <dt className="text-slate-400">気風</dt>
                 <dd className="text-slate-100">{traits.outlook.label}</dd>
