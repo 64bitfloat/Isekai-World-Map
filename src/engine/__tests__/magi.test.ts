@@ -1,8 +1,9 @@
 // 魔石の産業利用: 魔石の在庫と魔導適性が生産性と交易収入に寄与し、鉱山が枯渇すると衰退する
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { HISTORY_YEARS, MAGI_TRADE, simulateHistory, snapshotAt } from '../history';
+import { CRYSTAL_DEMAND, HISTORY_YEARS, MAGI_TRADE, MIL_BONUS, MIL_DEMAND, allocateCrystal, simulateHistory, snapshotAt } from '../history';
 import { explainWealth } from '../wealth';
+import { nationTraits } from '../nationTraits';
 import { buildPointContext } from '../../ai/context';
 import { getGrid } from '../sphere';
 
@@ -60,18 +61,23 @@ describe('魔石の産業利用', () => {
       // 衰退の州（枯渇した鉱床）は、その年にこの国の領内にあり、在庫が 5% 以下
       expect(now.owner[e.province]).toBe(id);
       expect(now.crystalStock[e.province]).toBeLessThanOrEqual(base.snapshots[0].crystalStock[e.province] * 0.05 * 1.01);
-      expect(e.chain.join('')).toContain('魔石鉱山が掘り尽くされた');
+      expect(e.chain.join('')).toContain('魔石鉱山が掘り尽くされ');
+      // 富の尺度の反実仮想: 枯渇がなかった場合の魔導産業の富との差が、最盛期からの減少の半分以上
+      const f = (l: string) => e.facts!.find((x) => x.label.startsWith(l))!.value;
+      expect(f('枯渇による富の損失 / 最盛期からの減少')).toBeGreaterThanOrEqual(0.5);
+      expect(f('枯渇がなかった場合の魔導産業の富')).toBeGreaterThan(now.magiWealth[id]);
+      expect(f('依存度')).toBeGreaterThan(0);
     }
   });
 
-  it('枯渇の出来事に、その鉱山が国の魔石の需要に占めていた割合が入る', () => {
+  it('枯渇の出来事に、その鉱山の採掘量が国の需要に占める割合と備蓄が入る', () => {
     const dep = base.events.filter((e) => e.kind === 'deplete' && e.polities.length);
     expect(dep.length).toBeGreaterThan(0);
     for (const e of dep) {
-      const f = e.facts!.find((x) => x.label.startsWith('この鉱山が国の魔石の需要に占めていた割合'));
+      const f = e.facts!.find((x) => x.label.startsWith('この鉱山の採掘量 / 国の魔石の需要'));
       expect(f).toBeDefined();
       expect(f!.value).toBeGreaterThan(0);
-      expect(f!.value).toBeLessThanOrEqual(1);
+      expect(e.facts!.find((x) => x.label.startsWith('国の備蓄'))).toBeDefined();
       expect(e.chain.join('')).toContain('魔導産業');
     }
   });
@@ -106,5 +112,113 @@ describe('魔石の産業利用', () => {
     expect(m.value).toContain('魔導適性');
     const w = ctx.evidence.find((e) => e.label === '国の豊かさ')!;
     expect(w.value).toContain('魔導産業');
+  });
+});
+
+describe('魔石の共通収支（採掘能力・備蓄・産業と軍事への配分）', () => {
+  it('配分: 足りれば両方を満たし、足りなければ国の性格の比で分け、片方の余りはもう片方へ回す', () => {
+    expect(allocateCrystal(10, 4, 3, 0.5)).toEqual({ ind: 4, mil: 3 });
+    const a = allocateCrystal(4, 4, 4, 0.25);
+    expect(a.mil).toBeCloseTo(1);
+    expect(a.ind).toBeCloseTo(3);
+    // 軍事の需要が小さければ、余りは産業へ
+    const b = allocateCrystal(4, 10, 1, 0.8);
+    expect(b.mil).toBeCloseTo(1);
+    expect(b.ind).toBeCloseTo(3);
+    for (const [pool, di, dm, sh] of [[0, 1, 1, 0.5], [1.5, 1, 1, 0.9], [3, 2, 5, 0.1]] as const) {
+      const r = allocateCrystal(pool, di, dm, sh);
+      expect(r.ind + r.mil).toBeLessThanOrEqual(pool + 1e-12);
+      expect(r.ind).toBeLessThanOrEqual(di);
+      expect(r.mil).toBeLessThanOrEqual(dm);
+    }
+  });
+
+  it('採掘量は需要と別の採掘能力で決まり、需要を超えて掘った分は備蓄に回る', () => {
+    let over = 0, reserved = 0;
+    for (const s of base.snapshots) {
+      const popOf = new Map<number, number>();
+      for (let i = 0; i < s.owner.length; i++) if (s.owner[i] >= 0) popOf.set(s.owner[i], (popOf.get(s.owner[i]) ?? 0) + s.population[i]);
+      for (const [o, p] of popOf) {
+        expect(s.crystalReserve[o]).toBeGreaterThanOrEqual(0);
+        expect(s.crystalMilUse[o]).toBeLessThanOrEqual(1 + 1e-6);
+        if (s.crystalMined[o] > 1.2 * (CRYSTAL_DEMAND + MIL_DEMAND) * p) over++;
+        if (s.crystalReserve[o] > 0) reserved++;
+      }
+    }
+    expect(over).toBeGreaterThan(0);
+    expect(reserved).toBeGreaterThan(0);
+  });
+
+  it('軍事に回した魔石が戦力を上げ、戦争の根拠に上乗せの割合が入る（マナのない世界では 0）', () => {
+    const wars = base.events.filter((e) => e.kind === 'war');
+    const share = (e: (typeof wars)[number]) => e.facts!.find((f) => f.label.startsWith('魔石による戦力の上乗せ（攻撃側'))!.value;
+    for (const e of wars) {
+      const u = e.facts!.find((f) => f.label.startsWith('軍事への魔石の配分の充足率'))!.value;
+      expect(share(e)).toBeCloseTo((MIL_BONUS * u) / (1 + MIL_BONUS * u), 6);
+    }
+    expect(wars.some((e) => share(e) > 0)).toBe(true);
+    for (const e of none.events.filter((x) => x.kind === 'war')) expect(share(e)).toBe(0);
+  });
+
+  it('鉱床があっても魔石が足りない国は、魔石を求める動機を持てる', () => {
+    const cw = base.events.filter((e) => e.kind === 'war' && (e.evidence ?? []).some((m) => m.kind === 'resource' && m.facts.some((f) => f.label.startsWith('国の魔石の充足率'))));
+    expect(cw.length).toBeGreaterThan(0);
+    for (const e of cw) {
+      const m = e.evidence!.find((x) => x.kind === 'resource' && x.facts.some((f) => f.label.startsWith('国の魔石の充足率')))!;
+      expect(m.facts.find((f) => f.label.startsWith('国の魔石の充足率'))!.met).toBe(true);
+    }
+  });
+});
+
+describe('国家の特色の材料（計算値による分類）', () => {
+  const last = snapshotAt(base, HISTORY_YEARS);
+  const alive = [...last.capital.keys()].filter((i) => last.capital[i] >= 0);
+  const traits = alive.map((id) => ({ id, t: nationTraits(base, id, HISTORY_YEARS)! }));
+
+  it('すべての国で 6 つの材料がそろい、分類は根拠の値と閾値どおり', () => {
+    expect(traits.length).toBeGreaterThan(5);
+    for (const { id, t } of traits) {
+      for (const m of [t.industry, t.food, t.monsters, t.magic, t.outlook, t.neighbors]) {
+        expect(m.facts.length).toBeGreaterThan(0);
+        expect(m.chain.length).toBeGreaterThan(0);
+        expect(m.label.length).toBeGreaterThan(0);
+      }
+      const v = (m: { facts: { label: string; value: number }[] }, l: string) => m.facts.find((f) => f.label.startsWith(l))!.value;
+      const T = v(t.monsters, '魔物の脅威');
+      const march = base.polities[id].kind === 'march';
+      if (march || T >= 0.3) expect(t.monsters.kind).toBe('conflict');
+      else if (T < 0.1) expect(t.monsters.kind).toBe('indifferent');
+      const sc = v(t.outlook, '合計');
+      expect(t.outlook.kind).toBe(sc >= 0.5 ? 'innovative' : sc <= 0.15 ? 'conservative' : 'middle');
+      const fs = [v(t.food, '人口収容力のうち農耕'), v(t.food, '人口収容力のうち牧畜'), v(t.food, '人口収容力のうち漁労')];
+      expect(fs.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
+      expect(t.food.kind).toBe(['farming', 'herding', 'fishing'][fs.indexOf(Math.max(...fs))]);
+      if (v(t.industry, '富のうち魔導産業の割合') >= 0.3) expect(t.industry.kind).toBe('magi');
+      expect(t.magic.dependency).toBeCloseTo(last.magiWealth[id] / Math.max(1e-9, last.wealth[id]), 4);
+    }
+  });
+
+  it('国ごとに違いが出る（産業・魔法・気風のどれかが 2 種類以上）', () => {
+    const kinds = (f: (t: (typeof traits)[number]['t']) => string) => new Set(traits.map((x) => f(x.t))).size;
+    expect(kinds((t) => t.industry.kind) + kinds((t) => t.magic.kind) + kinds((t) => t.outlook.kind) + kinds((t) => t.monsters.kind)).toBeGreaterThan(5);
+  });
+
+  it('マナのない世界では、魔法は「ほとんど使わない」で、魔導産業は主要産業にならない', () => {
+    const l0 = snapshotAt(none, HISTORY_YEARS);
+    for (const id of [...l0.capital.keys()].filter((i) => l0.capital[i] >= 0)) {
+      const t = nationTraits(none, id, HISTORY_YEARS)!;
+      expect(t.magic.kind).toBe('little');
+      expect(t.industry.kind).not.toBe('magi');
+    }
+  });
+
+  it('AI に渡す環境データに国の特色の材料が入る', () => {
+    const g = getGrid();
+    const id = traits[0].id;
+    const cell = base.map.provinces[last.capital[id]].center;
+    const ctx = buildPointContext(base.world, base, cell % g.W, Math.floor(cell / g.W), HISTORY_YEARS);
+    for (const l of ['国の主要産業', '国の食の基盤', '国と魔物の関係', '国の魔法の使われ方', '国の気風（保守的・革新的）', '近隣との関係']) {
+      expect(ctx.evidence.find((e) => e.label === l)?.group, l).toBe('国の特色');
+    }
   });
 });

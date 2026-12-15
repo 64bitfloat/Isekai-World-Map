@@ -1,6 +1,7 @@
 // AI 対話に渡す「地点の環境データ」。すべてシミュレーション値から組み立て、項目ごとに根拠 ID（E1, E2, …）を振る。
 // AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
 import { explainWealth } from '../engine/wealth';
+import { nationTraits } from '../engine/nationTraits';
 import type { World } from '../types/world';
 import { getGrid } from '../engine/sphere';
 import { KOPPEN_INFO } from '../engine/climate';
@@ -11,9 +12,9 @@ import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
 import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
 
-export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '因果';
+export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '国の特色' | '因果';
 
-const GROUP_ORDER: EvidenceGroup[] = ['位置', '地形', '気候', '水', 'マナ・魔物', '資源', '人の営み', '交易', '因果'];
+const GROUP_ORDER: EvidenceGroup[] = ['位置', '地形', '気候', '水', 'マナ・魔物', '資源', '人の営み', '交易', '国の特色', '因果'];
 
 export interface Evidence {
   id: string;
@@ -150,6 +151,16 @@ export function buildPointContext(world: World, history: History | null, gx: num
       add('交易', '魔導産業（州）', owner >= 0 ? `稼働度 ${magiNow.toFixed(2)}（魔導適性 ${prov.arcane.toFixed(2)} × 国の魔石の充足率 ${pct(snap.crystalUse[owner] ?? 0)}）` : '国家の支配外のため魔導産業はない');
       if (owner >= 0) {
         const w = explainWealth(history, owner, year);
+        const nt = nationTraits(history, owner, year);
+        if (nt) {
+          const facts = (fs: { label: string; value: number; unit?: string }[]) => fs.map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
+          add('国の特色', '国の主要産業', `${nt.industry.label}。特産品の候補: ${nt.industry.specialties.join('、') || 'なし'}（計算値: ${facts(nt.industry.facts)}）`);
+          add('国の特色', '国の食の基盤', `${nt.food.label}（計算値: ${facts(nt.food.facts)}）`);
+          add('国の特色', '国と魔物の関係', `${nt.monsters.label}（計算値: ${facts(nt.monsters.facts)}）`);
+          add('国の特色', '国の魔法の使われ方', `${nt.magic.label}（計算値: ${facts(nt.magic.facts)}）`);
+          add('国の特色', '国の気風（保守的・革新的）', `${nt.outlook.label}（計算値: ${facts(nt.outlook.facts)}）`);
+          add('国の特色', '近隣との関係', `${nt.neighbors.label}（計算値: ${facts(nt.neighbors.facts)}）`);
+        }
         if (w) add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）。${chainText(w.chain)}`);
       }
       add('交易', '州の立地', [prov.coastal ? '海岸' : '内陸', prov.riverMouth ? '大河の河口' : '', prov.lakeCells.length ? '湖岸' : ''].filter(Boolean).join('・'));

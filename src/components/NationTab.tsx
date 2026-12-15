@@ -4,6 +4,7 @@ import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName } from './Timeline';
 import { explainWealth } from '../engine/wealth';
+import { nationTraits } from '../engine/nationTraits';
 
 const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -251,6 +252,7 @@ export function NationTab() {
           )}
         </div>
         <WealthSection h={history} id={polity} year={year} />
+        <TraitsSection h={history} id={polity} year={year} />
         <Composition h={history} snap={snap} id={polity} />
         <div>
           <h4 className="mb-1 text-xs font-semibold text-slate-300">年代記（{year} 年まで・戦争 {wars.length} 回）</h4>
@@ -316,6 +318,34 @@ function WealthSection({ h, id, year }: { h: History; id: number; year: number }
         <summary className="cursor-pointer text-[10px] text-sky-300">計算値</summary>
         <Facts facts={w.facts} />
       </details>
+    </div>
+  );
+}
+
+/** 国の特色の材料（計算値による分類）。説明文の生成は第 3 ラウンド §5 で行う */
+function TraitsSection({ h, id, year }: { h: History; id: number; year: number }) {
+  const t = nationTraits(h, id, year);
+  if (!t) return null;
+  const rows: [string, string, Fact[], string[]][] = [
+    ['主要産業', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
+    ['食の基盤', t.food.label, t.food.facts, t.food.chain],
+    ['魔物との関係', t.monsters.label, t.monsters.facts, t.monsters.chain],
+    ['魔法の使われ方', t.magic.label, t.magic.facts, t.magic.chain],
+    ['気風', t.outlook.label, t.outlook.facts, t.outlook.chain],
+    ['近隣との関係', t.neighbors.label, t.neighbors.facts, t.neighbors.chain],
+  ];
+  return (
+    <div>
+      <h4 className="text-xs font-semibold text-slate-300">国の特色（計算値による分類）</h4>
+      {rows.map(([k, v, facts, chain]) => (
+        <details key={k} className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5">
+          <summary className="cursor-pointer text-[11px]">
+            <span className="text-slate-400">{k}:</span> <span className="text-slate-100">{v}</span>
+          </summary>
+          <Chain chain={chain} />
+          <Facts facts={facts} />
+        </details>
+      ))}
     </div>
   );
 }
