@@ -7,7 +7,7 @@
 //  3. 合流点までの長さが MIN_TRIBUTARY_LENGTH 未満の短い支流（魚の骨）も除外
 //  4. 1 大陸あたり最大 15 水系（陸塊の大きさに比例）に絞り込む
 import type { HydrologyField, RiverSegment, RiverSystem, World } from '../types/world';
-import { LAPSE_RATE, computeClimate } from './climate';
+import { computeClimate } from './climate';
 import { SphereGrid, getGrid } from './sphere';
 
 export const RIVER_TOP_FRACTION = 0.0175;
@@ -30,6 +30,8 @@ export const LAKE_MIN_CELLS = 3;
 export const LAKE_MAX_FRACTION = 0.02;
 /** Priority-Flood の最小勾配 [m]（Float32 の標高でも厳密な下りを保てる大きさ） */
 const FLOOD_EPS = 0.01;
+/** 地表補正で無視する湛水深 [m] */
+const CONDITION_TOL = 0.001;
 
 /** 二分ヒープ（最小）: 値と index のペア */
 export class MinHeap {
@@ -415,21 +417,40 @@ export function computeHydrology(world: World): HydrologyField {
 export function conditionElevation(elev: Float32Array, hyd: HydrologyField): Float32Array {
   const out = Float32Array.from(elev);
   for (let i = 0; i < out.length; i++) {
-    if (elev[i] >= 0 && !hyd.lake[i] && hyd.filled[i] > elev[i]) out[i] = hyd.filled[i];
+    // 1 mm 未満の差は湛水の微小勾配（FLOOD_EPS）と float32 の丸めなので無視する
+    if (elev[i] >= 0 && !hyd.lake[i] && hyd.filled[i] - elev[i] > CONDITION_TOL) out[i] = hyd.filled[i];
   }
   return out;
 }
 
-/** 気候 → 水文をまとめて計算（地表標高の水文補正を含む） */
+/**
+ * 気候 → 水文をまとめて計算（地表標高の水文補正を含む）。
+ *
+ * 湖に選ばれなかった窪地は堆積で埋まった平野とみなして地表標高を持ち上げる。
+ * 標高は気温減率・地形性降雨・蒸発散に効くので、補正後の標高で気候と流出を計算し直し、
+ * 補正が変化しなくなるまで繰り返す（湖は減る一方なので必ず収束する）。
+ * これで保存した標高・気温・降水・気候区分・流量がすべて同じ最終地形から計算される。
+ */
 export function computeClimateAndHydrology(
   world: World,
 ): Pick<World, 'climate' | 'hydrology' | 'elevation'> {
-  const climate = computeClimate(world);
-  const hydrology = computeHydrology({ ...world, climate });
-  const elevation = conditionElevation(world.elevation, hydrology);
-  // 補正後の標高で気温減率を再適用（気候と地形の整合）
-  for (let i = 0; i < elevation.length; i++) {
-    if (elevation[i] >= 0) climate.temperature[i] = climate.seaLevelTemp[i] - (LAPSE_RATE * elevation[i]) / 1000;
+  let elevation = world.elevation;
+  for (let pass = 0; ; pass++) {
+    const w = { ...world, elevation };
+    const climate = computeClimate(w);
+    const hydrology = computeHydrology({ ...w, climate });
+    const next = conditionElevation(elevation, hydrology);
+    let changed = false;
+    for (let i = 0; i < next.length; i++) {
+      if (next[i] !== elevation[i]) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed || pass >= 6) {
+      if (changed) throw new Error('conditionElevation did not converge');
+      return { climate, hydrology, elevation };
+    }
+    elevation = next;
   }
-  return { climate, hydrology, elevation };
 }
