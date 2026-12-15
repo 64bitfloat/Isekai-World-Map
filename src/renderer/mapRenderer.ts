@@ -772,7 +772,7 @@ function renderTectonic(world: World, t: HiResTerrain): Uint8ClampedArray {
       const i = y * W + x;
       const p = world.plates[plateAt[i]];
       const e = elevation[i];
-      const base = e < 0 ? 70 + 50 * (1 + e / 6000) : 150 + 70 * Math.min(1, e / 3000);
+      const base = e < 0 ? 70 + 50 * (1 + Math.max(-6000, e) / 6000) : 150 + 70 * Math.min(1, e / 3000);
       const s = shade[i];
       const tint = p.isOceanic ? 0.42 : 0.62;
       let r = base * (1 - tint) + p.color[0] * tint;

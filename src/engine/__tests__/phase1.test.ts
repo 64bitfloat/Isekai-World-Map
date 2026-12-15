@@ -123,12 +123,13 @@ describe('標高分布（ヒュプソメトリック曲線と陸水比率）', (
     expect(s.hills).toBeLessThanOrEqual(0.35);
   });
 
-  it.each(SEEDS)('seed=%s: 最高峰 ≈ 8,848m 級、最深部 ≈ -6,000m', (seed) => {
+  // 最深部は海溝（地球のチャレンジャー海淵 ≈ 10,935 m）。レビュー §4 で海側も較正するようにした
+  it.each(SEEDS)('seed=%s: 最高峰 ≈ 8,848m 級、最深部（海溝）≈ -11,000m 級', (seed) => {
     const s = world(seed).stats;
     expect(s.maxElevation).toBeGreaterThan(7000);
     expect(s.maxElevation).toBeLessThan(11000);
-    expect(s.minElevation).toBeGreaterThanOrEqual(-6000.5);
-    expect(s.minElevation).toBeLessThan(-4500);
+    expect(s.minElevation).toBeGreaterThanOrEqual(-11500);
+    expect(s.minElevation).toBeLessThan(-9000);
   });
 
   it('ヒュプソメトリック変換は海面で連続し、単調増加', () => {

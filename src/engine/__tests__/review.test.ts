@@ -288,3 +288,67 @@ describe('§7 マナは流れ出る水の分だけ下流へ運ばれ、魔石は
     expect(nr).toBeLessThan(nb);
   });
 });
+
+import { advanceDeepTime } from '../world';
+import { heightToElevation, oceanVolume } from '../elevation';
+
+describe('§4 海の深さを海棚・深海平原・海溝ごとに較正し、地史では水量から海面を決める', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 海の面積加重平均水深は地球（3,682 m）に近く、大陸棚・深海平原・海溝の割合も地球型', (seed) => {
+    const w = reviewWorld(seed);
+    const g = getGrid();
+    let area = 0, sum = 0, shelf = 0, abyss = 0, trench = 0;
+    for (let i = 0; i < g.N; i++) {
+      const e = w.elevation[i];
+      if (e >= 0) continue;
+      area += g.area[i];
+      sum += -e * g.area[i];
+      if (e > -200) shelf += g.area[i];
+      else if (e <= -3000 && e > -6000) abyss += g.area[i];
+      else if (e <= -6000) trench += g.area[i];
+    }
+    const mean = sum / area;
+    expect(mean).toBeGreaterThan(3400);
+    expect(mean).toBeLessThan(4000);
+    expect(shelf / area).toBeGreaterThan(0.04);
+    expect(shelf / area).toBeLessThan(0.12);
+    expect(abyss / area).toBeGreaterThan(0.6);
+    expect(trench / area).toBeLessThan(0.04);
+  });
+
+  it('地史モードでは高度換算を固定したまま、海水の体積を保って海面を決める（海洋比率は結果として変わる）', () => {
+    const w0 = reviewWorld('isekai');
+    const w1 = advanceDeepTime(w0);
+    const w2 = advanceDeepTime(w1);
+    const g = getGrid();
+    for (const w of [w1, w2]) {
+      expect(w.relief).toEqual(w0.relief);
+      expect(w.heightScale).toEqual(w0.heightScale);
+      const v = oceanVolume(w.heightNorm, g.area, w.seaLevel, w.relief);
+      expect(Math.abs(v / w0.waterVolume - 1)).toBeLessThan(1e-4);
+      // 海の水深は固定した換算で計算されている（陸は窪地の補正 §1 で変わるので海だけ比べる）
+      for (let i = 0; i < g.N; i++) {
+        if (w.elevation[i] >= 0) continue;
+        expect(w.elevation[i]).toBeCloseTo(heightToElevation(w.heightNorm[i], w.seaLevel, w.relief), 2);
+      }
+    }
+    // 海洋比率は目標値（70%）に固定されない
+    const oceanFrac = (w: typeof w0) => {
+      let o = 0;
+      for (let i = 0; i < g.N; i++) if (w.elevation[i] < 0) o += g.area[i];
+      return o;
+    };
+    expect(Math.abs(oceanFrac(w0) - 0.7)).toBeLessThan(0.01);
+    expect(Math.abs(oceanFrac(w2) - 0.7)).toBeGreaterThan(0.0005);
+  });
+
+  it('生成モード（パラメータ変更）は全球の分位点を保ち、地史モードと区別される', () => {
+    const w0 = reviewWorld('isekai');
+    const r = recalibrateWorld(w0, { oceanFraction: 0.6 });
+    const g = getGrid();
+    let o = 0;
+    for (let i = 0; i < g.N; i++) if (r.elevation[i] < 0) o += g.area[i];
+    expect(Math.abs(o - 0.6)).toBeLessThan(0.02);
+    expect(r.waterVolume).toBeGreaterThan(0);
+    expect(r.waterVolume).not.toBeCloseTo(w0.waterVolume, 0);
+  });
+});

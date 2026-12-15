@@ -114,8 +114,12 @@ export interface World {
   heightNorm: Float32Array;
   /** 海面水準閾値 h_sea */
   seaLevel: number;
-  /** 陸側の正規化レンジ（(h - h_sea) → t の較正曲線） */
-  relief: { dh: number[]; t: number[] };
+  /** 高度換算の較正曲線: 陸側 (h - h_sea) → t、海側 (h_sea - h) → 水深 [m] */
+  relief: { dh: number[]; t: number[]; odh: number[]; depth: number[] };
+  /** 海水の体積（全球平均水深 [m] 換算）。地史モードではこれを保って海面を決める */
+  waterVolume: number;
+  /** 正規化高度の換算（生の高度の [min, max]）。地史モードでは初期値に固定する */
+  heightScale: [number, number];
   /** 標高 [m]（氷床込み） */
   elevation: Float32Array;
   /** 氷床厚 [m] */

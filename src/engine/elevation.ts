@@ -1,6 +1,6 @@
 // 標高分布: 地殻場 + テクトニクス隆起 → 正規化高度 h → ヒュプソメトリック曲線で [m] へ
 //
-//  海洋 (h < h_sea): Depth = -6000 * (1 - h / h_sea)^1.8     （沿岸に 0〜200m の大陸棚）
+//  海洋 (h < h_sea): 海側の分位点を地球の海底の面積分布（大陸棚・大陸斜面・深海平原・海溝）に合わせる
 //  陸地 (h ≥ h_sea): t = landT(h - h_sea),  Elev = 8848 * t^2.6
 //
 //  h_sea は二分探索で海洋面積（面積加重）を目標値に合わせる。
@@ -11,9 +11,23 @@ import { Noise3D } from './noise';
 import { SphereGrid, smoothstep, sphereBlur } from './sphere';
 
 export const MAX_ELEVATION = 8848;
-export const MAX_DEPTH = 6000;
+/** 最深部（地球のチャレンジャー海淵 ≈ 10,935 m） */
+export const MAX_DEPTH = 10935;
 export const LAND_EXPONENT = 2.6;
-export const OCEAN_EXPONENT = 1.8;
+/**
+ * 海側キャリブレーションの節点（海域の面積加重分位点 → 水深）。地球の海底の面積分布:
+ * 大陸棚（0〜200 m）≈ 7.5%、大陸斜面・コンチネンタルライズ（〜3,000 m）≈ 17%、
+ * 深海平原（3,000〜6,000 m）≈ 74%、海溝（6,000 m 超）≈ 1.5%。面積加重平均 ≈ 3,700 m（地球 3,682 m）。
+ */
+export const OCEAN_TARGETS: { quantile: number; depth: number }[] = [
+  { quantile: 0.075, depth: 200 },
+  { quantile: 0.16, depth: 2000 },
+  { quantile: 0.25, depth: 3000 },
+  { quantile: 0.45, depth: 4000 },
+  { quantile: 0.76, depth: 5000 },
+  { quantile: 0.985, depth: 6000 },
+  { quantile: 1.0, depth: MAX_DEPTH },
+];
 
 /** 標高 [m] → ヒュプソメトリック正規化値 t（8848 * t^2.6 の逆関数） */
 export const elevationToT = (m: number) => Math.pow(m / MAX_ELEVATION, 1 / LAND_EXPONENT);
@@ -38,6 +52,24 @@ export const RELIEF_TARGETS: { quantile: number; elevation: number }[] = [
 export interface ReliefCurve {
   dh: number[];
   t: number[];
+  /** 海側: (h_sea - h) の節点 → 水深 [m] の節点 */
+  odh: number[];
+  depth: number[];
+}
+
+/** 海側の区分線形写像（最深点より深い分は最終区間の傾きで外挿） */
+export function oceanDepth(du: number, c: ReliefCurve): number {
+  if (du <= 0) return 0;
+  const n = c.odh.length;
+  if (du >= c.odh[n - 1]) {
+    const slope = (c.depth[n - 1] - c.depth[n - 2]) / Math.max(1e-9, c.odh[n - 1] - c.odh[n - 2]);
+    return c.depth[n - 1] + (du - c.odh[n - 1]) * slope;
+  }
+  let k = 0;
+  while (du > c.odh[k]) k++;
+  const d0 = k === 0 ? 0 : c.odh[k - 1];
+  const z0 = k === 0 ? 0 : c.depth[k - 1];
+  return z0 + ((du - d0) / Math.max(1e-9, c.odh[k] - d0)) * (c.depth[k] - z0);
 }
 
 export function landT(dh: number, c: ReliefCurve): number {
@@ -61,10 +93,7 @@ export function landT(dh: number, c: ReliefCurve): number {
 }
 
 export function heightToElevation(h: number, seaLevel: number, relief: ReliefCurve): number {
-  if (h < seaLevel) {
-    const u = Math.min(1, Math.max(0, 1 - h / seaLevel));
-    return -MAX_DEPTH * Math.pow(u, OCEAN_EXPONENT);
-  }
+  if (h < seaLevel) return -oceanDepth(seaLevel - h, relief);
   return MAX_ELEVATION * Math.pow(landT(h - seaLevel, relief), LAND_EXPONENT);
 }
 
@@ -185,35 +214,73 @@ export function calibrateSeaLevel(h: Float32Array, area: Float32Array, oceanTarg
   return (lo + hi) / 2;
 }
 
-/** 陸側レンジ: 陸地高度の面積加重分位点を RELIEF_TARGETS の標高に合わせる */
-export function calibrateRelief(h: Float32Array, area: Float32Array, seaLevel: number): ReliefCurve {
-  const idx: number[] = [];
+/** 面積加重分位点で節点を作る（sorted は値の昇順に並べた index） */
+function quantileNodes(sorted: number[], value: (i: number) => number, area: Float32Array, quantiles: number[]): number[] {
   let total = 0;
-  for (let i = 0; i < h.length; i++) {
-    if (h[i] >= seaLevel) {
-      idx.push(i);
-      total += area[i];
-    }
-  }
-  if (idx.length < 4) {
-    const r = Math.max(1e-3, 1 - seaLevel);
-    return { dh: RELIEF_TARGETS.map((k) => r * elevationToT(k.elevation)), t: RELIEF_TARGETS.map((k) => elevationToT(k.elevation)) };
-  }
-  idx.sort((a, b) => h[a] - h[b]);
-  const dh: number[] = [];
-  const t: number[] = [];
+  for (const i of sorted) total += area[i];
+  const out: number[] = [];
   let acc = 0;
   let k = 0;
-  for (let n = 0; n < idx.length && k < RELIEF_TARGETS.length; n++) {
-    acc += area[idx[n]];
-    while (k < RELIEF_TARGETS.length && (acc >= total * RELIEF_TARGETS[k].quantile - 1e-12 || n === idx.length - 1)) {
-      const prev = dh.length ? dh[dh.length - 1] : 0;
-      dh.push(Math.max(prev + 1e-5, h[idx[n]] - seaLevel));
-      t.push(elevationToT(RELIEF_TARGETS[k].elevation));
+  for (let n = 0; n < sorted.length && k < quantiles.length; n++) {
+    acc += area[sorted[n]];
+    while (k < quantiles.length && (acc >= total * quantiles[k] - 1e-12 || n === sorted.length - 1)) {
+      const prev = out.length ? out[out.length - 1] : 0;
+      out.push(Math.max(prev + 1e-5, value(sorted[n])));
       k++;
     }
   }
-  return { dh, t };
+  return out;
+}
+
+/**
+ * 高度換算の較正: 陸地高度の面積加重分位点を RELIEF_TARGETS の標高に、
+ * 海域の分位点を OCEAN_TARGETS の水深に合わせる（全球の分位点を保つ生成モード）
+ */
+export function calibrateRelief(h: Float32Array, area: Float32Array, seaLevel: number): ReliefCurve {
+  const land: number[] = [];
+  const sea: number[] = [];
+  for (let i = 0; i < h.length; i++) (h[i] >= seaLevel ? land : sea).push(i);
+  const tNodes = RELIEF_TARGETS.map((k) => elevationToT(k.elevation));
+  const depth = OCEAN_TARGETS.map((k) => k.depth);
+  let dh: number[];
+  if (land.length < 4) {
+    const r = Math.max(1e-3, 1 - seaLevel);
+    dh = tNodes.map((t) => r * t);
+  } else {
+    land.sort((a, b) => h[a] - h[b]);
+    dh = quantileNodes(land, (i) => h[i] - seaLevel, area, RELIEF_TARGETS.map((k) => k.quantile));
+  }
+  let odh: number[];
+  if (sea.length < 4) {
+    const r = Math.max(1e-3, seaLevel);
+    odh = OCEAN_TARGETS.map((k) => (r * k.depth) / MAX_DEPTH);
+  } else {
+    sea.sort((a, b) => h[b] - h[a]); // 浅い順
+    odh = quantileNodes(sea, (i) => seaLevel - h[i], area, OCEAN_TARGETS.map((k) => k.quantile));
+  }
+  return { dh, t: tNodes, odh, depth };
+}
+
+/** 海水の体積（Σ 面積 × 水深）。面積は全球 = 1 の比なので単位は「全球平均水深 [m]」 */
+export function oceanVolume(h: Float32Array, area: Float32Array, seaLevel: number, relief: ReliefCurve): number {
+  let v = 0;
+  for (let i = 0; i < h.length; i++) if (h[i] < seaLevel) v += area[i] * oceanDepth(seaLevel - h[i], relief);
+  return v;
+}
+
+/**
+ * 地史モード: 高度換算（relief）を固定し、海水の体積が volume になる海面 h_sea を二分探索で求める。
+ * 造山で陸が持ち上がれば海は相対的に広がり、海盆が深くなれば海は退く（海の広さは結果として決まる）。
+ */
+export function seaLevelForVolume(h: Float32Array, area: Float32Array, relief: ReliefCurve, volume: number): number {
+  let lo = -1;
+  let hi = 2;
+  for (let it = 0; it < 60; it++) {
+    const mid = (lo + hi) / 2;
+    if (oceanVolume(h, area, mid, relief) < volume) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
 }
 
 /**

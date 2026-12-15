@@ -14,6 +14,8 @@ import { applyMonsterPressure, computeMonsters, emptyMonsters } from './monsters
 import {
   calibrateRelief,
   calibrateSeaLevel,
+  oceanVolume,
+  seaLevelForVolume,
   computeHypsometryStats,
   computeIce,
   fillClosedBasins,
@@ -64,7 +66,9 @@ export function generateWorld(input: Partial<WorldParams> = {}): World {
     heightRaw: new Float32Array(N),
     heightNorm: new Float32Array(N),
     seaLevel: 0.5,
-    relief: { dh: [0.1, 0.2, 0.3, 0.4], t: [0.23, 0.33, 0.5, 1] },
+    relief: { dh: [0.1, 0.2, 0.3, 0.4], t: [0.23, 0.33, 0.5, 1], odh: [0.1, 0.5], depth: [200, 6000] },
+    waterVolume: 0,
+    heightScale: [0, 1],
     elevation: new Float32Array(N),
     ice: new Float32Array(N),
     iceLatitude: 70,
@@ -99,32 +103,59 @@ function emptyHydrology(N: number): HydrologyField {
   };
 }
 
-/** baseHeight + orogeny + テクトニクス隆起 → 正規化高度 */
-function composeHeight(world: World, noise: Noise3D): void {
+/**
+ * baseHeight + orogeny + テクトニクス隆起 → 正規化高度。
+ * 生成時は [0, 1] に正規化し、その換算を heightScale に保存する。
+ * 地史モード（fixedScale）では初期の換算を使い続ける（局地的な造山で全球の高度が変わらないように）。
+ */
+function composeHeight(world: World, noise: Noise3D, fixedScale = false): void {
   const grid = getGrid();
   const tect = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise);
   const h = new Float32Array(grid.N);
   for (let i = 0; i < grid.N; i++) h[i] = world.baseHeight[i] + world.orogeny[i] + tect[i];
-  normalize01(h);
+  if (fixedScale) {
+    const [mn, mx] = world.heightScale;
+    const r = mx - mn || 1;
+    for (let i = 0; i < h.length; i++) h[i] = (h[i] - mn) / r;
+  } else {
+    let mn = Infinity, mx = -Infinity;
+    for (let i = 0; i < h.length; i++) {
+      if (h[i] < mn) mn = h[i];
+      if (h[i] > mx) mx = h[i];
+    }
+    world.heightScale = [mn, mx];
+    normalize01(h);
+  }
   world.heightRaw = h;
   world.heightNorm = h;
 }
 
-/** 海面水準・陸側レンジ・氷床・標高を（パラメータに従い）再計算 */
-function calibrate(world: World): void {
+/**
+ * 海面水準・高度換算・氷床・標高を再計算する。
+ * - 'quantile'（生成・パラメータ変更）: 海洋面積を目標比率に、陸と海の高度分布を地球型の分位点に合わせ、
+ *   そのときの海水の体積を保存する
+ * - 'volume'（地史モード）: 高度換算を固定し、保存した海水の体積から海面を決める。
+ *   海の広さ・陸の高さは造山と海盆の変化の結果として変わる
+ */
+function calibrate(world: World, mode: 'quantile' | 'volume' = 'quantile'): void {
   const grid = getGrid();
   const p = world.params;
-  // 閉塞窪地の埋め立てと海面較正を交互に反復（目標海洋比率へ収束させる）
+  const solve = (h: Float32Array) =>
+    mode === 'volume' ? seaLevelForVolume(h, grid.area, world.relief, world.waterVolume) : calibrateSeaLevel(h, grid.area, p.oceanFraction);
+  // 閉塞窪地の埋め立てと海面の決定を交互に反復して収束させる
   let h = world.heightRaw;
-  let hs = calibrateSeaLevel(h, grid.area, p.oceanFraction);
+  let hs = solve(h);
   for (let it = 0; it < 4; it++) {
     h = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
-    hs = calibrateSeaLevel(h, grid.area, p.oceanFraction);
+    hs = solve(h);
   }
   h = fillClosedBasins(grid, world.heightRaw, hs, MIN_INLAND_SEA_CELLS);
   world.heightNorm = h;
   world.seaLevel = hs;
-  world.relief = calibrateRelief(world.heightNorm, grid.area, world.seaLevel);
+  if (mode === 'quantile') {
+    world.relief = calibrateRelief(world.heightNorm, grid.area, world.seaLevel);
+    world.waterVolume = oceanVolume(world.heightNorm, grid.area, world.seaLevel, world.relief);
+  }
   world.iceLatitude = iceLatitudeFor(p.globalTemperature);
   world.ice = computeIce(grid, world.heightNorm, world.seaLevel, world.iceLatitude);
   const e = new Float32Array(grid.N);
@@ -208,8 +239,9 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
     orogeny: oro,
     boundary,
   };
-  composeHeight(next, noise);
-  calibrate(next);
+  // 地史モード: 初期の高度換算を固定し、海水の体積から海面を求める
+  composeHeight(next, noise, true);
+  calibrate(next, 'volume');
   return next;
 }
 
