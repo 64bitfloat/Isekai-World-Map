@@ -27,7 +27,7 @@ export function DecisionCards() {
   };
   const flip = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
   return (
-    <div className="absolute inset-x-0 top-3 z-20 mx-auto w-[min(980px,94%)] rounded-lg border border-amber-700/60 bg-slate-950/95 p-3 text-slate-200 shadow-2xl">
+    <div className="absolute inset-x-0 top-3 z-20 mx-auto max-h-[calc(100%-7rem)] w-[min(1040px,94%)] overflow-y-auto rounded-lg border border-amber-700/60 bg-slate-950/95 p-3 text-slate-200 shadow-2xl">
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-mono text-sm text-amber-200">{d.year} 年の分岐点</span>
         <h3 className="text-sm font-semibold">{d.title}</h3>
@@ -47,6 +47,21 @@ export function DecisionCards() {
         <summary className="cursor-pointer text-sky-300">分岐点の計算値（確率の根拠）</summary>
         <Facts facts={d.facts} />
       </details>
+      {d.views.length > 0 && (
+        <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${d.views.length}, minmax(0, 1fr))` }}>
+          {d.views.map((v) => (
+            <div key={v.title} className="rounded border border-slate-700/70 bg-slate-900/50 p-2 text-[11px]">
+              <div className="mb-0.5 text-xs font-semibold text-sky-200">{v.title}</div>
+              <div className="text-[10px] text-slate-500">思惑（計算値を言葉にした解釈）</div>
+              <Chain chain={v.chain} />
+              <details className="mt-1">
+                <summary className="cursor-pointer text-[10px] text-sky-300">計算値</summary>
+                <Facts facts={v.facts} />
+              </details>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="mt-2 grid gap-2" style={{ gridTemplateColumns: `repeat(${d.options.length}, minmax(0, 1fr))` }}>
         {d.options.map((o) => {
           const on = sel.includes(o.key);
@@ -63,9 +78,11 @@ export function DecisionCards() {
               </div>
               {o.factor ? (
                 <div className="text-slate-300">
-                  ファクター: <span className="text-amber-100">{o.factor.name}</span>
+                  ファクター: <span className="font-mono text-amber-300">{o.factor.catalog ? o.factor.id : '目録外'}</span> <span className="text-amber-100">{o.factor.name}</span>
                   <span className="text-slate-500">（共通因果: {CAUSE_NAME[o.factor.cause]}）</span>
-                  {o.also.length > 0 && <div className="text-slate-500">同じ共通因果（重みは数えない）: {o.also.map((f) => f.name).join('、')}</div>}
+                  {o.factor.scope && <div className="text-[10px] text-slate-500">判定している範囲: {o.factor.scope}</div>}
+                  {!o.factor.catalog && <div className="text-[10px] text-slate-500">目録にない拡張（近い目録: {o.factor.near.join('・')}）</div>}
+                  {o.also.length > 0 && <div className="text-slate-500">同じ共通因果（重みは数えない）: {o.also.map((f) => `${f.catalog ? f.id + ' ' : ''}${f.name}`).join('、')}</div>}
                 </div>
               ) : (
                 <div className="text-slate-400">アクションは起きない</div>
@@ -98,7 +115,7 @@ export function DecisionCards() {
         <button type="button" onClick={() => done([])} className="flex items-center gap-1 rounded border border-slate-600 px-3 py-1 hover:bg-slate-800">
           <Dices className="h-3.5 w-3.5" /> ランダムに任せる（起きるかどうかは表示の確率どおり）
         </button>
-        <span className="text-[10px] text-slate-500">確率は開戦・独立の確率を共通因果の圧力の比で分けたもの。数値は計算値、「解釈」は地理から立てた説明です</span>
+        <span className="text-[10px] text-slate-500">確率は開戦・独立の確率を共通因果の圧力の比で分けたもの。ランダムでも、この確率どおりに 1 枚を引く。数値は計算値、「解釈」「思惑」は計算値から立てた説明です</span>
       </div>
     </div>
   );

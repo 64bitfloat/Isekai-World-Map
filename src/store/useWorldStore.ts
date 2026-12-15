@@ -4,7 +4,7 @@ import { advanceDeepTime, generateWorld, recalibrateWorld } from '../engine/worl
 import type { LayerId } from '../renderer/mapRenderer';
 import type { History } from '../engine/history';
 import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec';
-import { HistorySession, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
+import { HistorySession, parseSave, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
 export type PoliticalMode = 'nation' | 'culture' | 'religion';
@@ -74,7 +74,7 @@ const saveKey = (w: World) => SAVE_PREFIX + worldKey(w);
 export function loadSessionSave(w: World): SessionSave | null {
   try {
     const raw = localStorage.getItem(saveKey(w));
-    return raw ? (JSON.parse(raw) as SessionSave) : null;
+    return raw ? parseSave(JSON.parse(raw)) : null;
   } catch {
     return null;
   }

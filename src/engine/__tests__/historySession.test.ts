@@ -184,7 +184,8 @@ describe('ファクター（表示は個別、計算は共通因果）', () => {
     const groups = groupByCause([m('trade', 0.5), m('rivermouth', 0.3), m('holy', 0.3)]);
     expect(groups.map((g) => g.cause)).toEqual(['flow', 'conflict']);
     expect(causePressure(groups)).toBeCloseTo(0.8, 6);
-    expect(groups[0].factors.map((f) => f.name)).toEqual(['交易路の要衝', '河口の支配']);
+    expect(groups[0].factors.map((f) => f.id)).toEqual(['W07', 'EXT-river-mouth']);
+    expect(groups[0].factors[0].name).toBe('海峡・峠のチョークポイント制圧戦');
   });
 
   it('ファクターは個別の名前を持ち、すべて共通因果のどれかに属する', () => {

@@ -66,7 +66,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const RECENT_YEARS = 300;
 
 export const INDUSTRY_LABEL: Record<IndustryKind, string> = {
-  magi: '魔導産業（魔道具の生産と輸出）',
+  magi: '魔導産業（魔道具の生産）',
   trade: '交易（通行税・関税）',
   mining: '鉱業',
   farming: '農業',
@@ -95,7 +95,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
 
   // ---- 領内の集計（人口加重）
   const mine: number[] = [];
-  let pop = 0, threat = 0, martial = 0, traffic = 0, temp = 0, precip = 0;
+  let pop = 0, threat = 0, martial = 0, arcane = 0, traffic = 0, temp = 0, precip = 0;
   let agri = 0, herd = 0, fish = 0;
   let manaIdx = 0, ley = 0, agg = 0, npp = 0, coastalPop = 0, riverMouths = 0, crystalProvinces = 0;
   const climPop = new Map<number, number>();
@@ -110,6 +110,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     pop += p;
     threat += p * pr.threat;
     martial += p * pr.martial;
+    arcane += p * pr.arcane;
     traffic += p * (tr.traffic[i] ?? 0);
     temp += p * world.climate.temperature[pr.center];
     precip += p * world.climate.precipitation[pr.center];
@@ -138,7 +139,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     }
   }
   const pw = (v: number) => (pop > 0 ? v / pop : 0);
-  const T = pw(threat), M = pw(martial), TR = pw(traffic), tMean = pw(temp), pMean = pw(precip);
+  const T = pw(threat), M = pw(martial), A = pw(arcane), TR = pw(traffic), tMean = pw(temp), pMean = pw(precip);
   const [climK, climP] = [...climPop.entries()].reduce((a, b) => (b[1] > a[1] ? b : a), [-1, 0]);
   const causeName: Record<keyof typeof cause, string> = { lake: '湖', terminal: '内陸の終点（塩原・内陸湖）', evaporite: '乾燥地の蒸発岩', delta: '河口の三角州' };
   const topCause = (Object.keys(cause) as (keyof typeof cause)[]).reduce((a, b) => (cause[b] > cause[a] ? b : a), 'lake');
@@ -208,6 +209,8 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       fact('100 万人あたりの交易の富', tradePerCap, '≥ 0.2 なら交易', tradePerCap >= 0.2),
       fact('金属・石炭の鉱床のある州', metalProv, `≥ max(2, 州数の 30%) なら鉱業`, metalProv >= Math.max(2, mine.length * 0.3), '州'),
       fact('州数', mine.length),
+      fact('魔導適性（人口加重）', A),
+      fact('富のうち交易の割合', 1 - w.magiShare),
     ],
     chain: [
       `判定は 魔導産業 → 交易 → 鉱業 → 食の基盤 の順で、最初に閾値を満たしたもの: ${INDUSTRY_LABEL[industryKind]}`,
@@ -233,7 +236,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       monsterKind === 'conflict' ? '→ 分類は「対立」: 魔物は日常の脅威で、戦う相手とみなされやすい（解釈）'
       : monsterKind === 'indifferent' ? '→ 分類は「無関心」: 魔物は暮らしにほとんど関わらない（解釈）'
       : monsterKind === 'coexist' ? `→ 分類は「共存」: 脅威は中程度で、${spiritualWhy}。魔物を排除せずに折り合う余地がある（解釈）`
-      : '→ 分類は「警戒」: 脅威は中程度で、マナを崇める信仰もない（解釈）',
+      : '→ 分類は「警戒」: 脅威は中程度で、国教・政体ともマナを崇める・研究するものではない（解釈）',
     ],
   };
 
@@ -324,7 +327,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   food.chain.unshift(climateLine);
   const metalCount = [...resCount.entries()].filter(([r]) => metals.includes(r)).sort((a, b) => b[1] - a[1]);
   const industryRoot =
-    industryKind === 'magi' ? `マナ指数 ${f2(geo.manaIndex)}、${crystalLine} → 魔導適性が高い`
+    industryKind === 'magi' ? `マナ指数 ${f2(geo.manaIndex)}、${crystalLine}、魔導適性 ${f2(A)}（人口加重）`
     : industryKind === 'trade' ? tradeLine
     : industryKind === 'mining' && metalCount.length ? `${RESOURCE_INFO[metalCount[0][0] as keyof typeof RESOURCE_INFO].name}の鉱床（${RESOURCE_INFO[metalCount[0][0] as keyof typeof RESOURCE_INFO].origin}）が ${metalCount[0][1]} 州`
     : climateLine;
@@ -339,9 +342,9 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   const story: string[] = [
     `${geo.climate}の土地に人口の ${pct(geo.climateShare)} が住む。人口収容力の ${pct(Math.max(shares.farming, shares.herding, shares.fishing))} が${FOOD_LABEL[foodKind]}によるので、食の基盤は${FOOD_LABEL[foodKind]}${foodKind === 'farming' ? `（気温と降水量の分類では、主食は${staple}）` : ''}。`,
     industryKind === 'magi'
-      ? `マナが濃く（指数 ${f2(geo.manaIndex)}）、${geo.crystalProvinces > 0 ? `魔石が${geo.crystalCause ?? '水辺'}で結晶化する` : '近くで魔石が採れる'}ので魔導適性が高く、富の ${pct(w.magiShare)} を魔導産業が生む。`
+      ? `富の ${pct(w.magiShare)} を魔導産業が生む（30% 以上で魔導産業に分類）。領内のマナ指数は ${f2(geo.manaIndex)}（陸の中央値 = 1）、魔導適性は ${f2(A)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州（主に${geo.crystalCause ?? '水辺'}で結晶化）` : '領内に魔石の鉱床はない'}。`
       : industryKind === 'trade'
-        ? `${geo.coastalShare >= 0.3 || geo.riverMouths > 0 ? '海と大河の河口に面し、' : ''}交易路の通行量が多いので、富の多くは通行税と関税による（100 万人あたり ${tradePerCap.toFixed(2)}）。`
+        ? `${[geo.coastalShare >= 0.3 ? `人口の ${pct(geo.coastalShare)} が沿岸に住み` : '', geo.riverMouths > 0 ? `大河の河口が ${geo.riverMouths} 州あり` : ''].filter(Boolean).join('、')}${geo.coastalShare >= 0.3 || geo.riverMouths > 0 ? '、' : ''}100 万人あたりの交易の富は ${tradePerCap.toFixed(2)}（0.2 以上で交易に分類）。富の ${pct(1 - w.magiShare)} は通行税と関税による。`
         : industryKind === 'mining'
           ? `${industryRoot}。鉱業が主要産業になっていると考えられる（鉱床のある州の数による分類）。`
           : `魔導産業も交易も目立たず、主要産業は${INDUSTRY_LABEL[industryKind]}と考えられる。`,
@@ -352,7 +355,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
         : `魔物の脅威は ${pct(T)} と中程度で、${monsterKind === 'coexist' ? `${spiritualWhy}なので、魔物と折り合う余地がある` : 'マナを崇める・研究する国ではなく、魔物を警戒している'}と考えられる。`,
     magicKind === 'little'
       ? '魔石をほとんど使っていない（産業・軍事への配分がどちらも需要の 5% 未満）。'
-      : `魔石は${magicKind === 'military' ? '足りないときに軍事へ優先して回され' : '主に産業に回され'}、産業への配分は需要の ${pct(w.crystalUse)}、軍事への配分は ${pct(w.crystalMilUse)}${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}。`,
+      : `魔石が足りないときに軍事へ回す割合は ${pct(w.crystalMilShare)}（45% 以上で軍事中心に分類）で、分類は「${MAGIC_LABEL[magicKind]}」。産業への配分は需要の ${pct(w.crystalUse)}、軍事への配分は ${pct(w.crystalMilUse)}${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}。`,
     `交易の通行量・政体・宗教の合計点 ${score.toFixed(2)} では気風は「${OUTLOOK_LABEL[outlookKind]}」（重みは仮置き）。${list.length ? `隣国 ${list.length} か国のうち、敵対 ${counts.hostile}・緊張 ${counts.tense}・友好 ${counts.friendly}・疎遠 ${counts.distant}。` : '隣国はない。'}`,
   ];
 

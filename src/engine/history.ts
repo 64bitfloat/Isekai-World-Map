@@ -13,7 +13,7 @@ import { buildProvinces, STRATEGIC, type Province, type ProvinceMap } from './pr
 import { RESOURCE_INFO, type ResourceType } from './resources';
 import { MinHeap } from './hydrology';
 import { Rng } from './random';
-import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, type Decision, type DecisionOption, type DecisionReply } from './factors';
+import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 
 export const HISTORY_STEP = 10;
@@ -31,6 +31,23 @@ export type MotiveKind =
   | 'trade'
   | 'holy'
   | 'irredentism';
+
+/** 動機 → 攻撃側が何を求めているか（カードの題と、攻撃側の思惑の言葉） */
+export const MOTIVE_AIM: Record<MotiveKind, (subject: string | null) => string> = {
+  food: () => '飢えた民を養う穀倉を求めて',
+  nomad: () => '家畜を養う土地と略奪の富を求めて',
+  resource: (s) => `${s ?? '資源'}の産地を求めて`,
+  rivermouth: () => '流域の出口（河口）を求めて',
+  basin: () => '同じ川の流域をまとめるために',
+  sea: () => '海への出口を求めて',
+  trade: () => '通行税の入る要衝を求めて',
+  security: () => '攻められる前に叩くために',
+  sanctuary: () => '聖地を押さえるために',
+  holy: () => '異教徒を討つ大義のために',
+  irredentism: () => '同胞の土地を取り戻すために',
+};
+/** 国境の地形の名前 */
+const BORDER_NAME: Record<string, string> = { plain: '平原', mountain: '山脈', river: '大河', wilds: '魔境', desert: '砂漠', forest: '密林', sea: '海' };
 
 export const MOTIVE_INFO: Record<MotiveKind, { name: string }> = {
   food: { name: '食糧・生存圏' },
@@ -184,6 +201,26 @@ export interface Religion {
   chain: string[];
 }
 
+/** 魔石の収支（世界全体、0 年からの累計）[マナ] */
+export interface CrystalLedger {
+  /** 0 年の在庫の合計 */
+  initial: number;
+  /** 結晶化して在庫に加わった量 */
+  supplied: number;
+  /** 掘り出して国の備蓄に入った量（備蓄の上限を超えて鉱床に戻した分を除く） */
+  mined: number;
+  /** 備蓄の上限を超えたので、掘らずに鉱床に残した量 */
+  returned: number;
+  usedInd: number;
+  usedMil: number;
+  /** 滅んだ国から、首都を落とした国に移った備蓄 */
+  captured: number;
+  /** 現在の在庫の合計（全州） */
+  stock: number;
+  /** 現在の備蓄の合計（全国） */
+  reserve: number;
+}
+
 export interface Snapshot {
   year: number;
   /** 州 → 国 id（-1 = 無主） */
@@ -206,6 +243,8 @@ export interface Snapshot {
   crystalReserve: Float32Array;
   /** 国 → このターンの年間採掘量 [マナ/年] */
   crystalMined: Float32Array;
+  /** 魔石の収支（世界全体、累計）。初期在庫 + 結晶化 = 在庫 + 備蓄 + 産業で使った量 + 軍事で使った量 */
+  crystalLedger: CrystalLedger;
   /** 州 → 魔導産業の稼働度 0..1（魔導適性 × 国の魔石の充足率） */
   magi: Float32Array;
   /** 州 → 人口 [人] */
@@ -263,6 +302,13 @@ export interface History {
 export const STATE_POP = 150_000;
 /** 統治の限界による独立の確率（50 年ごとの判定 1 回あたり。仮置き） */
 export const SECESSION_P = 0.35;
+/**
+ * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
+ * 計算の結果が変わる変更をしたら上げる
+ */
+export const HISTORY_ENGINE_VERSION = 2;
+/** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
+export const HISTORY_RNG_VERSION = 1;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -460,7 +506,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const crystalInitial = Float32Array.from(crystalStock);
   // 1 人あたりの年間需要は世界によらない定数（マナ噴出量を変えると供給だけが変わり、枯渇の起きやすさが変わる）
   const demandPerPerson = CRYSTAL_DEMAND;
-  const crystalAvail = (i: number) => strategic[i].includes('manaCrystal') && crystalStock[i] > crystalInitial[i] * DEPLETED;
+  // 魔石の鉱床の判定は 1 つにそろえる（資源の鉱床フラグ）。採掘・枯渇・戦争の動機・特色はすべてこれを使う。
+  // 鉱床でない州にも結晶化はあるが、採掘はしない（在庫として地中に残り、収支には在庫として数える）
+  const isDeposit = strategic.map((r) => r.includes('manaCrystal'));
+  const crystalAvail = (i: number) => isDeposit[i] && crystalStock[i] > crystalInitial[i] * DEPLETED;
   // ---- 塩: 産地の生産能力（地理）。収支は交易の更新ごとに、その時の人口と交易路で計算する
   const saltCap = saltCapacity(world, P);
   let salt = null as SaltBalance | null;
@@ -779,10 +828,17 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     return b && b.dMil > 0 ? b.mil / b.dMil : 0;
   };
   const allocate = allocateCrystal;
+  /** このターンの州ごとの採掘能力と、掘れる上限（採掘前の在庫で計算）[マナ/年] */
+  const capacityYr = new Float64Array(n);
+  const potentialYr = new Float64Array(n);
+  const minedTurn = new Float64Array(n);
+  const ledger: CrystalLedger = { initial: crystalInitial.reduce((x, y) => x + y, 0), supplied: 0, mined: 0, returned: 0, usedInd: 0, usedMil: 0, captured: 0, stock: 0, reserve: 0 };
   /** 魔石の採掘・備蓄・配分（ターンの初め、戦争の前）。枯渇の出来事もここで記録する */
   const crystalStep = (year: number) => {
     const agg = new Map<number, { pop: number; martial: number; arcane: number; traffic: number; pot: number }>();
-    const potential = new Float64Array(n);
+    capacityYr.fill(0);
+    potentialYr.fill(0);
+    minedTurn.fill(0);
     for (let i = 0; i < n; i++) {
       const o = owner[i];
       if (o < 0) continue;
@@ -791,9 +847,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       e.martial += pop[i] * P[i].martial;
       e.arcane += pop[i] * P[i].arcane;
       e.traffic += pop[i] * traffic[i];
-      if (crystalInitial[i] > 0) {
-        potential[i] = Math.min(MINE_CAPACITY * pop[i], crystalStock[i] / HISTORY_STEP + crystalSupply[i]);
-        e.pot += potential[i];
+      if (isDeposit[i] && crystalInitial[i] > 0) {
+        capacityYr[i] = MINE_CAPACITY * pop[i];
+        potentialYr[i] = Math.min(capacityYr[i], crystalStock[i] / HISTORY_STEP + crystalSupply[i]);
+        e.pot += potentialYr[i];
       }
       agg.set(o, e);
     }
@@ -812,30 +869,58 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const wInd = 0.2 + pw(e.arcane) + pw(e.traffic);
       crystalBook.set(o, { potentialYr: e.pot, needYr, factor, minedYr: 0, dInd: dIndYr * HISTORY_STEP, dMil: dMilYr * HISTORY_STEP, ind: 0, mil: 0, shareMil: wMil / (wMil + wInd), reserveBefore: reserve, reserve, atWar });
     }
+    const minedBy = new Map<number, number[]>();
     for (let i = 0; i < n; i++) {
+      minedYr[i] = 0;
       if (crystalInitial[i] <= 0) continue;
       const o = owner[i];
-      const b = o >= 0 ? crystalBook.get(o) : undefined;
-      const mined = b ? potential[i] * b.factor * HISTORY_STEP : 0;
+      const b = o >= 0 && isDeposit[i] ? crystalBook.get(o) : undefined;
+      const mined = b ? potentialYr[i] * b.factor * HISTORY_STEP : 0;
       crystalStock[i] = Math.max(0, crystalStock[i] + crystalSupply[i] * HISTORY_STEP - mined);
-      minedYr[i] = mined / HISTORY_STEP;
-      if (b) b.minedYr += minedYr[i];
+      ledger.supplied += crystalSupply[i] * HISTORY_STEP;
+      minedTurn[i] = mined;
+      if (b && mined > 0) {
+        b.minedYr += mined / HISTORY_STEP;
+        minedBy.set(o, [...(minedBy.get(o) ?? []), i]);
+      }
     }
     for (const [o, b] of crystalBook) {
-      const pool = b.reserveBefore + b.minedYr * HISTORY_STEP;
+      const minedTot = b.minedYr * HISTORY_STEP;
+      const pool = b.reserveBefore + minedTot;
       const { ind, mil } = allocate(pool, b.dInd, b.dMil, b.shareMil);
       const cap = RESERVE_YEARS * (b.dInd + b.dMil / (b.atWar ? WAR_MULT : 1)) / HISTORY_STEP;
       b.ind = ind;
       b.mil = mil;
-      b.reserve = Math.min(cap, pool - ind - mil);
+      // 備蓄の上限を超えた分は消さない。このターンに掘った分の範囲で、掘らずに鉱床へ残す（採掘量から差し引く）。
+      // それでも超える分（領土を失って上限が下がった、滅んだ国の備蓄を奪った）は、備蓄にそのまま残る
+      const rest = pool - ind - mil;
+      const back = Math.min(minedTot, Math.max(0, rest - cap));
+      if (back > 0 && minedTot > 0) {
+        for (const i of minedBy.get(o) ?? []) {
+          const r = back * (minedTurn[i] / minedTot);
+          crystalStock[i] += r;
+          minedTurn[i] -= r;
+        }
+      }
+      b.minedYr = (minedTot - back) / HISTORY_STEP;
+      b.reserve = rest - back;
       reserveOf.set(o, b.reserve);
+      ledger.mined += minedTot - back;
+      ledger.returned += back;
+      ledger.usedInd += ind;
+      ledger.usedMil += mil;
     }
+    for (let i = 0; i < n; i++) minedYr[i] = minedTurn[i] / HISTORY_STEP;
   };
-  /** 枯渇した鉱床が採掘能力どおりに掘れていた場合の、国の魔導産業の富（反実仮想）。富の尺度で比べるために使う */
+  /**
+   * 枯渇した鉱床が採掘能力どおりに掘れていた場合の、国の魔導産業の富（反実仮想）。富の尺度で比べるために使う。
+   * このターンの採掘前の在庫で計算した「掘れる上限」と採掘能力の差だけを足し、領土・人口・需要・備蓄・配分の比は
+   * このターンの値に固定する。つまり「現在の条件を固定した、枯渇の直接効果」で、その後の戦争・人口・交易への波及は含まない
+   */
   const magiWealthIfNotDepleted = (o: number, dep: number[]) => {
     const b = crystalBook.get(o);
     if (!b) return 0;
-    const extra = dep.reduce((s, i) => s + Math.max(0, MINE_CAPACITY * pop[i] - Math.min(MINE_CAPACITY * pop[i], crystalStock[i] / HISTORY_STEP + crystalSupply[i])), 0);
+    const extra = dep.reduce((s, i) => s + Math.max(0, capacityYr[i] - potentialYr[i]), 0);
     const potIf = b.potentialYr + extra;
     const minedIf = potIf * (potIf > 0 ? Math.min(1, b.needYr / potIf) : 0);
     const { ind } = allocate(b.reserveBefore + minedIf * HISTORY_STEP, b.dInd, b.dMil, b.shareMil);
@@ -861,7 +946,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (pk.declined || pk.w < MAGI_DECLINE_MIN || w > pk.w * MAGI_DECLINE) continue;
       // 衰退の主な原因が領内の鉱床の枯渇であるときだけ記録する。落ち込みのうち枯渇の分を、富の尺度の反実仮想
       // （枯渇した鉱床が採掘能力どおりに掘れていたら魔導産業の富はいくらか）で測る。領土を失った・需要が増えた分は含めない
-      const dep = ownedBy(o).filter((i) => strategic[i].includes('manaCrystal') && crystalStock[i] <= crystalInitial[i] * DEPLETED);
+      const dep = ownedBy(o).filter((i) => isDeposit[i] && crystalStock[i] <= crystalInitial[i] * DEPLETED);
       if (!dep.length) continue;
       const wIf = magiWealthIfNotDepleted(o, dep);
       const loss = Math.max(0, wIf - w);
@@ -875,22 +960,185 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         chain: [
           `${dep.map(regionName).slice(0, 2).join('・')}${dep.length > 2 ? ` ほか ${dep.length - 2} 州` : ''}の魔石鉱山が掘り尽くされ、掘れる量は年々の結晶化量だけになった`,
           `→ 国の備蓄に入る魔石が減り、産業への配分の充足率が ${pct(pk.use)}（${pk.year} 年）から ${pct(use)} に下がった`,
-          `→ 魔導産業の富は ${pk.w.toFixed(2)} から ${w.toFixed(2)} に減った。枯渇がなかった場合の計算値は ${wIf.toFixed(2)} で、減少分 ${drop.toFixed(2)} のうち ${loss.toFixed(2)} が枯渇による`,
+          `→ 魔導産業の富は ${pk.w.toFixed(2)} から ${w.toFixed(2)} に減った。今の領土・人口・需要・備蓄のまま枯渇した鉱山だけが掘れたとすると ${wIf.toFixed(2)} で、その差 ${loss.toFixed(2)} を枯渇の直接効果とみなす（減少分 ${drop.toFixed(2)} のうち）`,
+          '→ この比較は現在の条件を固定した直接効果だけで、枯渇がなかった場合に戦争・人口・交易がどう変わったかは含まない',
           `→ 最盛期には富の ${pct(pk.share)} を魔導産業に頼っていた（依存度）。依存度が高い国ほど、同じ枯渇で富全体が大きく落ちる`,
           '→ 計算上、魔導産業による人口の上乗せ（最大 +30%）も縮む',
         ],
         facts: [
           fact('魔導産業の富', w, `≤ 最盛期 ${pk.w.toFixed(2)} × ${MAGI_DECLINE}`, true),
-          fact('枯渇がなかった場合の魔導産業の富（反実仮想）', wIf),
-          fact('枯渇による富の損失 / 最盛期からの減少', drop > 0 ? loss / drop : 0, '≥ 0.5', true),
+          fact('枯渇した鉱山が採掘能力どおりに掘れた場合の魔導産業の富（反実仮想: このターンの領土・人口・需要・備蓄を固定、採掘前の在庫で計算）', wIf),
+          fact('枯渇の直接効果 / 最盛期からの減少', drop > 0 ? loss / drop : 0, '≥ 0.5', true),
           fact('依存度（最盛期の富に占める魔導産業の割合）', pk.share),
-          fact('枯渇による富の損失 / 枯渇がなかった場合の富', loss / Math.max(1e-9, total + loss)),
+          fact('枯渇の直接効果 / 反実仮想の富の合計', loss / Math.max(1e-9, total + loss)),
           fact('産業への魔石の配分の充足率', use, `最盛期 ${pct(pk.use)}`),
           fact('領内の枯渇した魔石鉱山', dep.length, '≥ 1', true, '州'),
           fact('交易の富', tw),
         ],
       });
     }
+  };
+  /** カードの確率の累積に乱数を当てて 1 枚を引く（「起きない」以外を先に積み、超えたら「起きない」） */
+  const drawCard = (opts: DecisionOption[], u: number): DecisionOption => {
+    const none = opts.find((o) => o.key === 'none')!;
+    const acts = opts.filter((o) => o.key !== 'none');
+    const pAct = acts.reduce((x, o) => x + o.p, 0);
+    if (u > pAct) return none;
+    let x = u;
+    for (const o of acts) {
+      x -= o.p;
+      if (x <= 0) return o;
+    }
+    return acts[acts.length - 1];
+  };
+  const borderName = (k: string) => BORDER_NAME[k] ?? k;
+  /** 戦争の分岐点を立場ごとに見る。facts は計算値、chain はそれを攻撃側・防衛側の思惑の言葉にした解釈 */
+  const warViews = (a: number, b: number, t: number, best: { motives: Motive[]; border: number; kind: string }, groups: ReturnType<typeof groupByCause>,
+    ratio: number, pWin: number, allies: number[], hasRes: Set<ResourceType>, year: number): DecisionView[] => {
+    const tp = P[t];
+    const aProv = ownedBy(a), bProv = ownedBy(b);
+    const sumPop = (xs: number[]) => xs.reduce((x, i) => x + pop[i], 0);
+    const aPop = sumPop(aProv), bPop = sumPop(bProv);
+    const bTraffic = bProv.reduce((x, i) => x + traffic[i], 0);
+    const rank = Array.from(traffic).filter((v) => v > traffic[t]).length + 1;
+    const isCap = capital[b] === t;
+    const nearCap = !isCap && tp.links.some((l) => l.to === capital[b]);
+    const bCrystal = bProv.filter((i) => crystalAvail(i));
+    const tCrystal = crystalAvail(t);
+    // 取った後の国境: t から、攻撃側の領土でない州への境界
+    const outward = tp.links.filter((l) => owner[l.to] !== a);
+    const newMin = outward.length ? Math.min(...outward.map((l) => l.barrier)) : 1;
+    const weakest = outward.length ? outward.reduce((m, l) => (l.barrier < m.barrier ? l : m), outward[0]) : null;
+    const newNeighbors = new Set(outward.map((l) => owner[l.to]).filter((o) => o >= 0 && o !== b));
+    const famineA = aProv.filter((i) => famineUntil[i] > year).length / Math.max(1, aProv.length);
+    const crisisB = crisisUntil[b] >= year;
+
+    // ---- 攻撃側の思惑: 動機（共通因果ごとの代表）を「何を求めているか」の言葉にする
+    const aims = groups.slice(0, 4).map((gr) => {
+      const m = gr.motives[0];
+      return `${MOTIVE_AIM[m.kind](motiveSubject(m))}（${gr.factors[0].name}、圧力 ${gr.weight.toFixed(2)}）`;
+    });
+    const attacker: DecisionView = {
+      title: `${polities[a].name}（攻撃側）の思惑`,
+      facts: [
+        ...groups.slice(0, 4).map((gr) => fact(`${CAUSE_NAME[gr.cause]}の圧力（${gr.factors[0].name}）`, gr.weight)),
+        fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio),
+        fact('勝つ見込み（兵力比² / (1 + 兵力比²)）', pWin),
+        fact('自国の人口 / 相手国の人口', aPop / Math.max(1, bPop)),
+        fact('自国の凶作の州の割合', famineA),
+        fact('相手は王位継承の危機', crisisB ? 1 : 0),
+      ],
+      chain: [
+        `${polities[a].name}が${regionName(t)}に求めているもの: ${aims.join('、')}`,
+        pWin >= 0.75 ? `→ 兵力は約 ${ratio.toFixed(1)} 倍。勝てると踏んでいる（勝つ見込み ${pct(pWin)}）`
+        : pWin >= 0.55 ? `→ 兵力は約 ${ratio.toFixed(1)} 倍。分は良いが、負ける恐れも残る（勝つ見込み ${pct(pWin)}）`
+        : `→ 兵力は約 ${ratio.toFixed(1)} 倍で、勝算は五分に近い（勝つ見込み ${pct(pWin)}）。それでも動機が強ければ賭けに出る`,
+        ...(crisisB ? [`→ ${polities[b].name}は王位継承で割れており、今が好機と見ている`] : []),
+        ...(famineA > 0.3 ? [`→ 国内の ${pct(famineA)} が凶作で、待つ余裕がない`] : []),
+      ],
+    };
+
+    // ---- 防衛側の見方: 失うものと、攻撃側の動機をどう受け取るか
+    const bShare = pop[t] / Math.max(1, bPop);
+    const top = best.motives[0];
+    const read: Record<MotiveKind, string> = {
+      food: `飢えた隣国が穀物を奪いに来る。土地を守れば、${polities[a].name}は他所を探すしかない`,
+      nomad: '草原から騎馬が略奪に来る。追い返しても、干ばつが続けばまた来る',
+      resource: `${motiveSubject(top) ?? '資源'}の産地を狙われている。交易で譲るか、守り抜くかの選択になる`,
+      rivermouth: '河口を奪われれば、流域の産物の出口を握られる',
+      basin: '同じ川の流域を一つにまとめたい相手の野心の的になっている',
+      sea: '海への出口を求める相手にとって、この港は代わりがない。簡単にはあきらめない',
+      trade: '要衝の通行税を狙われている。失えば富と、それで養う兵を失う',
+      security: `${polities[a].name}は先制攻撃を「守り」と称するだろう。こちらから見れば侵略`,
+      sanctuary: '聖地を奪いに来る。信仰が絡むので、住民も激しく抵抗するだろう',
+      holy: '異教徒討伐の名目で攻めてくる。和解の余地は小さい',
+      irredentism: `住民は${polities[a].name}と同じ民族で、引き留めるのは難しい。住民が呼応するかは計算していない`,
+    };
+    const defender: DecisionView = {
+      title: `${polities[b].name}（防衛側）の見方`,
+      facts: [
+        fact(`${regionName(t)}の人口 / 国の人口`, bShare),
+        fact('首都', isCap ? 1 : 0),
+        fact('首都に隣接', nearCap ? 1 : 0),
+        fact(`${regionName(t)}の交易量 / 国の交易量の合計`, traffic[t] / Math.max(1e-9, bTraffic)),
+        fact('国の掘れる魔石鉱床の州数', bCrystal.length, undefined, undefined, '州'),
+        fact(`${regionName(t)}は掘れる魔石鉱床`, tCrystal ? 1 : 0),
+        fact('加勢する周辺国の数', allies.length),
+        fact('攻撃側の勝つ見込み', pWin),
+      ],
+      chain: [
+        `${polities[b].name}にとって${regionName(t)}は人口の ${pct(bShare)}${isCap ? '、首都そのもの' : nearCap ? '、首都の隣' : ''}`,
+        ...(isCap ? ['→ 落ちれば遷都に追い込まれ、国の存続が危うい'] : nearCap ? ['→ 失えば首都が前線になる'] : []),
+        ...(tCrystal && bCrystal.length === 1 ? ['→ 国で唯一の、掘れる魔石の鉱床。失えば魔石は備蓄と輸入だけになる'] : tCrystal ? [`→ 国の魔石鉱床 ${bCrystal.length} 州のひとつ`] : []),
+        ...(traffic[t] / Math.max(1e-9, bTraffic) > 0.3 ? [`→ 国の交易の ${pct(traffic[t] / Math.max(1e-9, bTraffic))} がここを通る。失えば富が大きく減る`] : []),
+        `→ 相手の狙い（${MOTIVE_INFO[top.kind].name}）の受け取り方: ${read[top.kind]}（解釈）`,
+        allies.length ? `→ ${allies.map((c) => polities[c].name).join('・')}が${polities[a].name}の膨張を警戒して加勢する見込み` : `→ 加勢する国はなく、単独で守る`,
+        pWin >= 0.75 ? '→ 単独で守りきるのは難しい' : pWin >= 0.55 ? '→ 守りきれる可能性もある' : '→ 守りきれる見込みが十分ある',
+      ],
+    };
+
+    // ---- その土地を手にする利点: 資源・交易路・安全保障・人口
+    const resNames = strategic[t].filter((r) => r !== 'manaCrystal' || tCrystal).map((r) => RESOURCE_INFO[r].name);
+    const lacking = strategic[t].filter((r) => (r !== 'manaCrystal' || tCrystal) && !hasRes.has(r)).map((r) => RESOURCE_INFO[r].name);
+    const saltSurplus = salt ? salt.prod[t] - salt.demand[t] : 0;
+    const safer = newMin > best.border + 0.1;
+    const land: DecisionView = {
+      title: `${regionName(t)}を手にする利点`,
+      facts: [
+        fact(`戦略資源の鉱床: ${resNames.length ? resNames.join('・') : 'なし'}`, resNames.length, undefined, undefined, '種'),
+        fact(`そのうち${polities[a].name}の領内で掘れないもの: ${lacking.length ? lacking.join('・') : 'なし'}`, lacking.length, undefined, undefined, '種'),
+        ...(isDeposit[t] ? [fact('魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED} なら掘れる`, tCrystal)] : []),
+        ...(salt ? [fact('塩の余剰（生産 − 州の需要、t/年）', saltSurplus)] : []),
+        fact('交易量（世界最大 = 1）', traffic[t]),
+        fact('交易量の順位', rank),
+        fact('港（沿岸）/ 大河の河口', (tp.coastal ? 1 : 0) + (tp.riverMouth ? 1 : 0), '沿岸 +1・河口 +1'),
+        fact('今の国境の障壁', best.border),
+        fact('取った後の国境の障壁（最も低い所）', newMin, `> 今の障壁 + 0.1 なら守りやすくなる`, safer),
+        fact('取ると新たに接する国の数', newNeighbors.size),
+        fact('人口', pop[t], undefined, undefined, '人'),
+        fact('人口収容力', tp.capacity, undefined, undefined, '人'),
+      ],
+      chain: [
+        resNames.length
+          ? `資源: ${resNames.join('・')}の鉱床がある${lacking.length ? `。うち${lacking.join('・')}は${polities[a].name}の領内では掘れない` : '（どれも自国でも掘れる）'}`
+          : '資源: 戦略資源の鉱床はない',
+        ...(salt && saltSurplus > 0 ? [`資源: 塩を年 ${Math.round(saltSurplus).toLocaleString()} t 余らせている産地`] : []),
+        traffic[t] > 0.3
+          ? `交易路: 通行量は世界で ${rank} 番目。${tp.coastal || tp.riverMouth ? '港を通る船' : '街道を通る隊商'}から通行税・関税が入る`
+          : `交易路: 通行量は多くない（世界で ${rank} 番目）`,
+        ...(tp.riverMouth ? ['交易路: 大河の河口で、流域の産物の出口になる'] : tp.coastal ? ['交易路: 海への出口（港）になる'] : []),
+        safer
+          ? `安全保障: 取れば国境は${weakest ? borderName(weakest.kind) : '—'}の線（障壁 ${newMin.toFixed(2)}）まで下がり、今の国境（${borderName(best.kind)}、障壁 ${best.border.toFixed(2)}）より守りやすい`
+          : `安全保障: 取っても国境の守りやすさは変わらない（最も低い障壁 ${newMin.toFixed(2)}）${newNeighbors.size ? `。新たに ${newNeighbors.size} か国と接する` : ''}`,
+        `人口: ${fmtPop(pop[t])}（収容力 ${fmtPop(tp.capacity)}）の民と税、兵が加わる`,
+      ],
+    };
+    return [attacker, defender, land];
+  };
+  /** 独立の分岐点を立場ごとに見る */
+  const secessionViews = (id: number, core: number, far: number[], ethnic: boolean, d: number | undefined, rp: number): DecisionView[] => {
+    const mine = ownedBy(id);
+    const tot = mine.reduce((x, i) => x + pop[i], 0);
+    const farPop = far.reduce((x, i) => x + pop[i], 0);
+    const dd = Number.isFinite(d) ? d! : Infinity;
+    return [
+      {
+        title: `${regionName(core)}（独立する側）の思惑`,
+        facts: [fact('首都からの距離 / 統治の到達範囲', dd / rp), fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0), fact('州の人口', pop[core], undefined, undefined, '人')],
+        chain: [
+          ethnic ? '言葉も信仰も違う支配者に税と兵を出し続ける理由が薄い' : `首都は ${Number.isFinite(dd) ? Math.round(dd) : '∞'} 日の彼方で、命令も援軍も遅い`,
+          '→ 自分たちで治めた方が得だ、と地方の有力者が考える（解釈）',
+        ],
+      },
+      {
+        title: `${polities[id].name}（中央）の見方`,
+        facts: [fact('独立の候補の州の人口 / 国の人口', farPop / Math.max(1, tot)), fact('独立の候補の州', far.length, undefined, undefined, '州')],
+        chain: [
+          `失いうるのは人口の ${pct(farPop / Math.max(1, tot))}（${far.length} 州）`,
+          '→ 遠すぎて軍を送るのに時間がかかる。引き留められるかは統治の到達範囲（富・道路）次第（解釈）',
+        ],
+      },
+    ];
   };
   /** 統治の到達範囲: 富があれば道路・駅伝・官僚制を維持でき、遠くまで支配できる */
   const reachOf = (id: number, year: number) => reachAt(year) * (1 + 0.6 * smoothstep(0, 3, wealthOf.get(id) ?? 0));
@@ -945,7 +1193,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     for (let i = 0; i < n; i++) {
       if (crystalInitial[i] <= 0) continue;
       const limit = crystalInitial[i] * DEPLETED;
-      if (!(strategic[i].includes('manaCrystal') && stockBefore[i] > limit && crystalStock[i] <= limit)) continue;
+      if (!(isDeposit[i] && stockBefore[i] > limit && crystalStock[i] <= limit)) continue;
       const b = owner[i] >= 0 ? crystalBook.get(owner[i]) : undefined;
       const demandYr = b ? (b.dInd + b.dMil) / HISTORY_STEP : 0;
       record({
@@ -1229,8 +1477,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             if (r === 'iron' && year < IRON_START) continue;
             if (r === 'manaCrystal') {
               const own = myProv.filter((i) => crystalAvail(i)).length;
+              const exhausted = myProv.filter((i) => isDeposit[i] && !crystalAvail(i)).length;
               motives.push({ kind: 'resource', weight: 0.6, facts: [
                 fact('領内の魔石鉱床の州数（枯渇したものを除く）', own, own === 0 ? '= 0' : undefined, own === 0 ? true : undefined),
+                own === 0 && exhausted > 0
+                  ? fact('領内の枯渇した魔石鉱床の州数', exhausted, '≥ 1 かつ掘れる鉱床なし（魔石枯渇に伴う生存圏拡大戦）', true)
+                  : fact('領内の枯渇した魔石鉱床の州数', exhausted),
                 fact('国の魔石の充足率（産業 + 軍事への配分 / 需要）', crystalSufficiency, `< ${CRYSTAL_SHORT} または鉱床なし`, own === 0 || crystalShort),
                 fact('相手の州の魔石鉱床', 1, '= 1', true),
                 fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true),
@@ -1383,7 +1635,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 分岐点: 共通因果ごとに 1 枚（最大 4 枚）+「開戦しない」。確率は開戦確率を共通因果の圧力の比で分ける
       const warOptions: DecisionOption[] = groups.slice(0, 4).map((gr) => ({
         key: `war:${gr.cause}`,
-        title: `${gr.factors[0].name}で${polities[b].name}と開戦`,
+        title: `${MOTIVE_AIM[gr.motives[0].kind](motiveSubject(gr.motives[0]))}: ${polities[b].name}と開戦`,
         factor: gr.factors[0],
         also: gr.factors.slice(1),
         cause: gr.cause,
@@ -1412,13 +1664,17 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         decision: {
           id: `war:${year}:${a}:${b}:${t}`, year, kind: 'war', title: `${polities[a].name}が${polities[b].name}（${regionName(t)}）を攻めるか`,
           polities: [a, b], province: t, p: pStart, importance: ownedShare([a, b]), options: warOptions, facts: decisionFacts,
+          views: warViews(a, b, t, best, groups, ratio, pWin, allies, hasRes, year),
         },
       };
       const chosen = reply ? warOptions.find((o) => o.key === reply.key) : undefined;
-      if (chosen ? chosen.key === 'none' : rollStart > pStart) continue;
-      // 選ばれた共通因果の動機を先頭（主な動機）にする
-      if (chosen?.cause) {
-        const head = groups.find((gr) => gr.cause === chosen.cause)!.motives;
+      // 自動・ランダムのときも、カードに示した確率どおりに 1 枚を引く: 開戦の乱数をカードの確率の累積に当てる
+      // （乱数 ≤ 開戦確率なら開戦で、どの共通因果のカードかは区間で決まる。引く乱数は 1 つなので、起きる・起きないは従来と同じ）
+      const drawn = chosen ?? drawCard(warOptions, rollStart);
+      if (drawn.key === 'none') continue;
+      // 選ばれた（引かれた）共通因果の動機を先頭（主な動機）にする
+      if (drawn.cause) {
+        const head = groups.find((gr) => gr.cause === drawn.cause)!.motives;
         best.motives = [...head, ...best.motives.filter((m) => !head.includes(m))];
       }
 
@@ -1445,7 +1701,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         for (const i of ownedBy(a)) pop[i] *= 0.97;
       }
       pop[t] *= 0.95;
-      const motives = chosen?.cause ? best.motives : best.motives.sort((x, y) => y.weight - x.weight);
+      const motives = best.motives;
       const chain = [
         ...motives[0].chain,
         ...motives.slice(1).map((m) => `（加えて: ${MOTIVE_INFO[m.kind].name}）`),
@@ -1479,7 +1735,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           fact('開戦確率', pStart),
           chosen
             ? fact('開戦の乱数（丸めない値。カードで決めたので使っていない）', rollStart)
-            : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦`, true),
+            : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦。カードの確率を積み上げた区間で、どのカードかが決まる`, true),
+          fact(`${chosen ? '選ばれた' : '乱数で引いた'}カード: ${drawn.title}（共通因果: ${drawn.cause ? CAUSE_NAME[drawn.cause] : '—'}）の確率`, drawn.p),
           fact('攻撃側の勝利確率', pWin),
           fact('勝敗の乱数（丸めない値）', rollWin, `< 勝利確率 ${pWin} で攻撃側の勝利`, win),
         ],
@@ -1491,6 +1748,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           polities[b].fell = year;
           capital[b] = -1;
           // 滅びた国の魔石の備蓄は、首都を落とした国が奪う
+          ledger.captured += reserveOf.get(b) ?? 0;
           reserveOf.set(a, (reserveOf.get(a) ?? 0) + (reserveOf.get(b) ?? 0));
           reserveOf.set(b, 0);
           record(annexed
@@ -1519,7 +1777,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const core = far.reduce((m, i) => (pop[i] > pop[m] ? i : m), far[0]);
         const d = dist.get(core);
         const ethnic = alien(core);
-        const secFactor = FACTOR_BY_ID[ethnic ? 'ethnic-secession' : 'overreach'];
+        const secFactor = FACTOR_BY_ID[ethnic ? 'EXT-ethnic-secession' : 'F03'];
         const secFacts = [
           fact('首都からの距離', Number.isFinite(d) ? d! : Infinity, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
           fact('統治の到達範囲', rp, undefined, undefined, '日'),
@@ -1531,6 +1789,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           decision: {
             id: `sec:${year}:${id}`, year, kind: 'secession', title: `${regionName(core)}が${polities[id].name}から独立するか`,
             polities: [id], province: core, p: SECESSION_P, importance: ownedShare([id]), facts: secFacts,
+            views: secessionViews(id, core, far, ethnic, d, rp),
             options: [
               { key: `sec:${secFactor.cause}`, title: `${regionName(core)}が独立する`, factor: secFactor, also: [], cause: secFactor.cause, p: SECESSION_P, facts: secFacts,
                 chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国は分離元の政体を継承する'] },
@@ -1613,6 +1872,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       crystalMilShare: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.shareMil ?? 0)),
       crystalReserve: Float32Array.from(polities.map((p) => (polities[p.id].fell === null ? reserveOf.get(p.id) ?? 0 : 0))),
       crystalMined: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.minedYr ?? 0)),
+      crystalLedger: { ...ledger, stock: crystalStock.reduce((x, y) => x + y, 0), reserve: [...reserveOf.values()].reduce((x, y) => x + y, 0) },
       magi: magi.slice(),
       population: pop.slice(),
       culture: cultureOf.slice(),

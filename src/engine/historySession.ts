@@ -3,7 +3,7 @@
 // - 分岐点（アクションが起きそうな所）で、手動の対象なら止めてカードを出す。確率がほぼ確実・ほぼ 0 のものは止めずに進む
 // - 選択の履歴（根拠つき）を保存する。同じ大陸で、同じ履歴を再生すれば同じ歴史になる（乱数は年ごとに固定）
 import type { World } from '../types/world';
-import { HISTORY_STEP, HISTORY_YEARS, historyRun, type History, type HistoryYield } from './history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, historyRun, type History, type HistoryYield } from './history';
 import type { Decision, DecisionReply } from './factors';
 import { polityTiers, type PolityTier } from './mapStatus';
 import type { Phase1Spec } from './continentSpec';
@@ -45,11 +45,48 @@ export interface ChoiceRecord {
 }
 
 export interface SessionSave {
+  /** 保存形式の版（2 から歴史エンジン・乱数の版と、分岐の途中の状態を持つ） */
+  version: 2;
+  /** 保存したときの歴史エンジンの版。違う版で再生すると、同じ選択でも違う歴史になりうる */
+  engine: number;
+  /** 保存したときの乱数の使い方の版 */
+  rng: number;
+  phase1: Phase1Spec;
+  /** 最後に終わったターンの年 */
+  year: number;
+  /** 分岐点で止まっていたなら、その id（そのターンの途中で止まっている）。再開するとこのカードの所まで進める */
+  pending: string | null;
+  policy: Policy;
+  choices: ChoiceRecord[];
+}
+
+/** 以前の保存形式（版 1: エンジンの版と分岐の途中の状態がない） */
+interface SessionSaveV1 {
   version: 1;
   phase1: Phase1Spec;
   year: number;
   policy: Policy;
   choices: ChoiceRecord[];
+}
+
+/** 保存したものを読む。版 1 は版 2 に直す（エンジンの版は不明 = 0）。読めない形式なら null */
+export function parseSave(x: unknown): SessionSave | null {
+  const o = x as Partial<SessionSave> | Partial<SessionSaveV1> | null;
+  if (!o || typeof o !== 'object' || !o.phase1 || !Array.isArray(o.choices) || typeof o.year !== 'number') return null;
+  if (o.version === 2) return o as SessionSave;
+  if (o.version === 1) {
+    const v1 = o as SessionSaveV1;
+    return { version: 2, engine: 0, rng: 0, phase1: v1.phase1, year: v1.year, pending: null, policy: v1.policy, choices: v1.choices };
+  }
+  return null;
+}
+
+/** 保存したときと今で、歴史エンジン・乱数の版が違うか（違えば、同じ選択を再生しても同じ歴史になるとは限らない） */
+export function saveMismatch(save: SessionSave): string | null {
+  const diffs: string[] = [];
+  if (save.engine !== HISTORY_ENGINE_VERSION) diffs.push(`歴史エンジン（保存時 ${save.engine || '不明'} → 今 ${HISTORY_ENGINE_VERSION}）`);
+  if (save.rng !== HISTORY_RNG_VERSION) diffs.push(`乱数（保存時 ${save.rng || '不明'} → 今 ${HISTORY_RNG_VERSION}）`);
+  return diffs.length ? `${diffs.join('・')}の版が違うので、同じ選択を再生しても保存時と同じ歴史になるとは限らない` : null;
 }
 
 export type AdvanceLimit = { turns: number } | { untilYear: number } | { untilCard: true; maxYears?: number };
@@ -73,6 +110,8 @@ export class HistorySession {
   private forced = new Map<string, string>();
   /** 再生中は止めない */
   private replaying = false;
+  /** 再開: この id の分岐点では、手動の条件によらず止める（保存時に止まっていたカード） */
+  private stopAt: string | null = null;
   /** random を選んだ分岐点（結果を記録するため） */
   private awaitingResult: ChoiceRecord | null = null;
   private tierCache: { year: number; tiers: Map<number, PolityTier> } | null = null;
@@ -84,10 +123,17 @@ export class HistorySession {
     this.gen = historyRun(world);
   }
 
-  /** 保存した状態から再開する: 選択の履歴を再生して、保存した年まで進める */
+  /** 再開したときに、保存時と版が違っていればその説明 */
+  mismatch: string | null = null;
+
+  /**
+   * 保存した状態から再開する: 選択の履歴を再生して、保存した年まで進める。
+   * 分岐点で止まっていた保存なら、そのターンの途中（同じカード）まで進めて止める
+   */
   static restore(world: World, save: SessionSave): HistorySession {
     const s = new HistorySession(world, save.phase1, save.policy);
-    s.replay(save.choices, save.year);
+    s.mismatch = saveMismatch(save);
+    s.replay(save.choices, save.year, save.pending);
     return s;
   }
 
@@ -98,17 +144,29 @@ export class HistorySession {
     return s;
   }
 
-  private replay(choices: ChoiceRecord[], toYear: number) {
-    for (const c of choices) if (c.result) this.forced.set(c.id, c.result);
+  private replay(choices: ChoiceRecord[], toYear: number, pending: string | null = null) {
+    // result が '' のもの（ランダム）は、再生でも乱数に任せる
+    for (const c of choices) if (c.result !== null) this.forced.set(c.id, c.result);
     this.replaying = true;
     if (toYear >= 0) this.advance({ untilYear: toYear });
+    if (pending) this.stopAt = pending;
     this.replaying = false;
-    // 再生した選択を履歴として持つ（再生で到達した年まで）
-    this.choices.push(...choices.filter((c) => c.year <= this.year));
+    if (pending) {
+      // 止まっていたターンの途中まで: そのターンで先に答えた選択は forced で再生し、保存したカードで止まる
+      this.advance({ untilCard: true, maxYears: HISTORY_STEP });
+      if (this.pending?.id !== pending) this.mismatch = (this.mismatch ? this.mismatch + '。' : '') + '保存したときの分岐点が再現できなかった';
+    }
+    this.stopAt = null;
+    // 再生した選択を履歴として持つ（再生で到達した所まで。止まっていたターンの途中の選択も含む）
+    const reached = this.pending ? this.pending.year : this.year;
+    this.choices.push(...choices.filter((c) => c.year <= reached && (!this.pending || c.id !== this.pending.id)));
   }
 
   save(): SessionSave {
-    return { version: 1, phase1: this.phase1, year: this.year, policy: this.policy, choices: this.choices };
+    return {
+      version: 2, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, phase1: this.phase1, year: this.year,
+      pending: this.pending?.id ?? null, policy: this.policy, choices: this.choices,
+    };
   }
 
   /** この分岐点を手動（カードを出す）にするか */
@@ -166,7 +224,7 @@ export class HistorySession {
         this.reply = forced === '' ? undefined : { key: forced, mode: 'pick' };
         continue;
       }
-      if (!this.replaying && this.shouldAsk(d)) {
+      if (!this.replaying && (d.id === this.stopAt || this.shouldAsk(d))) {
         this.pending = d;
         return 'card';
       }
@@ -200,8 +258,9 @@ export class HistorySession {
     }
     const rec: ChoiceRecord = {
       id: d.id, year: d.year, title: d.title, polities: d.polities,
-      options: d.options.map((o) => ({ key: o.key, title: o.title, factor: o.factor?.name ?? null, p: o.p })),
-      selected: keys, mode, result, facts: d.facts,
+      options: d.options.map((o) => ({ key: o.key, title: o.title, factor: o.factor ? `${o.factor.id} ${o.factor.name}` : null, p: o.p })),
+      // random は、ターンの途中で保存しても再生で乱数に任せるように、すぐ '' にする（結果はターンの終わりに outcome に記録）
+      selected: keys, mode, result: mode === 'random' ? '' : result, facts: d.facts,
     };
     this.choices.push(rec);
     if (mode === 'random') this.awaitingResult = rec;

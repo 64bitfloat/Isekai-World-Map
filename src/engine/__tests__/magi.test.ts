@@ -64,8 +64,8 @@ describe('魔石の産業利用', () => {
       expect(e.chain.join('')).toContain('魔石鉱山が掘り尽くされ');
       // 富の尺度の反実仮想: 枯渇がなかった場合の魔導産業の富との差が、最盛期からの減少の半分以上
       const f = (l: string) => e.facts!.find((x) => x.label.startsWith(l))!.value;
-      expect(f('枯渇による富の損失 / 最盛期からの減少')).toBeGreaterThanOrEqual(0.5);
-      expect(f('枯渇がなかった場合の魔導産業の富')).toBeGreaterThan(now.magiWealth[id]);
+      expect(f('枯渇の直接効果 / 最盛期からの減少')).toBeGreaterThanOrEqual(0.5);
+      expect(f('枯渇した鉱山が採掘能力どおりに掘れた場合の魔導産業の富')).toBeGreaterThan(now.magiWealth[id]);
       expect(f('依存度')).toBeGreaterThan(0);
     }
   });

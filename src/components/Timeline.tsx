@@ -4,7 +4,7 @@ import { Pause, Play, Settings2 } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
 import { BLANK_INFO, blankCounts, polityTiers, TIER_NAME, type BlankKind, type PolityTier } from '../engine/mapStatus';
-import type { SessionSave } from '../engine/historySession';
+import { parseSave } from '../engine/historySession';
 
 export function eraName(year: number): string {
   return year < 1000 ? '青銅器時代' : year < 1500 ? '青銅器・鉄器の移行期' : year < 2400 ? '鉄器時代' : '中世後期';
@@ -143,7 +143,6 @@ function Phase2Controls({ viewYear }: { viewYear: number }) {
   const session = useWorldStore((s) => s.session)!;
   useWorldStore((s) => s.sessionRev);
   const busy = useWorldStore((s) => s.busy);
-  const last = useWorldStore((s) => s.lastAdvance);
   const advance = useWorldStore((s) => s.advanceHistory);
   const restart = useWorldStore((s) => s.restartHistory);
   const setPolicy = useWorldStore((s) => s.setPolicy);
@@ -164,8 +163,8 @@ function Phase2Controls({ viewYear }: { viewYear: number }) {
   const importSave = (f: File) => {
     f.text().then((t) => {
       try {
-        const save = JSON.parse(t) as SessionSave;
-        if (save.version !== 1 || !save.phase1) throw new Error('形式が違います');
+        const save = parseSave(JSON.parse(t));
+        if (!save) throw new Error('形式が違います');
         loadSave(save);
       } catch (e) {
         window.alert(`保存ファイルを読み込めませんでした: ${(e as Error).message}`);
@@ -182,9 +181,10 @@ function Phase2Controls({ viewYear }: { viewYear: number }) {
         <button type="button" disabled={dis} className={btn} onClick={() => advance({ untilYear: HISTORY_YEARS })} title="手動の分岐点では止まります">3000 年まで</button>
         <span className="text-slate-500">
           計算済み {Math.max(0, session.year)} 年{session.done ? '（完了）' : ''}
-          {last === 'card' && session.pending ? ' ・ 分岐点で停止中' : ''}
+          {session.pending ? ' ・ 分岐点で停止中' : ''}
           {session.choices.length ? ` ・ 選択 ${session.choices.length} 回` : ''}
         </span>
+        {session.mismatch && <span className="w-full text-amber-300">注意: {session.mismatch}</span>}
         <button type="button" className={`${btn} ml-auto flex items-center gap-1`} onClick={() => setOpen(!open)}>
           <Settings2 className="h-3 w-3" /> 自動と手動・保存
         </button>
