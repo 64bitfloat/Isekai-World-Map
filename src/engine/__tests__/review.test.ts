@@ -437,21 +437,29 @@ import { manaSourceParts } from '../mana';
 import { BoundaryType } from '../../types/world';
 
 describe('§5 沈み込む側・上盤・大陸衝突を境界の対ごとに決め、地形・鉱床・マナで共有する', () => {
-  it.each(REVIEW_SEEDS)('seed=%s: 境界の対で役割が対応し、符号付き距離は上盤側が正', (seed) => {
+  it.each(REVIEW_SEEDS)('seed=%s: 境界の両側で種別と役割が全対で対応し、沈み込む側はプレート対ごとに 1 つ', (seed) => {
     const w = reviewWorld(seed);
     const b = w.boundary;
-    let pairs = 0, consistent = 0;
+    let mutual = 0;
     for (let i = 0; i < b.type.length; i++) {
       if (b.otherCell[i] >= 0) expect(w.plateId[b.otherCell[i]]).toBe(b.otherPlate[i]); // 三重点でも相手のセルとプレートは同じ対
-      if (b.type[i] !== BoundaryType.Convergent || b.role[i] === 0) continue;
+      if (b.type[i] === 0) continue;
       const oc = b.otherCell[i];
-      if (b.type[oc] !== BoundaryType.Convergent || b.otherPlate[oc] !== w.plateId[i]) continue;
-      pairs++;
-      const r = b.role[i], ro = b.role[oc];
-      if ((r === ConvergentRole.Overriding && ro === ConvergentRole.Subducting) || (r === ConvergentRole.Subducting && ro === ConvergentRole.Overriding) || (r === ConvergentRole.Collision && ro === ConvergentRole.Collision)) consistent++;
+      // 同じ境界辺（互いを相手に選んだ組）は、種別・役割が両側で必ず対応する
+      if (b.otherCell[oc] === i) {
+        mutual++;
+        expect(b.type[oc]).toBe(b.type[i]);
+        expect(b.pairIndex[oc]).toBe(b.pairIndex[i]);
+        const r = b.role[i], ro = b.role[oc];
+        if (r === ConvergentRole.Overriding) expect(ro).toBe(ConvergentRole.Subducting);
+        if (r === ConvergentRole.Subducting) expect(ro).toBe(ConvergentRole.Overriding);
+        if (r === ConvergentRole.Collision) expect(ro).toBe(ConvergentRole.Collision);
+      }
+      // 沈み込む側はプレート対のレコードで決まり、同じ対のどの区間でも同じプレート
+      if (b.role[i] === ConvergentRole.Subducting) expect(w.plateId[i]).toBe(b.pairs[b.pairIndex[i]].subducting);
+      if (b.role[i] === ConvergentRole.Overriding) expect(w.plateId[i]).not.toBe(b.pairs[b.pairIndex[i]].subducting);
     }
-    expect(pairs).toBeGreaterThan(20);
-    expect(consistent / pairs).toBeGreaterThan(0.9);
+    expect(mutual).toBeGreaterThan(100);
     for (let i = 0; i < b.type.length; i++) {
       const r = b.nearest[i] >= 0 ? b.role[b.nearest[i]] : 0;
       if (r === ConvergentRole.Overriding) expect(b.signedKm[i]).toBeGreaterThanOrEqual(0);

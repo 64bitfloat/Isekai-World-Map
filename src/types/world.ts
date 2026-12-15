@@ -80,6 +80,22 @@ export interface BoundaryField {
   role: Int8Array;
   /** 最寄りの収束境界からの符号付き距離 [km]（上盤側 +、沈み込む側 −、それ以外 0） */
   signedKm: Float32Array;
+  /** プレート対ごとのレコード（両側で共有） */
+  pairs: BoundaryPair[];
+  /** 境界セルが属するプレート対（pairs の添字、非境界は -1） */
+  pairIndex: Int16Array;
+}
+
+export interface BoundaryPair {
+  /** プレート ID（a < b） */
+  a: number;
+  b: number;
+  cells: number;
+  convergentCells: number;
+  /** この対で沈み込むプレート（両側で共有）。大陸衝突の辺では沈み込まない */
+  subducting: number;
+  /** 収束境界沿いが両側とも大陸地殻主体 */
+  collision: boolean;
 }
 
 export interface HypsometryStats {

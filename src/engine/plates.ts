@@ -3,7 +3,7 @@
 //  - 各プレートにオイラー極と角速度 → 剛体回転速度 v = ω × p
 //  - 相対運動から 発散 / 収束 / トランスフォーム を分類
 //  - ディープタイム: 逆写像による剛体回転移流（衝突 → 造山、空隙 → 新生海洋地殻）
-import { BoundaryType, type BoundaryField, type Plate, type Vec3 } from '../types/world';
+import { type BoundaryPair, BoundaryType, type BoundaryField, type Plate, type Vec3 } from '../types/world';
 import { Noise3D } from './noise';
 import { Rng } from './random';
 import { EARTH_RADIUS_KM, SphereGrid } from './sphere';
@@ -307,21 +307,33 @@ export function computeBoundaries(
     }
   }
 
-  // 境界沿いに平滑化（同一プレートの境界セル2リング平均）してから分類
+  // 境界沿いに平滑化（同じ相手プレートとの境界セルの近傍平均）してから分類
+  const smConv = new Float32Array(N);
+  const smShear = new Float32Array(N);
   for (let i = 0; i < N; i++) {
     if (!isBoundary[i]) continue;
     let c = rawConv[i], s = rawShear[i], w = 1;
     const k = grid.neighbors8(i, nb);
     for (let n = 0; n < k; n++) {
       const j = nb[n];
-      if (isBoundary[j] && plateId[j] === plateId[i]) {
+      if (isBoundary[j] && plateId[j] === plateId[i] && otherPlate[j] === otherPlate[i]) {
         c += rawConv[j];
         s += rawShear[j];
         w++;
       }
     }
-    c /= w;
-    s /= w;
+    smConv[i] = c / w;
+    smShear[i] = s / w;
+  }
+  // 境界の両側で同じ判定にする: 互いを相手に選んだセルの組（同じ境界辺）は、両側の平滑値の平均で分類する
+  for (let i = 0; i < N; i++) {
+    if (!isBoundary[i]) continue;
+    const oc = otherCell[i];
+    let c = smConv[i], s = smShear[i];
+    if (oc >= 0 && otherCell[oc] === i) {
+      c = (smConv[i] + smConv[oc]) / 2;
+      s = (smShear[i] + smShear[oc]) / 2;
+    }
     const mag = Math.hypot(c, s) || 1e-12;
     let t: BoundaryType;
     if (c > 0.38 * mag) t = BoundaryType.Convergent;
@@ -357,9 +369,27 @@ export function computeBoundaries(
   }
   for (let i = 0; i < N; i++) if (!isFinite(distanceKm[i])) distanceKm[i] = 1e5;
 
+  // プレート対ごとのレコード
+  const pairKey = new Map<number, number>();
+  const pairs: BoundaryPair[] = [];
+  const pairIndex = new Int16Array(N).fill(-1);
+  for (let i = 0; i < N; i++) {
+    if (!isBoundary[i]) continue;
+    const a = Math.min(plateId[i], otherPlate[i]), b = Math.max(plateId[i], otherPlate[i]);
+    const key = a * 4096 + b;
+    let k = pairKey.get(key);
+    if (k === undefined) {
+      k = pairs.length;
+      pairKey.set(key, k);
+      pairs.push({ a, b, cells: 0, convergentCells: 0, subducting: -1, collision: false });
+    }
+    pairIndex[i] = k;
+    pairs[k].cells++;
+    if (type[i] === BoundaryType.Convergent) pairs[k].convergentCells++;
+  }
   return {
     type, convergence, otherPlate, otherCell, nearest, distanceKm,
-    role: new Int8Array(N), signedKm: new Float32Array(N),
+    role: new Int8Array(N), signedKm: new Float32Array(N), pairs, pairIndex,
   };
 }
 
@@ -482,26 +512,38 @@ export const ConvergentRole = {
 export const CONTINENTAL_CRUST = 0.45;
 
 /**
- * 収束境界の対ごとに、沈み込む側・上盤・大陸衝突を決め、各セルに「最寄り境界からの符号付き距離」
- * （上盤側 +、沈み込む側 −）を与える。地形・鉱床・マナはすべてこの結果を共有する。
- *  - 大陸 × 大陸: 衝突（どちらも沈み込まない）
- *  - 大陸 × 海洋: 海洋側が沈み込み、大陸側が上盤
- *  - 海洋 × 海洋: 密度の大きい（古く冷たい）側が沈み込む
+ * プレート対ごとに沈み込む側を 1 つに決め、境界の両側で共有する。各セルに役割と
+ * 「最寄り境界からの符号付き距離」（上盤側 +、沈み込む側 −）を与える。地形・鉱床・マナはすべてこれを使う。
+ *  - 対の沈み込む側: 収束境界沿いの大陸地殻の割合が小さい側（差が 0.1 未満なら密度の大きい＝古く冷たい側）
+ *  - 大陸衝突: 境界辺の両側がともに大陸地殻（その辺ではどちらも沈み込まない）
  */
 export function assignSubductionRoles(b: BoundaryField, plates: Plate[], plateId: Int16Array, crust: Float32Array): void {
   const N = plateId.length;
+  const contSum = b.pairs.map(() => [0, 0]);
+  const cnt = b.pairs.map(() => [0, 0]);
+  for (let i = 0; i < N; i++) {
+    const k = b.pairIndex[i];
+    if (k < 0 || b.type[i] !== BoundaryType.Convergent) continue;
+    const side = plateId[i] === b.pairs[k].a ? 0 : 1;
+    contSum[k][side] += crust[i] > CONTINENTAL_CRUST ? 1 : 0;
+    cnt[k][side]++;
+  }
+  for (let k = 0; k < b.pairs.length; k++) {
+    const P = b.pairs[k];
+    const fa = cnt[k][0] ? contSum[k][0] / cnt[k][0] : 0;
+    const fb = cnt[k][1] ? contSum[k][1] / cnt[k][1] : 0;
+    P.collision = fa > 0.5 && fb > 0.5;
+    if (Math.abs(fa - fb) >= 0.1) P.subducting = fa < fb ? P.a : P.b;
+    else P.subducting = plates[P.a].density >= plates[P.b].density ? P.a : P.b;
+  }
   b.role.fill(0);
   for (let i = 0; i < N; i++) {
     if (b.type[i] !== BoundaryType.Convergent) continue;
     const oc = b.otherCell[i];
-    const op = b.otherPlate[i];
-    if (oc < 0 || op < 0) continue;
-    const selfCont = crust[i] > CONTINENTAL_CRUST;
-    const otherCont = crust[oc] > CONTINENTAL_CRUST;
-    if (selfCont && otherCont) b.role[i] = ConvergentRole.Collision;
-    else if (selfCont) b.role[i] = ConvergentRole.Overriding;
-    else if (otherCont) b.role[i] = ConvergentRole.Subducting;
-    else b.role[i] = plates[plateId[i]].density < plates[op].density ? ConvergentRole.Overriding : ConvergentRole.Subducting;
+    const k = b.pairIndex[i];
+    if (oc < 0 || k < 0) continue;
+    if (crust[i] > CONTINENTAL_CRUST && crust[oc] > CONTINENTAL_CRUST) b.role[i] = ConvergentRole.Collision;
+    else b.role[i] = plateId[i] === b.pairs[k].subducting ? ConvergentRole.Subducting : ConvergentRole.Overriding;
   }
   for (let i = 0; i < N; i++) {
     const src = b.nearest[i];

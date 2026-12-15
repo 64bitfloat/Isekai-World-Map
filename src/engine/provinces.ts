@@ -121,22 +121,31 @@ export function buildProvinces(world: World): ProvinceMap {
   const nb = new Int32Array(8);
   const isHab = new Uint8Array(N);
   for (const i of habitable) isHab[i] = 1;
-  while (heap.size > 0) {
-    const c = heap.pop();
-    if (done[c]) continue;
-    done[c] = 1;
-    const d = dist[c];
-    const n = g.neighbors8(c, nb);
-    for (let k = 0; k < n; k++) {
-      const j = nb[k];
-      if (!isHab[j]) continue;
-      const nd = d + (cellCost[c] + cellCost[j]) / 2;
-      if (nd < dist[j]) {
-        dist[j] = nd;
-        cellProvince[j] = cellProvince[c];
-        heap.push(nd, j);
+  // 核の近くでも湖などで隔てられて届かなかったセルは、新しい核にして広げ直す（州に属さない陸を残さない）
+  for (;;) {
+    while (heap.size > 0) {
+      const c = heap.pop();
+      if (done[c]) continue;
+      done[c] = 1;
+      const d = dist[c];
+      const n = g.neighbors8(c, nb);
+      for (let k = 0; k < n; k++) {
+        const j = nb[k];
+        if (!isHab[j]) continue;
+        const nd = d + (cellCost[c] + cellCost[j]) / 2;
+        if (nd < dist[j]) {
+          dist[j] = nd;
+          cellProvince[j] = cellProvince[c];
+          heap.push(nd, j);
+        }
       }
     }
+    const orphan = order.find((i) => cellProvince[i] < 0);
+    if (orphan === undefined) break;
+    cellProvince[orphan] = seeds.length;
+    seeds.push(orphan);
+    dist[orphan] = 0;
+    heap.push(0, orphan);
   }
 
   // ---- 集約
