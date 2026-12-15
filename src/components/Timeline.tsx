@@ -72,6 +72,8 @@ function WorldBar() {
   const loadSave = useWorldStore((s) => s.loadSave);
   const saveStatus = useWorldStore((s) => s.saveStatus);
   const saved = useMemo(() => (world ? loadSessionSave(world) : null), [world, saveStatus]);
+  const terrainVersion = useWorldStore((s) => s.params.terrainVersion ?? 1);
+  const setParams = useWorldStore((s) => s.setParams);
   const [seedText, setSeedText] = useState(seed);
   useEffect(() => setSeedText(seed), [seed]);
   return (
@@ -117,6 +119,21 @@ function WorldBar() {
           <Hourglass className="h-3.5 w-3.5" /> +5,000万年
           {world && <span className="font-mono text-[10px] text-slate-400">（{world.ageMyr} Myr）</span>}
         </button>
+        <label className="flex items-center gap-1 text-[11px] text-slate-400" title="地形の生成の版。同じシードでも版が違えば別の大陸になる（前の版の大陸を作り直すときは旧を選ぶ）">
+          地形
+          <select
+            value={terrainVersion}
+            disabled={!!busy}
+            onChange={(e) => {
+              setParams({ terrainVersion: Number(e.target.value) as 1 | 2 });
+              generate(seedText.trim() || seed);
+            }}
+            className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-100 outline-none focus:border-sky-500"
+          >
+            <option value={2}>新（大陸核）</option>
+            <option value={1}>旧（プレート）</option>
+          </select>
+        </label>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {saved && (
             <button type="button" disabled={!world || !!busy} onClick={() => startPhase2(true)} className={BTN_ACCENT}>
@@ -168,7 +185,7 @@ function HistoryBar() {
     return () => clearInterval(id);
   }, [playing, setYear]);
 
-  const ticks = useMemo(() => history.events.filter((e) => e.kind === 'war' || e.kind === 'secession' || e.kind === 'fall' || e.kind === 'annex'), [history]);
+  const ticks = useMemo(() => history.events.filter((e) => e.kind === 'war' || e.kind === 'secession' || e.kind === 'fall' || e.kind === 'annex' || e.kind === 'civilwar' || e.kind === 'collapse'), [history]);
   if (!session) return null;
 
   const latest = maxYear;

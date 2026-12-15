@@ -25,6 +25,11 @@ export interface WorldParams {
   manaOutput: number;
   /** 主要プレート枚数（5〜14）。小プレート2〜3枚は自動追加 */
   plateCount: number;
+  /**
+   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は最新、
+   * この項目のない古い保存は 1 として読む（同じシードで同じ大陸図を作り直せるように）
+   */
+  terrainVersion: 1 | 2;
 }
 
 export const DEFAULT_PARAMS: WorldParams = {
@@ -34,6 +39,7 @@ export const DEFAULT_PARAMS: WorldParams = {
   moisture: 1.0,
   manaOutput: 1.0,
   plateCount: 9,
+  terrainVersion: 2,
 };
 
 export const BoundaryType = {

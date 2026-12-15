@@ -7,6 +7,7 @@ import { getGrid } from '../engine/sphere';
 import { Koppen, type World } from '../types/world';
 import { useMemo } from 'react';
 import { SectionTitle } from './ui';
+import { MOUNTAIN_M, terrainStats } from '../engine/terrainStats';
 
 interface SliderProps {
   label: string;
@@ -168,8 +169,42 @@ export function PlanetStats() {
             </span>
           </div>
         </section>
+      <TerrainBias world={world} />
       <ClimateStats world={world} />
     </>
+  );
+}
+
+/** 山がどこにあるか: 海岸からの距離ごとの平均標高と山地の割合（地形モデルの比較用） */
+function TerrainBias({ world }: { world: World }) {
+  const t = useMemo(() => terrainStats(world), [world]);
+  const maxE = Math.max(1, ...t.bins.map((b) => b.meanElevation));
+  const km = (v: number) => (Number.isFinite(v) ? v.toLocaleString() : '');
+  return (
+    <section className="space-y-2">
+      <SectionTitle>山の配置</SectionTitle>
+      <div className="text-[10px] text-slate-500">海岸からの距離ごとの平均標高（棒）と、標高 {MOUNTAIN_M.toLocaleString()} m 以上の山地の割合</div>
+      {t.bins.map((b) => (
+        <div key={b.from} className="flex items-center gap-2 text-[11px]">
+          <span className="w-20 shrink-0 text-slate-400">{Number.isFinite(b.to) ? `${km(b.from)}–${km(b.to)}` : `${km(b.from)}+`} km</span>
+          <div className="h-2 flex-1 overflow-hidden rounded bg-slate-800">
+            <div className="h-full bg-amber-600" style={{ width: `${(b.meanElevation / maxE) * 100}%` }} />
+          </div>
+          <span className="w-12 text-right font-mono text-slate-300">{Math.round(b.meanElevation)} m</span>
+          <span className="w-9 text-right font-mono text-slate-400">{fmtPct(b.mountainShare)}</span>
+        </div>
+      ))}
+      <div className="grid grid-cols-2 gap-1 pt-1 font-mono text-[11px] text-slate-400">
+        <span>海岸 400 km 内の山地</span>
+        <span className="text-right text-slate-200">{fmtPct(t.mountainsNearCoast)}</span>
+        <span>内陸 / 海岸の標高</span>
+        <span className="text-right text-slate-200">{t.interiorToCoastRatio.toFixed(2)}</span>
+        <span>複数プレートの大陸</span>
+        <span className="text-right text-slate-200">{fmtPct(t.multiPlateContinents)}（{t.continents}）</span>
+        <span>地形の版</span>
+        <span className="text-right text-slate-200">{(world.params.terrainVersion ?? 1) === 2 ? '新（大陸核）' : '旧（プレート）'}</span>
+      </div>
+    </section>
   );
 }
 

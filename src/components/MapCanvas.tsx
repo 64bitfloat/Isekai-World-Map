@@ -821,7 +821,8 @@ export function MapCanvas() {
           if (layerRef.current === 'political' && hist && hist.world === worldRef.current) {
             const prov = hist.map.cellProvince[cgy * grid.W + cgx];
             const o = prov >= 0 ? snapshotAt(hist, yearRef.current).owner[prov] : -1;
-            selectPolity(o >= 0 ? o : null);
+            // ポップアップは押した点の近くに出す（視線を地図から大きく動かさない）
+            selectPolity(o >= 0 ? o : null, { x: e.clientX - r.left, y: e.clientY - r.top });
             if (o >= 0) {
               select({ gx: cgx, gy: cgy });
               return;

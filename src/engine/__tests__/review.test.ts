@@ -7,9 +7,10 @@ import { getGrid } from '../sphere';
 
 export const REVIEW_SEEDS = ['isekai', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const cache = new Map<string, World>();
-export function reviewWorld(seed: string): World {
-  let w = cache.get(seed);
-  if (!w) cache.set(seed, (w = generateWorld({ seed })));
+export function reviewWorld(seed: string, terrainVersion?: 1 | 2): World {
+  const key = terrainVersion ? `${seed}|t${terrainVersion}` : seed;
+  let w = cache.get(key);
+  if (!w) cache.set(key, (w = generateWorld(terrainVersion ? { seed, terrainVersion } : { seed })));
   return w;
 }
 
@@ -139,8 +140,9 @@ describe('§2 乾燥限界は降水の季節配分で補正し、緯度で決め
     expect(aridityThreshold(1.25, 0.5)).toBeCloseTo(165, 6);
   });
 
+  // レビュー時の大陸図（地形モデル 1）の特定のセルの事例なので、その版で作る
   it('レビューの事例（seed e, セル 27136: 南緯 59.8 度・年降水 約 110 mm）は偏りなしなら BS', () => {
-    const w = reviewWorld('e');
+    const w = reviewWorld('e', 1);
     const c = w.climate;
     const i = 27136;
     expect(rainRegime(c.summerFrac[i]).offset).toBe(140);
@@ -299,8 +301,9 @@ describe('§8 河口争奪・商業共和国は「海に注ぐ河口」と上流
     expect(twoBasins).toBeGreaterThan(0);
   });
 
+  // 「州都と別の水系に水を出す州がある」はレビュー時の大陸図（地形モデル 1）の事例なので、その版で作る
   it.each(REVIEW_SEEDS)('seed=%s: 州内のすべてのセルの水の行き先が集約され、州都以外の経路も見落とさない', (seed) => {
-    const w = reviewWorld(seed);
+    const w = reviewWorld(seed, 1);
     const map = buildProvinces(w);
     const hyd = w.hydrology;
     let extra = 0;

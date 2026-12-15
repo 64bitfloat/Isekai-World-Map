@@ -40,6 +40,8 @@ interface WorldState {
   year: number;
   /** 国家タブで選択中の国 */
   polity: number | null;
+  /** 国のポップアップを出す位置（地図の中の画面座標。地図で国を押した点）。null なら地図の左上 */
+  popupAt: { x: number; y: number } | null;
   /** 政治レイヤーに交易路を重ねる */
   showTrade: boolean;
   setShowTrade: (v: boolean) => void;
@@ -60,7 +62,8 @@ interface WorldState {
   /** 保存ファイル（JSON）から、大陸図と歴史の進行を読み込む */
   loadSave: (save: SessionSave) => void;
   setYear: (y: number) => void;
-  selectPolity: (id: number | null) => void;
+  /** 国を選ぶ。at を渡すと、その点の近くにポップアップを出す（省くと左上） */
+  selectPolity: (id: number | null, at?: { x: number; y: number } | null) => void;
   setParams: (p: Partial<WorldParams>) => void;
   generate: (seed?: string) => void;
   recalibrate: () => void;
@@ -152,6 +155,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   history: null,
   year: 0,
   polity: null,
+  popupAt: null,
   showTrade: true,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
@@ -307,7 +311,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
 
   setYear: (year) => set({ year }),
-  selectPolity: (polity) => set({ polity }),
+  selectPolity: (polity, at = null) => set({ polity, popupAt: polity === null ? null : at }),
 
   setParams: (p) => set({ params: { ...get().params, ...p } }),
 

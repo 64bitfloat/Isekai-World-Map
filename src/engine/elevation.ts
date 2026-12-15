@@ -8,7 +8,19 @@
 //  1500m 以上が 1 割以下）になるよう陸地高度の分位点から自動キャリブレーションする。
 import { BoundaryType, type BoundaryField, type HypsometryStats, type Plate } from '../types/world';
 import { Noise3D } from './noise';
+import type { Rng } from './random';
 import { SphereGrid, smoothstep, sphereBlur } from './sphere';
+
+/**
+ * 地形の生成バージョン。既存のシードの大陸図を変えないように、モデルを変えたら番号を上げて選べるようにする。
+ *  1: 大陸地殻を大陸プレートに結び付ける。収束境界では大陸を境界まで張り出させる（山が海岸に集まりやすい）
+ *  2: 大陸核（クラトン）をプレートと独立に置き、プレートの種類は弱い偏りとしてだけ効かせる。
+ *     大陸が複数のプレートにまたがれるので、大陸の内側にも衝突帯や地溝ができる
+ */
+export type TerrainVersion = 1 | 2;
+export const LATEST_TERRAIN_VERSION: TerrainVersion = 2;
+/** v2: 大陸地殻の面積の目標（海洋面積 7 割の既定で、陸が 3 割前後になる大きさ） */
+const V2_CRUST_SHARE = 0.36;
 
 export const MAX_ELEVATION = 8848;
 /** 最深部（地球のチャレンジャー海淵 ≈ 10,935 m） */
@@ -104,7 +116,13 @@ export function initCrustAndBase(
   plateId: Int16Array,
   b: BoundaryField,
   noise: Noise3D,
+  version: TerrainVersion = 1,
+  rng?: Rng,
 ): { crust: Float32Array; baseHeight: Float32Array } {
+  if (version === 2) {
+    if (!rng) throw new Error('地形モデル 2 には乱数が必要');
+    return initCrustAndBaseV2(grid, plates, plateId, noise, rng);
+  }
   const N = grid.N;
   const raw = new Float32Array(N);
   for (let i = 0; i < N; i++) {
@@ -134,6 +152,80 @@ export function initCrustAndBase(
   return { crust, baseHeight };
 }
 
+/**
+ * 地形モデル 2: 大陸核（クラトン）を球面上に独立に置き、その広がりを大陸地殻とする。
+ * プレートの種類（大陸・海洋）は ±0.1 の偏りとしてだけ効かせるので、大陸は複数のプレートにまたがれる。
+ * 大陸地殻の量は面積の分位点で決める（核の数や大きさが変わっても、陸の広さが大きくぶれないように）
+ */
+function initCrustAndBaseV2(
+  grid: SphereGrid,
+  plates: Plate[],
+  plateId: Int16Array,
+  noise: Noise3D,
+  rng: Rng,
+): { crust: Float32Array; baseHeight: Float32Array } {
+  const N = grid.N;
+  const K = rng.int(4, 7);
+  const cores: { c: [number, number, number]; r: number; w: number }[] = [];
+  for (let k = 0; k < K; k++) {
+    // 核の中心は緯度 60 度まで（極の上に大陸核が乗ると、氷床で高地が地球型の分布より大きく増える）
+    let c = rng.unitVector();
+    for (let t = 0; t < 8 && Math.abs(c[2]) > 0.87; t++) c = rng.unitVector();
+    cores.push({ c, r: rng.range(0.3, 0.62), w: rng.range(0.85, 1.15) });
+  }
+  const raw = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
+    // 核の輪郭をノイズで歪める（丸い大陸にならないように）
+    const wx = x + 0.28 * noise.fbm(x * 1.6 + 13.1, y * 1.6, z * 1.6, 4);
+    const wy = y + 0.28 * noise.fbm(x * 1.6, y * 1.6 + 21.7, z * 1.6, 4);
+    const wz = z + 0.28 * noise.fbm(x * 1.6, y * 1.6, z * 1.6 + 35.3, 4);
+    const l = Math.hypot(wx, wy, wz);
+    let best = -1;
+    for (const k of cores) {
+      const dot = (wx * k.c[0] + wy * k.c[1] + wz * k.c[2]) / l;
+      const ang = Math.acos(Math.max(-1, Math.min(1, dot)));
+      best = Math.max(best, k.w * (1 - ang / k.r));
+    }
+    const bias = plates[plateId[i]].isOceanic ? -0.1 : 0.1;
+    raw[i] = best + 0.45 * noise.fbm(x * 1.25 + 5.1, y * 1.25 - 3.7, z * 1.25 + 1.9, 5) + bias;
+  }
+  // 面積の分位点で、大陸地殻の量を目標に合わせる
+  const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => raw[b] - raw[a]);
+  let acc = 0, q = raw[order[0]];
+  for (const i of order) {
+    acc += grid.area[i];
+    if (acc >= V2_CRUST_SHARE) {
+      q = raw[i];
+      break;
+    }
+  }
+  const sharp = new Float32Array(N);
+  for (let i = 0; i < N; i++) sharp[i] = smoothstep(q - 0.12, q + 0.12, raw[i]);
+  const crust = sphereBlur(sharp, grid, 1, 2);
+  // プレートの種類は、乗っている地殻で決め直す（説明と描画用。密度は変えない）
+  const sum = new Float64Array(plates.length), cnt = new Float64Array(plates.length);
+  for (let i = 0; i < N; i++) {
+    sum[plateId[i]] += crust[i] * grid.area[i];
+    cnt[plateId[i]] += grid.area[i];
+  }
+  // 地殻の 3 割以上が大陸地殻のプレートを大陸プレートとする（大陸が複数のプレートにまたがるので、少なくとも 2 枚）
+  const share = plates.map((p) => (cnt[p.id] > 0 ? sum[p.id] / cnt[p.id] : 0));
+  const top2 = plates.map((p) => p.id).sort((a, b) => share[b] - share[a]).slice(0, 2);
+  for (const p of plates) p.isOceanic = !(share[p.id] >= 0.3 || top2.includes(p.id));
+  // 基盤の高さは v1 と同じ式。内陸の山地は、大陸の内側を通るプレート境界（衝突帯・地溝）から生まれる
+  const baseHeight = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
+    baseHeight[i] =
+      0.3 +
+      0.27 * crust[i] +
+      0.085 * noise.fbm(x * 2.6 - 7.7, y * 2.6 + 2.2, z * 2.6 + 9.1, 5) +
+      0.035 * noise.fbm(x * 7.5 + 3.3, y * 7.5 - 8.8, z * 7.5, 3);
+  }
+  return { crust, baseHeight };
+}
+
 const gauss = (d: number, c: number, w: number) => {
   const u = (d - c) / w;
   return Math.exp(-u * u);
@@ -147,9 +239,12 @@ export function tectonicUplift(
   crust: Float32Array,
   b: BoundaryField,
   noise: Noise3D,
+  version: TerrainVersion = 1,
 ): Float32Array {
   const N = grid.N;
   const out = new Float32Array(N);
+  // v2 では大陸がプレートをまたぐので、大陸どうしの衝突帯が増える。1 本あたりの高原の幅を狭めて、高地の総量を地球型に保つ
+  const [colPeak, colPlateau, colWidth] = version === 2 ? [0.27, 0.045, 850] : [0.3, 0.08, 1100];
   for (let i = 0; i < N; i++) {
     const src = b.nearest[i];
     if (src < 0) continue;
@@ -171,7 +266,7 @@ export function tectonicUplift(
       // 沈み込む側・上盤・大陸衝突は assignSubductionRoles の判定を共有する
       if (role === 2) {
         // 大陸衝突: 褶曲山脈 + 高原
-        v = (0.3 * gauss(d, 0, 480) * rough + 0.08 * gauss(d, 0, 1100)) * s;
+        v = (colPeak * gauss(d, 0, 480) * rough + colPlateau * gauss(d, 0, colWidth)) * s;
       } else if (role === 1 && selfCont) {
         // 沈み込み帯の上盤側: 陸弧山脈（アンデス型）
         v = 0.27 * gauss(d, 180, 300) * rough * s;

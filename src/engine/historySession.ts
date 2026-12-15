@@ -73,10 +73,12 @@ interface SessionSaveV1 {
 export function parseSave(x: unknown): SessionSave | null {
   const o = x as Partial<SessionSave> | Partial<SessionSaveV1> | null;
   if (!o || typeof o !== 'object' || !o.phase1 || !Array.isArray(o.choices) || typeof o.year !== 'number') return null;
-  if (o.version === 2) return o as SessionSave;
+  // 地形の版の項目がない保存は、地形モデル 1 で作った大陸
+  const phase1 = { ...o.phase1, params: { ...o.phase1.params, terrainVersion: o.phase1.params?.terrainVersion ?? 1 } };
+  if (o.version === 2) return { ...(o as SessionSave), phase1 };
   if (o.version === 1) {
     const v1 = o as SessionSaveV1;
-    return { version: 2, engine: 0, rng: 0, phase1: v1.phase1, year: v1.year, pending: null, policy: v1.policy, choices: v1.choices };
+    return { version: 2, engine: 0, rng: 0, phase1, year: v1.year, pending: null, policy: v1.policy, choices: v1.choices };
   }
   return null;
 }
@@ -318,7 +320,8 @@ export class HistorySession {
     this.awaitingResult = null;
     const [a, b] = rec.polities;
     const happened = this.history.events.some((e) =>
-      e.year === rec.year && (rec.id.startsWith('war:') ? e.kind === 'war' && e.polities[0] === a && e.polities[1] === b : e.kind === 'secession' && e.polities[1] === a));
+      e.year === rec.year && (rec.id.startsWith('war:') ? e.kind === 'war' && e.polities[0] === a && e.polities[1] === b
+        : rec.id.startsWith('civ:') ? e.kind === 'civilwar' && e.polities[1] === a : e.kind === 'secession' && e.polities[1] === a));
     rec.result = '';
     rec.outcome = happened ? 'happened' : 'none';
   }

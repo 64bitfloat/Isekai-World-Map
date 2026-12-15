@@ -50,7 +50,7 @@ export function generateWorld(input: Partial<WorldParams> = {}): World {
     params.plateCount,
   );
   const boundary = computeBoundaries(grid, plates, plateId);
-  const { crust, baseHeight } = initCrustAndBase(grid, plates, plateId, boundary, noise);
+  const { crust, baseHeight } = initCrustAndBase(grid, plates, plateId, boundary, noise, params.terrainVersion ?? 1, rng.fork('cratons'));
   assignSubductionRoles(boundary, plates, plateId, crust);
   const N = grid.N;
   const world: World = {
@@ -113,7 +113,7 @@ function emptyHydrology(N: number): HydrologyField {
  */
 function composeHeight(world: World, noise: Noise3D, fixedScale = false): void {
   const grid = getGrid();
-  const tect = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise);
+  const tect = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise, world.params.terrainVersion ?? 1);
   const h = new Float32Array(grid.N);
   for (let i = 0; i < grid.N; i++) h[i] = world.baseHeight[i] + world.orogeny[i] + tect[i];
   if (fixedScale) {
@@ -227,9 +227,11 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   const rng = new Rng(world.params.seed).fork(`deep-${world.ageMyr}`);
 
   // 1) 現在の山脈を地殻に焼き込み（プレートと共に運ばれる）
-  const tectOld = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise);
+  const tectOld = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise, world.params.terrainVersion ?? 1);
   const orogeny = new Float32Array(N);
-  for (let i = 0; i < N; i++) orogeny[i] = world.orogeny[i] + 0.3 * Math.max(0, tectOld[i]);
+  // v2 は大陸の内側にも衝突帯があるので、焼き込む割合を下げて高地が積み上がりすぎないようにする
+  const bake = (world.params.terrainVersion ?? 1) === 2 ? 0.18 : 0.3;
+  for (let i = 0; i < N; i++) orogeny[i] = world.orogeny[i] + bake * Math.max(0, tectOld[i]);
 
   // 2) 剛体回転で移流
   const adv = advectPlates(
@@ -253,6 +255,10 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
     if (adv.collision[i] > 0) oro[i] += 0.1 * adv.collision[i];
     oro[i] *= 0.5; // 侵食
   }
+
+  // 3b) 地形モデル 2: 大陸がプレートをまたぐので、大陸どうしの収束で大陸地殻が重なって消える。
+  //     実際の衝突では地殻は厚くなって残り、縁辺には付加体や弧が付け加わるので、失った量を大陸の縁に付け加える
+  if ((world.params.terrainVersion ?? 1) === 2) accreteLostCrust(world.crust, crust, baseHeight);
 
   // 4) オイラー極の揺らぎ（プレート運動の再編）
   const plates = world.plates.map((p) => {
@@ -280,6 +286,55 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   composeHeight(next, noise, true);
   calibrate(next, 'volume');
   return next;
+}
+
+/**
+ * 大陸地殻の総量を保つ: 減った分を、大陸の縁の浅い海（大陸棚・弧）から順に大陸地殻へ変える。
+ * 縁を 1 周ずつ広げるので、付け加わる場所は大陸の輪郭に沿う
+ */
+function accreteLostCrust(before: Float32Array, crust: Float32Array, baseHeight: Float32Array): void {
+  const grid = getGrid();
+  const N = grid.N;
+  const A = grid.area;
+  // 大陸地殻（地殻率 0.5 以上）の面積を保つ
+  let a0 = 0, a1 = 0;
+  for (let i = 0; i < N; i++) {
+    if (before[i] >= 0.5) a0 += A[i];
+    if (crust[i] >= 0.5) a1 += A[i];
+  }
+  let deficit = a0 - a1;
+  if (deficit <= 0) return;
+  // 付け加えた縁は、大陸の低地と同じ高さにする（付加体・弧は海面付近の低地になる）
+  const contBase: number[] = [];
+  for (let i = 0; i < N; i++) if (crust[i] >= 0.5) contBase.push(baseHeight[i]);
+  contBase.sort((a, b) => a - b);
+  // 縁ごとに大陸の高さの分布の下側（10〜40 パーセンタイル）から選ぶ: 一部は大陸棚、一部は海岸の低地になる
+  const baseAt = (i: number) => {
+    const u = ((Math.imul(i, 2654435761) >>> 0) % 1000) / 1000;
+    return contBase[Math.floor(contBase.length * (0.04 + 0.2 * u))] ?? 0.55;
+  };
+  const nb = new Int32Array(8);
+  for (let ring = 0; ring < 6 && deficit > 0; ring++) {
+    const margin: number[] = [];
+    for (let i = 0; i < N; i++) {
+      if (crust[i] >= 0.5) continue;
+      const k = grid.neighbors8(i, nb);
+      for (let n = 0; n < k; n++) {
+        if (crust[nb[n]] >= 0.5) {
+          margin.push(i);
+          break;
+        }
+      }
+    }
+    if (margin.length === 0) break;
+    margin.sort((a, b) => baseHeight[b] - baseHeight[a]);
+    for (const i of margin) {
+      if (deficit <= 0) break;
+      deficit -= A[i];
+      baseHeight[i] = Math.max(baseHeight[i], baseAt(i));
+      crust[i] = Math.max(crust[i], 0.6);
+    }
+  }
 }
 
 export interface CellInfo {

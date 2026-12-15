@@ -1,5 +1,5 @@
-// 国の詳細のポップアップ: 地図で国を選ぶと、地図の左上に開く。タブで 概要・特色・歴史・外交 を切り替える
-import { useState } from 'react';
+// 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える
+import { useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { politiesAt, polityTitle, snapshotAt } from '../engine/history';
@@ -27,8 +27,38 @@ export function NationPopup() {
   const session = useWorldStore((s) => s.session);
   const toggleWatch = useWorldStore((s) => s.toggleWatch);
   useWorldStore((s) => s.sessionRev);
+  const popupAt = useWorldStore((s) => s.popupAt);
   const [tab, setTab] = useState<PopTab>('overview');
-  if (!world || !history || history.world !== world || polity === null || !history.polities[polity]) return null;
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const open = !!world && !!history && history.world === world && polity !== null && !!history.polities[polity];
+  // 押した点の右下に置き、はみ出すなら左側へ。上下は操作バーの上に収める。押した点そのものは隠さない
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!open || !el || !popupAt) {
+      setPos(null);
+      return;
+    }
+    const place = () => {
+      const parent = el.offsetParent as HTMLElement | null;
+      if (!parent) return;
+      const pw = parent.clientWidth, ph = parent.clientHeight;
+      const barH = parseFloat(getComputedStyle(parent).getPropertyValue('--bar-h')) || 0;
+      const w = el.offsetWidth, h = el.offsetHeight;
+      const gap = 16, margin = 8;
+      let left = popupAt.x + gap;
+      if (left + w > pw - margin) left = popupAt.x - gap - w;
+      left = Math.max(margin, Math.min(pw - w - margin, left));
+      const top = Math.max(margin, Math.min(ph - barH - 16 - h, popupAt.y - 48));
+      setPos((p) => (p && p.left === left && p.top === top ? p : { left, top }));
+    };
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    if (el.offsetParent) ro.observe(el.offsetParent);
+    return () => ro.disconnect();
+  }, [open, popupAt, polity, tab]);
+  if (!open) return null;
 
   const p = history.polities[polity];
   const snap = snapshotAt(history, year);
@@ -40,8 +70,9 @@ export function NationPopup() {
 
   return (
     <div
-      className="paper sheet absolute left-3 top-3 z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200"
-      style={{ maxHeight: 'calc(100% - var(--bar-h, 0px) - 2rem)' }}
+      ref={ref}
+      className={`paper sheet absolute z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${pos ? '' : 'left-3 top-3'} ${popupAt && !pos ? 'invisible' : ''}`}
+      style={{ maxHeight: 'calc(100% - var(--bar-h, 0px) - 2rem)', ...(pos ? { left: pos.left, top: pos.top } : {}) }}
       role="dialog"
       aria-label={`${p.name}の詳細`}
     >
@@ -145,7 +176,7 @@ export function NationPopup() {
                     <li key={n.id}>
                       <button
                         type="button"
-                        onClick={() => selectPolity(n.id)}
+                        onClick={() => selectPolity(n.id, popupAt)}
                         className="flex w-full items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-left text-[11px] transition-colors hover:bg-slate-800"
                       >
                         <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[n.id].color.join(',')})` }} />

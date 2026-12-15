@@ -111,7 +111,7 @@ export function conflictPolities(h: History, year: number, extra: number[] = [])
   const out = new Set<number>(extra);
   for (const e of h.events) {
     if (e.year > year || e.year <= year - CONFLICT_WINDOW - HISTORY_STEP) continue;
-    if (e.kind !== 'war' && e.kind !== 'secession' && e.kind !== 'annex' && e.kind !== 'fall') continue;
+    if (e.kind !== 'war' && e.kind !== 'secession' && e.kind !== 'annex' && e.kind !== 'fall' && e.kind !== 'civilwar' && e.kind !== 'collapse') continue;
     for (const id of e.polities) out.add(id);
   }
   return out;

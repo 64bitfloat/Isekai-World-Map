@@ -66,6 +66,8 @@ export const FACTORS: FactorDef[] = [
   X('armament-race', '隣国の総合軍事力の伸長への先制', 'conflict', '選択と外交', '伸長する隣国を、強くなりきる前に叩く', ['X02', 'I06']),
   X('holy-war', '聖戦（異教徒の討伐）', 'conflict', '長期の政治・文化', '教義が異教徒との戦いを正当化する', ['W11', 'R05']),
   X('ethnic-secession', '異民族・異教の地方の独立', 'consequence', '長期の政治・文化', '言葉も信仰も違う地方が、民族として独立する', ['F03', 'F05']),
+  C('W08', 'consequence', '選択と外交', '継承争いが地方の有力者どうしの内戦になり、国が割れる', '大国（8 州以上）の継承危機が、首都から遠い地方の分立になる場合だけ'),
+  X('conquest-momentum', '征服の勢い（連勝による正のフィードバック）', 'consequence', '選択と外交', '勝つたびに兵と名声が集まり、次の征服に向かう。周りの小国は服属する', ['W05', 'X01']),
 ];
 
 export const FACTOR_BY_ID: Record<string, FactorDef> = Object.fromEntries(FACTORS.map((f) => [f.id, f]));
@@ -86,6 +88,7 @@ export function factorOfMotive(m: Motive): FactorDef {
     sanctuary: 'W04',
     holy: 'EXT-holy-war',
     irredentism: 'W03',
+    conquest: 'EXT-conquest-momentum',
   };
   return FACTOR_BY_ID[id[m.kind]];
 }
@@ -162,7 +165,7 @@ export interface Decision {
   /** 同じ選択の履歴なら同じ値になる（やり直しの再生に使う） */
   id: string;
   year: number;
-  kind: 'war' | 'secession';
+  kind: 'war' | 'secession' | 'civilwar';
   title: string;
   polities: number[];
   province: number;

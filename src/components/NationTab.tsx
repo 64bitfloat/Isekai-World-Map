@@ -12,7 +12,7 @@ import { BTN, BTN_ACCENT, BTN_PRIMARY, SectionTitle } from './ui';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
-const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown } as const;
+const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown, civilwar: Split, collapse: Flame } as const;
 
 /** 国の陸の面積 [km²] */
 export function areaOf(h: History, owner: ArrayLike<number>, id: number): number {
@@ -89,8 +89,8 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       {(e.facts || e.evidence) && (
         <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
           <summary className="cursor-pointer text-[10px] text-sky-300">計算した根拠（判定に使った値・閾値）</summary>
-          {e.evidence?.map((m) => (
-            <div key={m.kind} className="mt-1">
+          {e.evidence?.map((m, k) => (
+            <div key={`${m.kind}-${k}`} className="mt-1">
               <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m.kind].name}（重み {m.weight.toFixed(2)}）</div>
               <Facts facts={m.facts} />
             </div>

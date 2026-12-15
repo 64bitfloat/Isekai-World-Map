@@ -30,7 +30,8 @@ export type MotiveKind =
   | 'sanctuary'
   | 'trade'
   | 'holy'
-  | 'irredentism';
+  | 'irredentism'
+  | 'conquest';
 
 /** 動機 → 攻撃側が何を求めているか（カードの題と、攻撃側の思惑の言葉） */
 export const MOTIVE_AIM: Record<MotiveKind, (subject: string | null) => string> = {
@@ -45,6 +46,7 @@ export const MOTIVE_AIM: Record<MotiveKind, (subject: string | null) => string> 
   sanctuary: () => '聖地を押さえるために',
   holy: () => '異教徒を討つ大義のために',
   irredentism: () => '同胞の土地を取り戻すために',
+  conquest: () => '連勝の勢いに乗って版図を広げるために',
 };
 /** 国境の地形の名前 */
 const BORDER_NAME: Record<string, string> = { plain: '平原', mountain: '山脈', river: '大河', wilds: '魔境', desert: '砂漠', forest: '密林', sea: '海' };
@@ -61,6 +63,16 @@ export const MOTIVE_INFO: Record<MotiveKind, { name: string }> = {
   trade: { name: '交易路の要衝' },
   holy: { name: '聖戦（異教徒の討伐）' },
   irredentism: { name: '同胞の土地の回収（民族統一）' },
+  conquest: { name: '征服の勢い' },
+};
+
+/**
+ * 講和で取る州の数の、戦争目的ごとの倍率。征服・略奪・聖戦は広く取り、資源・港・要衝・聖地のような
+ * 限られた目的は、目的の州とそのまわりで止める
+ */
+export const GOAL_MULT: Record<MotiveKind, number> = {
+  conquest: 1.5, nomad: 1.3, holy: 1.3, irredentism: 1.2, food: 1, security: 1, basin: 1,
+  resource: 0.6, rivermouth: 0.6, sea: 0.6, trade: 0.6, sanctuary: 0.6,
 };
 
 /**
@@ -98,7 +110,7 @@ export interface KindCandidate {
   facts: Fact[];
 }
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse';
 
 export interface HistEvent {
   year: number;
@@ -295,6 +307,33 @@ export interface History {
   events: HistEvent[];
   /** 州 → 農耕の始まった年（未到達は NaN） */
   agricultureYear: Float32Array;
+  /** 計測: 開戦・独立などの関門をいくつ通ったか（結果には影響しない） */
+  diag: HistoryDiag;
+}
+
+/** 興亡の詰まりどころを測るための関門の通過数 */
+export interface HistoryDiag {
+  /** 開戦: 動機のある国（攻め先の候補がある） → 兵力比 1.1 以上 → 開戦 → 勝利 */
+  warMotive: number;
+  warRatio: number;
+  warStart: number;
+  warWin: number;
+  /** 講和で移った州の数（戦争ごと） */
+  transfers: number[];
+  /** 独立: 判定した国（6 州以上） → 遠い州がある → 独立 */
+  secCheck: number;
+  secFar: number;
+  secession: number;
+  /** 征服地の反乱が独立の候補になった回数 */
+  revolt: number;
+  /** 継承危機（大国） → 内戦で分裂 */
+  crisisLarge: number;
+  civilWar: number;
+  /** 首都の陥落（残る州のある国） → 中央の崩壊（地方政権の分立） */
+  capitalLost: number;
+  collapse: number;
+  /** 勢いのある国への小国の服属 */
+  submit: number;
 }
 
 // ------------------------------------------------------------------ 定数
@@ -306,9 +345,9 @@ export const SECESSION_P = 0.35;
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
  * 計算の結果が変わる変更をしたら上げる
  */
-export const HISTORY_ENGINE_VERSION = 2;
+export const HISTORY_ENGINE_VERSION = 3;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
-export const HISTORY_RNG_VERSION = 1;
+export const HISTORY_RNG_VERSION = 2;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -326,6 +365,15 @@ const MAX_SPRING_RELIGIONS = 3;
 const RELIGION_SPREAD = 0.06;
 /** 王位継承争いなどの内政危機の発生率（1 ターン = 10 年あたり） */
 const CRISIS_RATE = 0.06;
+/** 征服の勢い: 勝つたびに増え、10 年ごとに減衰する（半減期 ~110 年 = 征服者の一代）。兵力に (1 + 勢い) を掛ける */
+export const MOMENTUM_DECAY = 0.94;
+export const MOMENTUM_MAX = 2;
+/** 勢いが戦争の動機になる下限 */
+export const MOMENTUM_MOTIVE = 0.3;
+/** 内戦・中央崩壊の判定をする国の大きさ（州数） */
+export const LARGE_STATE = 8;
+/** 征服地とみなす期間 [年]（この間は反乱・分立の火種になる） */
+export const CONQUEST_MEMORY = 200;
 /** 魔石の在庫: 農耕以前に蓄積した年数、枯渇とみなす残量（初期在庫に対する比） */
 const CRYSTAL_ACCUM_YEARS = 3000;
 export const DEPLETED = 0.05;
@@ -529,6 +577,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const culture: number[] = [];
   const atWarUntil: number[] = [];
   const crisisUntil: number[] = [];
+  /** 国 → 征服の勢い（連勝で増え、負けると減る） */
+  const momentum: number[] = [];
+  /** 国 → 征服の記憶（勢いの最大値がゆっくり冷めたもの）。勢いが記憶より大きく落ちた = 征服者の世代が去った */
+  const glory: number[] = [];
+  /** 州 → 力で奪われた年（征服地。なければ −∞） */
+  const conqueredAt = new Float32Array(n).fill(-1e9);
   const famineUntil = new Float32Array(n);
   /** 州 → 魔導産業の稼働度（前のターンの値で人口の目標を決める） */
   const magi = new Float32Array(n);
@@ -607,6 +661,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     culture.push(cul);
     atWarUntil.push(-1);
     crisisUntil.push(-1);
+    momentum.push(0);
+    glory.push(0);
     owner[prov] = id;
     return id;
   };
@@ -672,7 +728,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       s += pop[i] * effectOf(id).levy * (1 + 1.5 * P[i].martial) * Math.exp(-d / (reach * 1.5)) * (famineUntil[i] > year ? 0.7 : 1) * loyal;
     }
     // 富は傭兵・艦隊・兵站を買う。軍事に配った魔石は魔術兵・魔道具の武具として戦力を上げる（使えば減る）
-    return s * (1 + 0.35 * Math.min(4, wealthOf.get(id) ?? 0)) * (1 + MIL_BONUS * milUseOf(id));
+    // 征服の勢い: 連勝した軍は経験と自信を持ち、戦利品で兵を雇い、周辺の諸勢力が加わる
+    return s * (1 + 0.35 * Math.min(4, wealthOf.get(id) ?? 0)) * (1 + MIL_BONUS * milUseOf(id)) * (1 + momentum[id]);
   };
 
   // ---- 干ばつ: 毎ターン数か所に大規模な干ばつ域（半径 ~1500km）。乾燥地ほど影響が大きい
@@ -712,7 +769,67 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // ---- 交易網: 大きな都市どうしを結ぶ最短経路（重力モデル）。経路が集中する州が交易の要衝になる
   const trade: TradeEpoch[] = [];
   /** 計算中の歴史（配列は進むにつれて伸びる）。ターンの終わりごとに返す */
-  const history: History = { world, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions };
+  const diag: HistoryDiag = {
+    warMotive: 0, warRatio: 0, warStart: 0, warWin: 0, transfers: [], secCheck: 0, secFar: 0, secession: 0, revolt: 0,
+    crisisLarge: 0, civilWar: 0, capitalLost: 0, collapse: 0, submit: 0,
+  };
+  /** この国の州のうち、首都から統治の到達範囲を超える州の割合（版図の広げすぎ） */
+  const overextOf = (id: number, dist: Map<number, number>, year: number) => {
+    const mine = ownedBy(id);
+    const rp = reachOf(id, year);
+    return mine.length ? mine.filter((i) => (dist.get(i) ?? Infinity) > rp).length / mine.length : 0;
+  };
+  /** この国の州のうち、CONQUEST_MEMORY 年以内に力で奪った州の割合 */
+  const conqShareOf = (id: number, year: number) => {
+    const mine = ownedBy(id);
+    return mine.length ? mine.filter((i) => conqueredAt[i] > year - CONQUEST_MEMORY).length / mine.length : 0;
+  };
+  /**
+   * 国を地域ごとに割る: seats[0] の地域が元の国に残り、他の席はそれぞれ新しい国（地方政権）になる。
+   * 各州は、いちばん近い席の地域に入る。新しい国の id を返す
+   */
+  const splitPolity = (id: number, seats: number[], year: number, origin: string[], label: string) => {
+    const mine = ownedBy(id);
+    const nids: number[] = [];
+    for (let k = 1; k < seats.length; k++) {
+      const seat = seats[k];
+      const inheritedKind: PolityKind = P[seat].nomadic ? 'horde' : polities[id].kind === 'horde' ? 'kingdom' : polities[id].kind;
+      const nid = newPolity(seat, year, inheritedKind, [...origin, `→ ${regionName(seat)}を拠点に${label}`], id, [
+        { kind: inheritedKind, label: `分離元（${polities[id].name}）の政体を継承`, met: true, facts: [fact('分離元の国（国 id）', id)] },
+      ]);
+      polities[nid].name = makeName(rng.fork(`split-${nid}`), cultureOf[seat] >= 0 ? cultures[cultureOf[seat]].family : culture[id]);
+      momentum[nid] = 0;
+      nids.push(nid);
+    }
+    for (const i of mine) {
+      let bestK = 0, bestD = Infinity;
+      for (let k = 0; k < seats.length; k++) {
+        const d = kmBetween(i, seats[k]);
+        if (d < bestD) { bestD = d; bestK = k; }
+      }
+      if (bestK > 0) owner[i] = nids[bestK - 1];
+    }
+    capital[id] = seats[0];
+    momentum[id] = 0;
+    return nids;
+  };
+  /** 地域の拠点を選ぶ: 最初は first、次からは既存の拠点から最も遠い（距離 × 人口の重み）州 */
+  const pickSeats = (cands: number[], first: number, m: number) => {
+    const seats = [first];
+    while (seats.length < m) {
+      let best = -1, bestS = -1;
+      for (const i of cands) {
+        if (seats.includes(i)) continue;
+        const d = Math.min(...seats.map((sx) => kmBetween(i, sx)));
+        const sc = d * Math.sqrt(Math.max(1, pop[i]));
+        if (sc > bestS) { bestS = sc; best = i; }
+      }
+      if (best < 0) break;
+      seats.push(best);
+    }
+    return seats;
+  };
+  const history: History = { world, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions, diag };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -952,8 +1069,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const loss = Math.max(0, wIf - w);
       const drop = pk.w - w;
       if (loss < 0.5 * drop) continue;
-      pk.declined = true;
       const use = indUseOf(o);
+      // 枯渇の衰退は、魔石の充足率が最盛期より下がっていることが前提（領土を失って富が減っただけなら記録しない）
+      if (use >= pk.use) continue;
+      pk.declined = true;
       const tw = tradeWealthOf.get(o) ?? 0;
       record({
         year, kind: 'decline', title: `${polities[o].name}の魔導産業が衰退`, polities: [o], province: dep[0],
@@ -1053,6 +1172,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       sanctuary: '聖地を奪いに来る。信仰が絡むので、住民も激しく抵抗するだろう',
       holy: '異教徒討伐の名目で攻めてくる。和解の余地は小さい',
       irredentism: `住民は${polities[a].name}と同じ民族で、引き留めるのは難しい。住民が呼応するかは計算していない`,
+      conquest: `${polities[a].name}は勝ち続けて勢いがある。ここで止めなければ、次は周りの国が狙われる`,
     };
     const defender: DecisionView = {
       title: `${polities[b].name}（防衛側）の見方`,
@@ -1410,9 +1530,83 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const power = new Map<number, number>();
     for (const id of alive) power.set(id, powerOf(id, dists.get(id)!, year));
     lastPower = power;
-    // 内政の危機（王位継承争い・反乱）: 毎ターン一定確率で起き、20 年ほど国が割れる
+    // 征服の勢いは時とともに冷める（征服者の世代が去る）
     for (const id of alive) {
-      if (crisisUntil[id] < year && trng.next() < CRISIS_RATE) crisisUntil[id] = year + 2 * HISTORY_STEP;
+      momentum[id] *= MOMENTUM_DECAY;
+      glory[id] = Math.max(momentum[id], glory[id] * 0.985);
+    }
+    // 内政の危機（王位継承争い・反乱）: 毎ターン一定確率で起き、20 年ほど国が割れる。版図を広げすぎた国ほど起きやすい
+    for (const id of alive) {
+      if (polities[id].fell !== null || crisisUntil[id] >= year) continue;
+      const dist = dists.get(id)!;
+      const over = overextOf(id, dist, year);
+      // 勝ち続けている間は、征服者の威信が諸侯をまとめる（勢いが危機を抑える）
+      // 征服者の世代が去ると（勢いが征服の記憶より大きく落ちると）、広げた版図をまとめる威信が失われ、危機が起きやすい
+      const heir = Math.max(0, glory[id] - momentum[id]);
+      if (trng.next() >= CRISIS_RATE * (1 + 1.5 * over) * (1 - 0.5 * Math.min(1, momentum[id])) * (1 + 2 * heir)) continue;
+      crisisUntil[id] = year + 2 * HISTORY_STEP;
+      // 大国では、継承争いが地方の有力者どうしの内戦になり、国が割れることがある
+      const mine = ownedBy(id);
+      if (mine.length < LARGE_STATE) continue;
+      const rp = reachOf(id, year);
+      const rivals = mine.filter((i) => (dist.get(i) ?? Infinity) > rp * 0.5 && pop[i] > STATE_POP * 0.5);
+      if (rivals.length === 0) continue;
+      diag.crisisLarge++;
+      const conq = conqShareOf(id, year);
+      const pCivil = Math.min(0.85, 0.1 + 0.6 * over + 0.4 * conq + (momentum[id] < 0.2 ? 0.1 : 0) + 0.2 * Math.min(1, heir));
+      const seat = rivals.reduce((m, i) => (pop[i] * (dist.get(i) ?? rp) > pop[m] * (dist.get(m) ?? rp) ? i : m), rivals[0]);
+      const rollCivil = trng.next();
+      const civFactor = FACTOR_BY_ID.W08;
+      const civFacts = [
+        fact('国の州数', mine.length, `≥ ${LARGE_STATE}`, true),
+        fact('統治の到達範囲を超える州の割合（版図の広げすぎ）', over),
+        fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq),
+        fact('征服の勢い（0.2 未満なら +0.1）', momentum[id]),
+        fact('征服の記憶 − 今の勢い（征服者の世代が去った度合い）', heir),
+        fact('内戦の確率', pCivil, '0.1 + 0.6 × 広げすぎ + 0.4 × 征服地 (+0.1) + 0.2 × 世代交代、上限 0.85'),
+      ];
+      const civId = `civ:${year}:${id}`;
+      const civReply: DecisionReply | undefined = yield {
+        type: 'decision',
+        decision: {
+          id: civId, year, kind: 'civilwar', title: `${polities[id].name}の継承争いが内戦になるか`,
+          polities: [id], province: seat, p: pCivil, importance: ownedShare([id]), facts: civFacts,
+          views: [{ title: `${polities[id].name}の宮廷`, facts: civFacts.slice(0, 3), chain: [
+            `${polities[id].name}の王位をめぐって継承争いが起きた`,
+            `→ 首都から遠い${regionName(seat)}の有力者が対立する候補を立てる`,
+            over > 0.3 ? '→ 版図が広く、首都の命令は地方に届きにくい' : '→ 首都の統制は比較的保たれている',
+          ] }],
+          options: [
+            { key: `civ:${civFactor.cause}`, title: '内戦で国が割れる', factor: civFactor, also: [], cause: civFactor.cause, p: pCivil, facts: civFacts,
+              chain: [civFactor.ripple], ripple: [`${regionName(seat)}などを拠点に地方政権が立ち（最大 ${Math.min(5, 2 + Math.floor((over * mine.length) / 15)) - 1} 勢力）、近い州が従う`, `${polities[id].name}の征服の勢いは失われる`] },
+            { key: 'none', title: '継承が収まる', factor: null, also: [], cause: null, p: 1 - pCivil, facts: [], chain: [`${polities[id].name}は新しい王のもとにまとまる`], ripple: ['20 年ほど守りが弱まる（危機）'] },
+          ],
+        },
+      };
+      if (civReply ? civReply.key === 'none' : rollCivil > pCivil) continue;
+      diag.civilWar++;
+      const origin = [
+        `${polities[id].name}で王位継承をめぐる争いが起きる`,
+        `→ 版図の ${pct(over)} が統治の到達範囲の外にあり、地方の有力者が独自の兵と財を持つ`,
+        `→ ${regionName(seat)}の有力者が対立する候補を立て、内戦になる`,
+      ];
+      // 版図が広すぎる国ほど、多くの地方が同時に自立する（到達範囲の外の州 15 州ごとに 1 勢力、最大 5）
+      const parties = Math.min(5, 2 + Math.floor((over * mine.length) / 15));
+      const seats = [capital[id], seat, ...pickSeats(rivals, seat, parties - 1).slice(1)];
+      const nids = splitPolity(id, seats, year, origin, '地方政権が立つ');
+      const nid = nids[0];
+      for (const x of [id, ...nids]) dists.set(x, distFrom(x));
+      record({ year, kind: 'civilwar', title: `${polities[id].name}の内戦（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [nid, id, ...nids.slice(1)], province: seat,
+        ...(civReply ? { decision: { id: civId, key: civReply.key, mode: civReply.mode } } : {}),
+        facts: [...civFacts, fact('内戦の乱数（丸めない値）', rollCivil, civReply ? 'カードで決めたので使っていない' : `≤ ${pCivil} で内戦`, civReply ? undefined : true),
+          fact('自立した勢力の数（元の国を除く）', nids.length, '1 + 到達範囲の外の州 15 州ごとに 1、最大 4'),
+          fact('分立した州', nids.reduce((x, y) => x + ownedBy(y).length, 0), undefined, undefined, '州')] });
+    }
+    // 内戦で領土が変わったので、兵力を数え直す（分立した国も含める）
+    for (const pl of polities) {
+      if (pl.fell !== null) continue;
+      if (!dists.has(pl.id)) dists.set(pl.id, distFrom(pl.id));
+      power.set(pl.id, powerOf(pl.id, dists.get(pl.id)!, year));
     }
     /** 州 t での防衛力: 首都からの兵站 × 国境の障壁 × 城塞 × 戦時中の消耗 */
     const defenseOf = (b: number, t: number, barrier: number) => {
@@ -1423,9 +1617,45 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     /** 攻撃側の兵力 / 防衛側の兵力（州 t 付近）。raw=true なら攻撃力そのもの / 1 */
     const localRatio = (a: number, b: number, t: number, barrier: number, raw = false) => {
       const da = dists.get(a)!;
-      const ra = reachOf(a, year);
+      // 勢いのある軍は遠征に慣れ、現地で兵と糧を集めるので、遠くまで攻め込める
+      const ra = reachOf(a, year) * (1 + 0.7 * momentum[a]);
       const atk = power.get(a)! * Math.exp(-(da.get(t) ?? ra * 2) / (ra * 1.2));
       return atk / Math.max(1, defenseOf(b, t, barrier)) * (raw ? 1 : 1);
+    };
+    /**
+     * 講和の条件: 勝った側が取る州。数は兵力比と戦争目的で決まり（目的が限られていれば少なく）、
+     * 取れるのは占領地から続く相手の州のうち、攻撃側の統治の到達範囲の 1.5 倍以内（兵站の届く所）だけ
+     */
+    const termsBudget = (a: number, ratio: number, goal: MotiveKind) =>
+      Math.max(1, Math.round((1 + 1.6 * Math.log2(Math.max(1, ratio))) * GOAL_MULT[goal] * (1 + 0.5 * momentum[a])));
+    const peaceTerms = (a: number, b: number, t: number, ratio: number, goal: MotiveKind) => {
+      const budget = termsBudget(a, ratio, goal);
+      const da = dists.get(a) ?? distFrom(a);
+      const ra = reachOf(a, year) * (1 + 0.7 * momentum[a]);
+      const taken = [t];
+      const inSet = new Set([t]);
+      let capped = false;
+      while (taken.length < budget) {
+        let bestJ = -1, bestS = -Infinity;
+        for (const i of taken) {
+          for (const l of P[i].links) {
+            const j = l.to;
+            if (owner[j] !== b || inSet.has(j)) continue;
+            if (j === capital[b] && ratio < 1.6) continue;
+            const d = da.get(j) ?? Infinity;
+            if (d > ra * 1.5) { capped = true; continue; }
+            let sc = -d / ra - 2 * l.barrier;
+            if (goal === 'irredentism' && cultureOf[j] === stateCulture(a)) sc += 3;
+            if (goal === 'basin' && P[j].basin === P[capital[a]].basin) sc += 3;
+            if ((goal === 'sea' || goal === 'rivermouth') && P[j].coastal) sc += 1;
+            if (sc > bestS) { bestS = sc; bestJ = j; }
+          }
+        }
+        if (bestJ < 0) break;
+        taken.push(bestJ);
+        inSet.add(bestJ);
+      }
+      return { taken, budget, capped };
     };
     for (const a of trng.shuffle([...alive])) {
       if (polities[a].fell !== null || atWarUntil[a] >= year) continue;
@@ -1584,6 +1814,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               ? [`${polities[a].name}と${polities[b].name}の間は障壁の小さい国境（山も川もない）`, `→ ${polities[b].name}の総合軍事力（人口・富などを含む）が 10 年前の ${growth.toFixed(2)} 倍に伸びた`, '→ 先に攻められれば守りきれないため、その伸長を脅威とみなして先制攻撃に踏み切る（推測）']
               : [`${polities[a].name}と${polities[b].name}の間は障壁が小さく、戦力が拮抗（兵力比 ${(pb / pa).toFixed(2)}）`, '→ どちらも先に攻められれば守りきれない（安全保障のジレンマ）', '→ 先制攻撃の誘因がある'] });
           }
+          if (momentum[a] >= MOMENTUM_MOTIVE) {
+            // 征服の勢い: 連勝した君主と軍は次の征服を求め、勝ち馬に乗る諸侯・傭兵が集まる（正のフィードバック）
+            motives.push({ kind: 'conquest', weight: 0.2 + 0.5 * momentum[a], facts: [
+              fact('征服の勢い（勝つたびに増え、10 年ごとに ×0.94）', momentum[a], `≥ ${MOMENTUM_MOTIVE}`, true),
+              fact('兵力への上乗せ（1 + 勢い）', 1 + momentum[a]),
+            ], chain: [`${polities[a].name}は近年の戦争に勝ち続けている`, '→ 戦利品と名声で兵が集まり、軍は勝つことに慣れている', `→ 勢いのあるうちに隣の${polities[b].name}へ版図を広げる`] });
+          }
           if (motives.length === 0) continue;
           const score = motives.reduce((s, m) => s + m.weight, 0);
           if (score < 0.4) continue;
@@ -1594,6 +1831,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         }
       }
       if (!best || best.score < 0.4) continue;
+      diag.warMotive++;
 
       // 能力と機会
       const t = best.t;
@@ -1623,6 +1861,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       }
       const ratio = atk / Math.max(1, def);
       if (ratio < 1.1) continue;
+      diag.warRatio++;
       // 同じ信仰の国どうしは教会・神殿が調停し、戦争は起きにくい
       const sameFaith = stateReligion(a) >= 0 && stateReligion(a) === stateReligion(b);
       // 開戦確率: 動機を共通因果にまとめ（同じ共通因果は最大値だけ）、その圧力のロジスティック関数 × 機会（兵力比）× 調停
@@ -1643,7 +1882,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         facts: gr.motives[0].facts,
         chain: gr.motives[0].chain,
         ripple: [
-          `勝つ見込み ${pct(pWin)}（兵力比 ${ratio.toFixed(2)}）。勝てば${regionName(t)}を得る${ratio > 2.2 ? '（兵力比 2.2 超: 周辺の州や併合もありうる）' : ''}`,
+          `勝つ見込み ${pct(pWin)}（兵力比 ${ratio.toFixed(2)}）。勝てば${regionName(t)}から続く州を最大 ${termsBudget(a, ratio, gr.motives[0].kind)} 州得る（兵站の届く範囲だけ）${ratio > 2.2 ? '。小国なら併合もありうる' : ''}`,
           `負ければ${polities[a].name}の人口が 3% 減る。戦時は魔石の消費が ${WAR_MULT} 倍`,
           gr.factors[0].ripple,
         ],
@@ -1672,6 +1911,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // （乱数 ≤ 開戦確率なら開戦で、どの共通因果のカードかは区間で決まる。引く乱数は 1 つなので、起きる・起きないは従来と同じ）
       const drawn = chosen ?? drawCard(warOptions, rollStart);
       if (drawn.key === 'none') continue;
+      diag.warStart++;
       // 選ばれた（引かれた）共通因果の動機を先頭（主な動機）にする
       if (drawn.cause) {
         const head = groups.find((gr) => gr.cause === drawn.cause)!.motives;
@@ -1685,21 +1925,59 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       atWarUntil[b] = year + HISTORY_STEP;
       const taken: number[] = [];
       let annexed = false;
+      const goal = best.motives[0].kind;
+      let terms = { taken: [] as number[], budget: 0, capped: false };
+      const momentumBefore = momentum[a];
+      const submitted: number[] = [];
       if (win) {
-        owner[t] = a;
-        taken.push(t);
-        pop[t] *= 0.85;
+        terms = peaceTerms(a, b, t, ratio, goal);
+        for (const i of terms.taken) { owner[i] = a; taken.push(i); conqueredAt[i] = year; pop[i] *= i === t ? 0.85 : 0.92; }
         const bLeft = ownedBy(b);
-        if (ratio > 2.2 && (bLeft.length <= ANNEX_MAX_PROVINCES || power.get(b)! < power.get(a)! * 0.25)) {
+        if (ratio > 2.2 && bLeft.length > 0 && (bLeft.length <= ANNEX_MAX_PROVINCES || power.get(b)! < power.get(a)! * 0.25)) {
           // 併合: 抗戦をあきらめた支配層が臣従し、全土が編入される
-          for (const i of bLeft) { owner[i] = a; taken.push(i); }
+          for (const i of bLeft) { owner[i] = a; taken.push(i); conqueredAt[i] = year; }
           annexed = true;
-        } else if (ratio > 2.2) {
-          for (const l of P[t].links) if (owner[l.to] === b && l.to !== capital[b] && trng.next() < 0.5) { owner[l.to] = a; taken.push(l.to); }
+        }
+        // 勢い: 勝つたびに増える（取った州が多いほど大きい）。負けた側の勢いは失われる
+        momentum[a] = Math.min(MOMENTUM_MAX, momentum[a] + 0.2 + 0.06 * Math.sqrt(taken.length));
+        momentum[b] *= 0.5;
+        // 服属: 勢いのある勝者のまわりの小国は、攻められる前に臣従する
+        if (momentum[a] >= 0.5) {
+          const near = new Set<number>();
+          for (const i of taken) for (const l of P[i].links) { const c = owner[l.to]; if (c >= 0 && c !== a && c !== b) near.add(c); }
+          for (const c of near) {
+            if (polities[c].fell !== null) continue;
+            const cp = ownedBy(c);
+            const pc = power.get(c) ?? 0;
+            if (cp.length > ANNEX_MAX_PROVINCES || pc >= power.get(a)! * 0.12 * (1 + momentum[a])) continue;
+            const pSub = 0.3 * momentum[a];
+            const rollSub = trng.next();
+            if (rollSub >= pSub) continue;
+            for (const i of cp) { owner[i] = a; conqueredAt[i] = year; }
+            polities[c].fell = year;
+            capital[c] = -1;
+            submitted.push(c);
+            diag.submit++;
+            record({ year, kind: 'annex', title: `${polities[c].name}が${polities[a].name}に服属`, polities: [a, c], province: cp[0], chain: [
+              `${polities[a].name}は勝ち続けている（征服の勢い ${momentum[a].toFixed(2)}）`,
+              `→ 隣の小国${polities[c].name}（${cp.length} 州）は、兵力が${polities[a].name}の ${pct(pc / power.get(a)!)} しかない`,
+              '→ 攻め滅ぼされる前に臣従し、領土ごと従う（旧王家の処遇は計算していない: 推測）',
+            ], facts: [
+              fact('勝者の征服の勢い', momentum[a], '≥ 0.5', true),
+              fact('小国の州数', cp.length, `≤ ${ANNEX_MAX_PROVINCES}`, true),
+              fact('小国の兵力 / 勝者の兵力', pc / power.get(a)!, `< 0.12 × (1 + 勢い) = ${(0.12 * (1 + momentum[a])).toFixed(2)}`, true),
+              fact('服属の確率（0.3 × 勢い）', pSub),
+              fact('服属の乱数（丸めない値）', rollSub, `< ${pSub.toFixed(3)} で服属`, true),
+            ] });
+          }
         }
       } else {
         for (const i of ownedBy(a)) pop[i] *= 0.97;
+        momentum[a] *= 0.4;
+        momentum[b] = Math.min(MOMENTUM_MAX, momentum[b] + 0.05);
       }
+      if (win) diag.warWin++;
+      diag.transfers.push(taken.length);
       pop[t] *= 0.95;
       const motives = best.motives;
       const chain = [
@@ -1712,8 +1990,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         win
           ? annexed
             ? `→ ${polities[a].name}が勝利し、${polities[b].name}の全 ${taken.length} 州が併合される（残る州がなくなった）`
-            : `→ ${polities[a].name}が勝利し、${taken.length} 州を獲得`
+            : `→ ${polities[a].name}が勝利し、講和で ${taken.length} 州を獲得（戦争目的「${MOTIVE_INFO[goal].name}」と兵力比から最大 ${terms.budget} 州${terms.capped ? '。兵站の届かない州は取らない' : ''}）`
           : `→ ${polities[b].name}が防衛に成功`,
+        ...(submitted.length ? [`→ 勝ちの勢いに押され、${submitted.map((c) => polities[c].name).join('・')}が服属`] : []),
       ];
       record({
         year, kind: 'war', title: `${polities[a].name}・${polities[b].name}戦争（${MOTIVE_INFO[motives[0].kind].name}）`,
@@ -1739,6 +2018,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           fact(`${chosen ? '選ばれた' : '乱数で引いた'}カード: ${drawn.title}（共通因果: ${drawn.cause ? CAUSE_NAME[drawn.cause] : '—'}）の確率`, drawn.p),
           fact('攻撃側の勝利確率', pWin),
           fact('勝敗の乱数（丸めない値）', rollWin, `< 勝利確率 ${pWin} で攻撃側の勝利`, win),
+          fact('攻撃側の征服の勢い（戦前）', momentumBefore),
+          ...(win ? [
+            fact('講和で取れる州の上限', terms.budget, `(1 + 1.6 × log2 兵力比) × 目的の倍率 ${GOAL_MULT[goal]} × (1 + 0.5 × 勢い)`),
+            fact('講和で移った州（併合を含む）', taken.length, undefined, undefined, '州'),
+          ] : []),
         ],
       });
       // 首都を失った国は遷都、領土がなくなれば滅亡
@@ -1755,7 +2039,37 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             ? { year, kind: 'annex', title: `${polities[a].name}が${polities[b].name}を併合`, chain: [`${polities[a].name}の兵力は${polities[b].name}の約 ${ratio.toFixed(1)} 倍`, `→ 兵力比が併合の閾値を超え、戦わずに全土が併合される`, '→ 旧王家の処遇は計算していない（臣従したと考えられる: 推測）'], polities: [a, b], province: t }
             : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [`${polities[a].name}に首都を奪われ、残る領土もない`], polities: [b, a], province: t });
         } else {
-          capital[b] = rest.reduce((m, i) => (pop[i] > pop[m] ? i : m), rest[0]);
+          diag.capitalLost++;
+          const newCap = rest.reduce((m, i) => (pop[i] > pop[m] ? i : m), rest[0]);
+          // 大国が首都を失うと、中央の権威が崩れて地方の有力者がそれぞれ自立することがある（群雄割拠）
+          const db = distFrom(b);
+          const over = overextOf(b, db, year);
+          const conq = conqShareOf(b, year);
+          const pCollapse = rest.length >= 6 ? Math.min(0.9, 0.2 + 0.4 * over + 0.3 * conq + (crisisUntil[b] >= year ? 0.3 : 0)) : 0;
+          const rollCol = pCollapse > 0 ? trng.next() : 1;
+          if (rollCol < pCollapse) {
+            diag.collapse++;
+            const m = Math.min(4, 1 + Math.floor(rest.length / 6));
+            const seats = pickSeats(rest, newCap, m);
+            const origin = [
+              `${polities[b].name}の首都が${polities[a].name}に落ちる`,
+              '→ 王権と官僚の中枢を失い、地方の総督・有力者に命令が届かなくなる',
+              '→ 地方がそれぞれ自立し、地方政権が並び立つ',
+            ];
+            const nids = splitPolity(b, seats, year, origin, '地方政権が立つ');
+            for (const x of [b, ...nids]) { dists.set(x, distFrom(x)); power.set(x, powerOf(x, dists.get(x)!, year)); }
+            record({ year, kind: 'collapse', title: `${polities[b].name}の中央崩壊（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [b, a, ...nids], province: newCap, facts: [
+              fact('首都陥落後に残った州', rest.length, '≥ 6', true, '州'),
+              fact('統治の到達範囲を超える州の割合', over),
+              fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq),
+              fact('継承の危機の最中', crisisUntil[b] >= year ? 1 : 0),
+              fact('中央崩壊の確率', pCollapse, '0.2 + 0.4 × 広げすぎ + 0.3 × 征服地 (+0.3 危機)、上限 0.9'),
+              fact('中央崩壊の乱数（丸めない値）', rollCol, `< ${pCollapse.toFixed(3)} で崩壊`, true),
+              fact('並び立った地方政権（元の国の残りを含む）', seats.length),
+            ] });
+          } else {
+            capital[b] = newCap;
+          }
         }
       }
     }
@@ -1767,14 +2081,23 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const dist = distFrom(id);
         const mine = ownedBy(id);
         if (mine.length < 6) continue;
+        diag.secCheck++;
         const rp = reachOf(id, year);
         const sc = stateCulture(id), sr = stateReligion(id);
         const alien = (i: number) => cultureOf[i] >= 0 && cultureOf[i] !== sc && relOf[i] !== sr;
         // 遠すぎる州、または言語も信仰も支配層と違い、首都からある程度離れた州
-        const far = mine.filter((i) => pop[i] > STATE_POP * 0.8 && ((dist.get(i) ?? Infinity) > rp * 1.6 || (alien(i) && (dist.get(i) ?? Infinity) > rp * 0.8)));
+        const farOnly = mine.filter((i) => pop[i] > STATE_POP * 0.8 && ((dist.get(i) ?? Infinity) > rp * 1.6 || (alien(i) && (dist.get(i) ?? Infinity) > rp * 0.8)));
+        // 征服地の反乱: 近年力で奪った異民族の州は、国が危機にあるか勢いを失うと自治・独立を求めて立つ
+        const weak = crisisUntil[id] >= year || momentum[id] < 0.15;
+        const revolt = weak ? mine.filter((i) => conqueredAt[i] > year - CONQUEST_MEMORY && cultureOf[i] >= 0 && cultureOf[i] !== sc && i !== capital[id] && pop[i] > STATE_POP * 0.4) : [];
+        const far = [...new Set([...farOnly, ...revolt])];
         if (far.length === 0) continue;
+        diag.secFar++;
+        if (revolt.length) diag.revolt++;
+        const pSec = Math.min(0.8, SECESSION_P + (revolt.length ? 0.2 : 0) + (crisisUntil[id] >= year ? 0.15 : 0));
         const rollSec = trng.next();
         const core = far.reduce((m, i) => (pop[i] > pop[m] ? i : m), far[0]);
+        const rebel = revolt.includes(core);
         const d = dist.get(core);
         const ethnic = alien(core);
         const secFactor = FACTOR_BY_ID[ethnic ? 'EXT-ethnic-secession' : 'F03'];
@@ -1782,23 +2105,31 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           fact('首都からの距離', Number.isFinite(d) ? d! : Infinity, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
           fact('統治の到達範囲', rp, undefined, undefined, '日'),
           fact('遠すぎる州（独立の候補）', far.length, '≥ 1', true, '州'),
-          fact('独立の確率（1 回の判定あたり、仮置き）', SECESSION_P),
+          fact('征服地の反乱の候補（危機または勢いを失った国の、近年奪った異民族の州）', revolt.length, undefined, undefined, '州'),
+          fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`),
         ];
         const secReply: DecisionReply | undefined = yield {
           type: 'decision',
           decision: {
             id: `sec:${year}:${id}`, year, kind: 'secession', title: `${regionName(core)}が${polities[id].name}から独立するか`,
-            polities: [id], province: core, p: SECESSION_P, importance: ownedShare([id]), facts: secFacts,
+            polities: [id], province: core, p: pSec, importance: ownedShare([id]), facts: secFacts,
             views: secessionViews(id, core, far, ethnic, d, rp),
             options: [
-              { key: `sec:${secFactor.cause}`, title: `${regionName(core)}が独立する`, factor: secFactor, also: [], cause: secFactor.cause, p: SECESSION_P, facts: secFacts,
+              { key: `sec:${secFactor.cause}`, title: `${regionName(core)}が独立する`, factor: secFactor, also: [], cause: secFactor.cause, p: pSec, facts: secFacts,
                 chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国は分離元の政体を継承する'] },
-              { key: 'none', title: '統治が保たれる', factor: null, also: [], cause: null, p: 1 - SECESSION_P, facts: [], chain: [`${polities[id].name}は地方を引き留める`], ripple: ['50 年後にまた独立の判定がある'] },
+              { key: 'none', title: '統治が保たれる', factor: null, also: [], cause: null, p: 1 - pSec, facts: [], chain: [`${polities[id].name}は地方を引き留める`], ripple: ['50 年後にまた独立の判定がある'] },
             ],
           },
         };
-        if (secReply ? secReply.key === 'none' : rollSec > SECESSION_P) continue;
-        const origin = ethnic
+        if (secReply ? secReply.key === 'none' : rollSec > pSec) continue;
+        diag.secession++;
+        const origin = rebel
+          ? [
+              `${regionName(core)}は ${Math.round(year - conqueredAt[core])} 年前に${polities[id].name}に力で奪われた土地`,
+              `→ 住民は${cultures[cultureOf[core]].name}で、支配層（${sc >= 0 ? cultures[sc].name : '—'}）とは言葉が違う`,
+              crisisUntil[id] >= year ? `→ ${polities[id].name}の継承争いで守りが手薄になった隙に反乱を起こし、自治を取り戻す` : `→ ${polities[id].name}の征服の勢いが衰えた隙に反乱を起こし、自治を取り戻す`,
+            ]
+          : ethnic
           ? [
               `${regionName(core)}の住民は${cultures[cultureOf[core]].name}で${relOf[core] >= 0 ? religions[relOf[core]].name : '祖霊信仰'}を奉じる`,
               `→ 支配層（${sc >= 0 ? cultures[sc].name : '—'}・${sr >= 0 ? religions[sr].name : '祖霊信仰'}）とは言葉も信仰も違い、忠誠が低い（徴税・徴兵の効率 ×0.85〜0.9 として計算）`,

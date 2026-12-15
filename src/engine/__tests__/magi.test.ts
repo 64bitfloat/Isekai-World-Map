@@ -7,8 +7,9 @@ import { nationTraits } from '../nationTraits';
 import { buildPointContext } from '../../ai/context';
 import { getGrid } from '../sphere';
 
-const base = simulateHistory(generateWorld({ seed: 'isekai' }));
-const none = simulateHistory(generateWorld({ seed: 'isekai', manaOutput: 0 }));
+// 鉱山の枯渇などの事例を含む大陸図（地形モデル 1）で確かめる
+const base = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 1 }));
+const none = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 1, manaOutput: 0 }));
 const sum = (a: Float32Array) => a.reduce((x, y) => x + y, 0);
 
 describe('魔石の産業利用', () => {

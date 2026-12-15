@@ -5,7 +5,9 @@ import type { World } from '../types/world';
 /** 記録の保存先となる世界の識別子（seed・パラメータ・地質年代・海面の決め方） */
 export function worldKey(world: World): string {
   const p = world.params;
-  return [p.seed, p.oceanFraction, p.globalTemperature, p.moisture, p.manaOutput, p.plateCount, world.ageMyr, world.calibMode].join('|');
+  const key = [p.seed, p.oceanFraction, p.globalTemperature, p.moisture, p.manaOutput, p.plateCount, world.ageMyr, world.calibMode].join('|');
+  // 地形モデル 1 の世界は、版の項目ができる前と同じ鍵のまま（保存した記録と歴史を引き継ぐ）
+  return (p.terrainVersion ?? 1) === 1 ? key : `${key}|t${p.terrainVersion}`;
 }
 
 export const RECORD_FIELDS = ['name', 'climateCulture', 'ecosystem', 'industry', 'religion'] as const;
