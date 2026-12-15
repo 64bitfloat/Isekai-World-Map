@@ -916,14 +916,21 @@ function runHistory(world: World): History {
               ...(r === 'manaCrystal' ? [fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true)] : []), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
           }
-          // 河口争奪: 相手の州に海への河口があり、自国の州の水がその州を通ってその河口から海へ出る場合だけ
-          const upstreamMine = tp.seaMouths.length > 0 ? myProv.find((i) => tp.seaMouths.includes(P[i].basin) && P[i].downstream.includes(t)) : undefined;
-          if (upstreamMine !== undefined) {
+          // 河口争奪: 相手の州に海への河口があり、自国のいずれかの州のどこかのセルの水が、その州を通ってその河口から海へ出る場合だけ
+          // （州都の経路に限らず、州内の全セルの経路で判定する）
+          let up: { prov: number; system: number; through: number[] } | undefined;
+          if (tp.seaMouths.length > 0) {
+            for (const i of myProv) {
+              const d = P[i].drains.find((x) => tp.seaMouths.includes(x.system) && x.through.includes(t));
+              if (d) { up = { prov: i, system: d.system, through: d.through }; break; }
+            }
+          }
+          if (up !== undefined) {
             motives.push({ kind: 'rivermouth', weight: 0.7, facts: [
-              fact('相手の州にある海への河口（水系 id）', P[upstreamMine].basin, '= 自国の上流の州の水系', true),
-              fact('自国の上流の州（州 id）', upstreamMine),
+              fact('相手の州にある海への河口（水系 id）', up.system, '= 自国の上流の州の水系', true),
+              fact('自国の上流の州（州 id）', up.prov),
               fact('その州の水が相手の州を通って海へ出る', 1, '= 1', true),
-              fact('相手の州までの下流の州の数', P[upstreamMine].downstream.indexOf(t) + 1),
+              fact('その水系で通る下流の州の数', up.through.length),
             ], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ その川は${polities[b].name}領の${regionName(t)}を通って海に注ぐ`, '→ 河口を押さえられると、海への出口と交易に通行税をかけられる', '→ 流域の出口を奪う'] });
           } else if (tp.basin >= 0 && tp.basin === capBasin) {
             motives.push({ kind: 'basin', weight: 0.35, facts: [fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true)], chain: ['同じ大河の流域は治水・水運で利害が一体', '→ 上流の森林伐採や取水が下流の死活問題になる', '→ 流域を一国にまとめようとする'] });

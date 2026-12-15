@@ -263,6 +263,39 @@ describe('§8 河口争奪・商業共和国は「海に注ぐ河口」と上流
     expect(twoBasins).toBeGreaterThan(0);
   });
 
+  it.each(REVIEW_SEEDS)('seed=%s: 州内のすべてのセルの水の行き先が集約され、州都以外の経路も見落とさない', (seed) => {
+    const w = reviewWorld(seed);
+    const map = buildProvinces(w);
+    const hyd = w.hydrology;
+    let extra = 0;
+    for (const p of map.provinces) {
+      const systems = new Set(p.drains.map((d) => d.system));
+      for (const c of p.cells) {
+        const end = hyd.drainEnd[c];
+        const sys = hyd.systems.find((s) => (s.terminal === 'sea' ? s.mouth : hyd.basins[s.basin].terminal) === end);
+        if (sys) expect(systems.has(sys.id)).toBe(true);
+      }
+      if (p.basin >= 0 && systems.size > 1) extra++;
+      // 州都の下流の州は、州都の水系の through に含まれる
+      const capDrain = p.drains.find((d) => d.system === p.basin);
+      for (const q of p.downstream) if (capDrain) expect(capDrain.through).toContain(q);
+    }
+    // 州都と別の水系に水を出す州がある（州都だけを見ていた修正前は、これらの経路を見落としていた）
+    expect(extra).toBeGreaterThan(0);
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 海への河口はすべて帰属が決まり、州に属さないのは氷床の河口だけ', (seed) => {
+    const w = reviewWorld(seed);
+    const map = buildProvinces(w);
+    const seaSystems = w.hydrology.systems.filter((s) => s.terminal === 'sea');
+    expect(map.mouths.length).toBe(seaSystems.length);
+    for (const m of map.mouths) {
+      if (m.province < 0) expect(m.how).toBe('ice');
+      else expect(map.provinces[m.province].seaMouths).toContain(m.system);
+      if (m.how === 'lake') expect(map.provinces[m.province].lakeCells).toContain(m.cell);
+    }
+  });
+
   it('河口争奪の戦争は、攻撃側の上流の州の水が相手の州を通って海に出る場合だけ', () => {
     let n = 0;
     for (const seed of ['isekai', 'a', 'e']) {
@@ -273,10 +306,25 @@ describe('§8 河口争奪・商業共和国は「海に注ぐ河口」と上流
         if (!m) continue;
         n++;
         const up = m.facts.find((f) => f.label.startsWith('自国の上流の州'))!.value;
+        const sys = m.facts.find((f) => f.label.startsWith('相手の州にある海への河口'))!.value;
         const t = e.province;
-        expect(P[t].seaMouths).toContain(P[up].basin);
-        expect(P[up].downstream).toContain(t);
-        expect(h.world.hydrology.systems[P[up].basin].terminal).toBe('sea');
+        const hyd = h.world.hydrology;
+        expect(P[t].seaMouths).toContain(sys);
+        expect(hyd.systems[sys].terminal).toBe('sea');
+        // 独立に確かめる: up の州のどこかのセルから実際の流向を辿ると、相手の州（または相手の州が持つ河口）を通ってその河口に着く
+        const mouth = hyd.systems[sys].mouth;
+        const ownerOfMouth = h.map.mouths.find((x) => x.cell === mouth)!.province;
+        expect(ownerOfMouth).toBe(t);
+        const reaches = P[up].cells.some((c) => {
+          if (hyd.drainEnd[c] !== mouth) return false;
+          let j = c;
+          for (let k = 0; k < 4000 && j >= 0 && h.world.elevation[j] >= 0; k++) {
+            if (h.map.cellProvince[j] === t || j === mouth) return true;
+            j = hyd.flowTo[j];
+          }
+          return false;
+        });
+        expect(reaches).toBe(true);
       }
     }
     expect(n).toBeGreaterThan(0);
@@ -434,7 +482,6 @@ describe('§4 海の深さを海棚・深海平原・海溝ごとに較正し、
 
 import { ConvergentRole } from '../plates';
 import { manaSourceParts } from '../mana';
-import { BoundaryType } from '../../types/world';
 
 describe('§5 沈み込む側・上盤・大陸衝突を境界の対ごとに決め、地形・鉱床・マナで共有する', () => {
   it.each(REVIEW_SEEDS)('seed=%s: 境界の両側で種別と役割が全対で対応し、沈み込む側はプレート対ごとに 1 つ', (seed) => {
