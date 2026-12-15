@@ -202,6 +202,40 @@ export interface RiverSegment {
   flux: number[];
 }
 
+/** 川の終点: 海・内陸湖・干上がった盆地（塩原） */
+export type RiverTerminal = 'sea' | 'lake' | 'sink';
+
+/**
+ * 盆地（閉じた窪地）と、その水収支で決まる湖。
+ * - overflow: 満水でも流入が蒸発を上回り、越流点から下流へ流れ出す湖
+ * - closed: 流入と湖面の蒸発が釣り合う面積で止まる内陸湖（流出なし）
+ * - dry: 流入が少なく湖にならない盆地（塩原・プラヤ）
+ */
+export interface LakeBasin {
+  id: number;
+  kind: 'overflow' | 'closed' | 'dry';
+  /** 盆地（越流高度まで満たした湛水域）のセル */
+  cells: number[];
+  /** 地形上の越流点（盆地の中で湛水面が最も低いセル） */
+  spill: number;
+  /** 越流高度 [m] */
+  spillLevel: number;
+  /** 湖面（干上がった盆地は底）の標高 [m] */
+  level: number;
+  /** 内陸湖・塩原で流れが尽きるセル（越流湖は -1） */
+  terminal: number;
+  /** 盆地への流入（上流と盆地内の陸の流出の合計）[m³/s] */
+  inflow: number;
+  /** 湖面の正味の蒸発（蒸発 − 降水）[m³/s] */
+  evaporation: number;
+  /** 越流量 [m³/s] */
+  outflow: number;
+  lakeKm2: number;
+  /** 深さ LAKE_MIN_DEPTH 超の部分が満水のときの面積 [km²] */
+  fullKm2: number;
+  maxDepth: number;
+}
+
 export interface RiverSystem {
   id: number;
   /** 河口（海に注ぐ陸セル） */
@@ -213,14 +247,28 @@ export interface RiverSystem {
   length: number;
   /** 河口流量 [m³/s] */
   mouthFlux: number;
+  /** 終点の種別（海・内陸湖・塩原） */
+  terminal: RiverTerminal;
+  /** 終点の盆地（海なら -1） */
+  basin: number;
   segments: number[];
 }
 
 export interface HydrologyField {
   /** 湛水後の水面高 [m]（D8 用, 海は元の標高） */
   filled: Float64Array;
-  /** D8 流下先セル（海セルは -1） */
+  /** 実際の流下先セル（海セルと、内陸湖・塩原の終点は -1） */
   flowTo: Int32Array;
+  /** 地形上の流下先（窪地を越流高度まで満たした湛水面での D8） */
+  flowToTopo: Int32Array;
+  /** 陸セルの上流 → 下流の順（flowTo のトポロジカル順序） */
+  order: Int32Array;
+  /** 盆地と湖の水収支 */
+  basins: LakeBasin[];
+  /** セル → 盆地 id（-1 = 盆地外） */
+  basinOf: Int32Array;
+  /** セル → 水が最終的に行き着く陸セル（海への河口、または内陸湖・塩原の終点） */
+  drainEnd: Int32Array;
   /** 累積流量 [m³/s] */
   flux: Float32Array;
   /** 湖（窪地の湛水域） */

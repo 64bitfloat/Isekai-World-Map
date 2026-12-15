@@ -183,22 +183,35 @@ describe('雨陰効果', () => {
 });
 
 describe('水文: 窪地処理と D8', () => {
-  it.each(SEEDS)('seed=%s: すべての陸セルが下流へ排水され、流下は湛水面で厳密に下る（シンク・ループなし）', (seed) => {
+  // 終点は海か、水収支で決まった内陸湖・干上がった盆地（塩原）の底だけ（レビュー §6）
+  it.each(SEEDS)('seed=%s: すべての陸セルは海か内陸湖・塩原へ排水され、流下は水面で厳密に下る（ループなし）', (seed) => {
     const w = world(seed);
     const h = w.hydrology;
+    const terminals = new Set(h.basins.filter((b) => b.kind !== 'overflow').map((b) => b.terminal));
     for (let i = 0; i < g.N; i++) {
       if (w.elevation[i] < 0) continue;
       expect(h.filled[i]).toBeGreaterThanOrEqual(w.elevation[i] - 1e-3);
       const j = h.flowTo[i];
-      expect(j).toBeGreaterThanOrEqual(0);
+      if (j < 0) {
+        expect(terminals.has(i)).toBe(true);
+        continue;
+      }
       expect(h.filled[j]).toBeLessThan(h.filled[i]);
     }
+    // トポロジカル順序に全陸セルが入る = ループがない
+    expect(h.order.length).toBe(landCount(w));
   });
 
-  it.each(SEEDS)('seed=%s: 湖は陸地の 2% 以下', (seed) => {
+  // 上限はセル数ではなく実面積で数える（高緯度のセルは小さい。レビュー §6）
+  it.each(SEEDS)('seed=%s: 湖は陸地面積の 2% 以下', (seed) => {
     const w = world(seed);
-    const lakes = w.hydrology.lake.reduce((a, b) => a + b, 0);
-    expect(lakes / landCount(w)).toBeLessThanOrEqual(LAKE_MAX_FRACTION + 0.002);
+    let land = 0, lake = 0;
+    for (let i = 0; i < g.N; i++) {
+      if (w.elevation[i] < 0) continue;
+      land += g.area[i];
+      if (w.hydrology.lake[i]) lake += g.area[i];
+    }
+    expect(lake / land).toBeLessThanOrEqual(LAKE_MAX_FRACTION + 1e-9);
   });
 });
 
@@ -259,7 +272,7 @@ describe('大河川の厳格な間引き', () => {
       const end = r.cells[r.cells.length - 1];
       const sys = h.systems[r.system];
       const joinsRiver = h.rivers.some((o) => o.system === r.system && o.id !== r.id && o.cells.slice(0, -1).includes(end));
-      const ok = w.elevation[end] < 0 || h.filled[end] - w.elevation[end] > LAKE_MIN_DEPTH || joinsRiver;
+      const ok = w.elevation[end] < 0 || h.lake[end] === 1 || h.flowTo[end] < 0 || joinsRiver;
       expect(ok).toBe(true);
       if (r.order === 0) expect(end).toBe(sys.outlet);
     }
@@ -288,7 +301,7 @@ describe('大河川の厳格な間引き', () => {
         const a = r.cells[k], b = r.cells[k + 1];
         if (w.elevation[b] < 0 || h.flux[b] >= h.flux[a]) continue;
         const pet = Math.max(60, 30 * w.climate.temperature[b] + 420);
-        const lakeSurface = h.filled[b] - w.elevation[b] > LAKE_MIN_DEPTH;
+        const lakeSurface = h.lake[b] === 1;
         expect(lakeSurface || pet > w.climate.precipitation[b]).toBe(true);
       }
     }

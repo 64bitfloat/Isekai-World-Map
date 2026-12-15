@@ -6,7 +6,7 @@
 //  2. 水源から海までの本流長が MIN_RIVER_LENGTH（15 セル）未満の水系は完全に除外
 //  3. 合流点までの長さが MIN_TRIBUTARY_LENGTH 未満の短い支流（魚の骨）も除外
 //  4. 1 大陸あたり最大 15 水系（陸塊の大きさに比例）に絞り込む
-import type { HydrologyField, RiverSegment, RiverSystem, World } from '../types/world';
+import type { HydrologyField, LakeBasin, RiverSegment, RiverSystem, RiverTerminal, World } from '../types/world';
 import { computeClimate } from './climate';
 import { SphereGrid, getGrid } from './sphere';
 
@@ -190,72 +190,221 @@ export function computeHydrology(world: World): HydrologyField {
   const elev = world.elevation;
   const climate = world.climate;
   const filled = priorityFlood(grid, elev);
-  const flowTo = d8FlowDirections(grid, elev, filled);
+  /** 地形上の流向（窪地を越流高度まで満たした湛水面での D8） */
+  const flowToTopo = d8FlowDirections(grid, elev, filled);
+  const planetAreaKm2 = 4 * Math.PI * 6371 * 6371;
+  const cellKm2 = (i: number) => grid.area[i] * planetAreaKm2;
+  const nb = new Int32Array(8);
 
-  // 湖: 湛水深が閾値以上の連結域。閾値は湖面積が陸地の LAKE_MAX_FRACTION 以下になるよう自動で引き上げる
-  // （浅い窪地は湛水面を流れが通過するだけで、湖としては描かない）
-  const lake = new Uint8Array(N);
+  // セルごとの水: 陸の流出 [m³/s] と、湖面にした場合の正味の水（降水 − 蒸発）[m³/s]
+  const runoff = new Float64Array(N);
+  const lakeNet = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    if (elev[i] < 0) continue;
+    const iced = world.ice[i] > 50;
+    runoff[i] = iced ? 0 : (runoffMm(climate.precipitation[i], climate.temperature[i]) * cellKm2(i)) / 31536;
+    lakeNet[i] = iced ? 0 : ((climate.precipitation[i] - potentialEvapotranspiration(climate.temperature[i])) * cellKm2(i)) / 31536;
+  }
+
+  // ---- 窪地（盆地）の候補: 湛水域の連結成分のうち、最深部が LAKE_MIN_DEPTH を超えるもの。
+  // 深い順に、湖になりうる面積（深さ LAKE_MIN_DEPTH 超の部分）が陸地面積の LAKE_MAX_FRACTION に達するまで採る。
+  // 採らなかった浅い窪地は、堆積で埋まった平野とみなす（conditionElevation で地表を持ち上げる）。
+  const basinOf = new Int32Array(N).fill(-1);
+  const basins: LakeBasin[] = [];
   {
-    let landCells = 0;
-    const depths: number[] = [];
-    for (let i = 0; i < N; i++) {
-      if (elev[i] < 0) continue;
-      landCells++;
-      const d = filled[i] - elev[i];
-      if (d > LAKE_MIN_DEPTH) depths.push(d);
-    }
-    depths.sort((a, b) => b - a);
-    const maxCells = Math.floor(landCells * LAKE_MAX_FRACTION);
-    const depthThreshold = depths.length > maxCells ? Math.max(LAKE_MIN_DEPTH, depths[maxCells]) : LAKE_MIN_DEPTH;
-    const cand = new Uint8Array(N);
-    for (let i = 0; i < N; i++) if (elev[i] >= 0 && filled[i] - elev[i] > depthThreshold) cand[i] = 1;
+    let landKm2 = 0;
+    for (let i = 0; i < N; i++) if (elev[i] >= 0) landKm2 += cellKm2(i);
     const seen = new Uint8Array(N);
-    const nb = new Int32Array(8);
-    for (let s = 0; s < N; s++) {
-      if (!cand[s] || seen[s]) continue;
-      const members = [s];
-      seen[s] = 1;
-      for (let h = 0; h < members.length; h++) {
-        const k = grid.neighbors8(members[h], nb);
-        for (let n = 0; n < k; n++) {
-          const j = nb[n];
-          if (cand[j] && !seen[j]) {
+    const comps: { cells: number[]; maxDepth: number; deepKm2: number }[] = [];
+    for (let s0 = 0; s0 < N; s0++) {
+      if (seen[s0] || elev[s0] < 0 || filled[s0] - elev[s0] <= CONDITION_TOL) continue;
+      const cells = [s0];
+      seen[s0] = 1;
+      for (let k = 0; k < cells.length; k++) {
+        const n = grid.neighbors8(cells[k], nb);
+        for (let m = 0; m < n; m++) {
+          const j = nb[m];
+          if (!seen[j] && elev[j] >= 0 && filled[j] - elev[j] > CONDITION_TOL) {
             seen[j] = 1;
-            members.push(j);
+            cells.push(j);
           }
         }
       }
-      if (members.length >= LAKE_MIN_CELLS) for (const i of members) lake[i] = 1;
+      let maxDepth = 0, deepKm2 = 0, deepN = 0;
+      for (const c of cells) {
+        const d = filled[c] - elev[c];
+        if (d > maxDepth) maxDepth = d;
+        if (d > LAKE_MIN_DEPTH) { deepKm2 += cellKm2(c); deepN++; }
+      }
+      if (maxDepth > LAKE_MIN_DEPTH && deepN >= LAKE_MIN_CELLS) comps.push({ cells, maxDepth, deepKm2 });
+    }
+    comps.sort((a, b) => b.maxDepth - a.maxDepth);
+    let used = 0;
+    for (const c of comps) {
+      if (used + c.deepKm2 > landKm2 * LAKE_MAX_FRACTION) continue;
+      used += c.deepKm2;
+      const id = basins.length;
+      let spill = c.cells[0];
+      for (const x of c.cells) if (filled[x] < filled[spill]) spill = x;
+      basins.push({
+        id, kind: 'overflow', cells: c.cells, spill, spillLevel: filled[spill], level: filled[spill], terminal: -1,
+        inflow: 0, evaporation: 0, outflow: 0, lakeKm2: 0, fullKm2: c.deepKm2, maxDepth: c.maxDepth,
+      });
+      for (const x of c.cells) basinOf[x] = id;
     }
   }
 
-  // 累積流量 [m³/s]: 湛水面の高い順に下流へ受け渡す
-  const flux = new Float32Array(N);
-  const order: number[] = [];
-  const planetAreaKm2 = 4 * Math.PI * 6371 * 6371;
-  for (let i = 0; i < N; i++) {
-    if (elev[i] < 0) continue;
-    order.push(i);
-    const r = world.ice[i] > 50 ? 0 : runoffMm(climate.precipitation[i], climate.temperature[i]);
-    flux[i] = (r * grid.area[i] * planetAreaKm2) / 31536;
+  // ---- 第 1 段: 地形上の流向で上流から水を集め、盆地ごとに水収支を解く
+  // 湖は最も低いセルから水位を上げて広がる（水位と面積の関係）。湖面を 1 セル広げるごとに、
+  // そのセルは陸の流出の代わりに「湖面の降水 − 蒸発」を寄与する。
+  //  - 満水（越流高度）になっても流入が蒸発を上回る → 越流湖（余りが下流へ）
+  //  - 途中で釣り合う → 内陸湖（その面積で止まり、下流へは流れない）
+  //  - 湖が半セルにも満たない → 干上がった盆地（塩原・プラヤ）
+  const lakeSet = new Uint8Array(N);
+  {
+    const order: number[] = [];
+    for (let i = 0; i < N; i++) if (elev[i] >= 0) order.push(i);
+    order.sort((a, b) => filled[b] - filled[a]);
+    const acc = new Float64Array(N);
+    const remaining = basins.map((b) => b.cells.length);
+    const pool = new Float64Array(basins.length);
+    for (const i of order) {
+      const b = basinOf[i];
+      if (b < 0) {
+        let q = acc[i] + runoff[i];
+        q *= transmission(i);
+        const j = flowToTopo[i];
+        if (j >= 0 && elev[j] >= 0) {
+          if (basinOf[j] >= 0) pool[basinOf[j]] += q;
+          else acc[j] += q;
+        }
+        continue;
+      }
+      pool[b] += runoff[i];
+      if (--remaining[b] > 0) continue;
+      // 盆地の全セルを集め終えた: 水収支を解く
+      const B = basins[b];
+      B.inflow = pool[b];
+      const lake = growLake(B);
+      // 内陸湖の余り（最後の 1 セルに満たない分）は格子の離散化によるもので、流れ出さない
+      B.outflow = B.kind === 'overflow' ? Math.max(0, lake.balance) : 0;
+      const j = flowToTopo[B.spill];
+      if (B.kind === 'overflow' && j >= 0 && elev[j] >= 0) {
+        if (basinOf[j] >= 0) pool[basinOf[j]] += B.outflow;
+        else acc[j] += B.outflow;
+      }
+    }
   }
-  order.sort((a, b) => filled[b] - filled[a]);
-  for (const i of order) {
-    // 蒸発損失: 湛水域（湖面）は可能蒸発散 − 降水 を失い、乾燥地の河道でも伝達損失がある。
-    // 流入より蒸発が勝る窪地は流出しない内陸湖（カスピ海・アラル海型の内陸流域）になる。
+
+  /** 盆地 B の湖を最も低いセルから広げ、種別・湖面・湖のセルを決める */
+  function growLake(B: LakeBasin): { balance: number } {
+    const inB = (c: number) => basinOf[c] === B.id;
+    const heap = new MinHeap();
+    let lowest = B.cells[0];
+    for (const c of B.cells) if (elev[c] < elev[lowest]) lowest = c;
+    const added: number[] = [];
+    const inHeap = new Set<number>([lowest]);
+    heap.push(elev[lowest], lowest);
+    let balance = B.inflow;
+    let level = elev[lowest];
+    let evap = 0;
+    // 越流の判定は「深さ LAKE_MIN_DEPTH 超の部分が満水」で行う（浅い縁は湿地・沖積平野）
+    const deep = B.cells.filter((c) => filled[c] - elev[c] > LAKE_MIN_DEPTH).length;
+    let deepAdded = 0;
+    while (heap.size > 0) {
+      const c = heap.pop();
+      const delta = lakeNet[c] - runoff[c];
+      if (balance + delta <= 0 && added.length > 0) break;
+      balance += delta;
+      evap += Math.max(0, -lakeNet[c]);
+      added.push(c);
+      level = Math.max(level, elev[c]);
+      if (filled[c] - elev[c] > LAKE_MIN_DEPTH) deepAdded++;
+      if (deepAdded >= deep) break;
+      const n = grid.neighbors8(c, nb);
+      for (let m = 0; m < n; m++) {
+        const j = nb[m];
+        if (inB(j) && !inHeap.has(j)) {
+          inHeap.add(j);
+          heap.push(elev[j], j);
+        }
+      }
+      if (balance <= 0) break;
+    }
+    const firstLoss = Math.max(1e-9, -(lakeNet[lowest] - runoff[lowest]));
+    if (deepAdded >= deep && balance > 0) {
+      B.kind = 'overflow';
+    } else if (B.inflow < 0.5 * firstLoss) {
+      B.kind = 'dry';
+      added.length = 0;
+      evap = 0;
+      level = elev[lowest];
+    } else {
+      B.kind = 'closed';
+    }
+    B.terminal = B.kind === 'overflow' ? -1 : lowest;
+    B.level = B.kind === 'overflow' ? B.spillLevel : level;
+    B.evaporation = evap;
+    B.lakeKm2 = 0;
+    if (B.kind === 'overflow') {
+      for (const c of B.cells) if (filled[c] - elev[c] > LAKE_MIN_DEPTH) { lakeSet[c] = 1; B.lakeKm2 += cellKm2(c); }
+    } else {
+      for (const c of added) { lakeSet[c] = 1; B.lakeKm2 += cellKm2(c); }
+    }
+    return { balance };
+  }
+
+  /** 乾燥地の河道の伝達損失（盆地の外の陸だけ） */
+  function transmission(i: number): number {
     const pet = potentialEvapotranspiration(climate.temperature[i]);
     const deficit = Math.max(0, pet - climate.precipitation[i]);
-    if (filled[i] - elev[i] > LAKE_MIN_DEPTH) {
-      flux[i] = Math.max(0, flux[i] - (deficit * grid.area[i] * planetAreaKm2) / 31536);
-    } else if (deficit > 0) {
-      flux[i] *= 1 - 0.04 * (deficit / pet);
-    }
-    const j = flowTo[i];
-    if (j >= 0 && elev[j] >= 0) flux[j] += flux[i];
+    return deficit > 0 ? 1 - 0.04 * (deficit / pet) : 1;
   }
 
+  // ---- 第 2 段: 実際の流れ。内陸湖・干上がった盆地では、水は越流点ではなく湖底・塩原に向かう。
+  // その盆地の水面（湖面か、湖底から広げた湛水面）を Priority-Flood で作り直し、流向を決める。
+  const flowTo = Int32Array.from(flowToTopo);
+  for (const B of basins) {
+    if (B.kind === 'overflow') continue;
+    const heap = new MinHeap();
+    const done = new Set<number>([B.terminal]);
+    filled[B.terminal] = B.level;
+    flowTo[B.terminal] = -1;
+    heap.push(B.level, B.terminal);
+    while (heap.size > 0) {
+      const c = heap.pop();
+      const n = grid.neighbors8(c, nb);
+      for (let m = 0; m < n; m++) {
+        const j = nb[m];
+        if (basinOf[j] !== B.id || done.has(j)) continue;
+        done.add(j);
+        filled[j] = Math.max(lakeSet[j] ? B.level : elev[j], filled[c] + FLOOD_EPS);
+        flowTo[j] = c;
+        heap.push(filled[j], j);
+      }
+    }
+  }
+
+  // 上流 → 下流の順（実際の流向でのトポロジカル順序）
+  const order = topologicalOrder(flowTo, elev);
+  // 累積流量 [m³/s]。湖面は「降水 − 蒸発」を寄与する（負なら流入を蒸発で失う）。
+  // 湖の中では途中で 0 に切り詰めず、湖全体の収支がそのまま越流量になるようにする。
+  const acc = new Float64Array(N);
+  const flux = new Float32Array(N);
+  for (const i of order) {
+    const b = basinOf[i];
+    let q = acc[i] + (lakeSet[i] ? lakeNet[i] : runoff[i]);
+    if (b < 0) q *= transmission(i);
+    flux[i] = Math.max(0, q);
+    const j = flowTo[i];
+    if (j < 0 || elev[j] < 0) continue;
+    // 湖の中だけは負の値も受け渡す
+    acc[j] += lakeSet[i] && lakeSet[j] && basinOf[i] === basinOf[j] ? q : Math.max(0, q);
+  }
+  const lake = lakeSet;
+
   // 河川閾値: 陸地セル流量の上位 RIVER_TOP_FRACTION
-  const landFlux = order.map((i) => flux[i]).sort((a, b) => a - b);
+  const landFlux = Array.from(order, (i) => flux[i]).sort((a, b) => a - b);
   const threshold = Math.max(
     1e-6,
     landFlux.length ? landFlux[Math.floor(landFlux.length * (1 - RIVER_TOP_FRACTION))] : 1,
@@ -266,7 +415,9 @@ export function computeHydrology(world: World): HydrologyField {
   // 主要流路（上位 1.75%）を持つ水系だけを採用し、その源流は HEADWATER_RATIO まで遡る
   const headwater = threshold * HEADWATER_RATIO;
   const isRiver = new Uint8Array(N);
-  for (const i of order) if (flux[i] >= headwater && world.ice[i] <= 50) isRiver[i] = 1;
+  // 内陸湖・塩原の湖面は川として描かない（流れはそこで尽きる）
+  const terminalLake = (i: number) => lake[i] === 1 && basinOf[i] >= 0 && basins[basinOf[i]].kind !== 'overflow';
+  for (const i of order) if (flux[i] >= headwater && world.ice[i] <= 50 && !terminalLake(i)) isRiver[i] = 1;
 
   // 上流側の河川セル一覧
   const upstream: number[][] = Array.from({ length: N }, () => []);
@@ -305,16 +456,20 @@ export function computeHydrology(world: World): HydrologyField {
     length: number;
     mouthFlux: number;
     continent: number;
+    terminal: RiverTerminal;
+    basin: number;
   }
   const candidates: Candidate[] = [];
   const distToMouth = new Int32Array(N).fill(-1);
   for (const mouth of order) {
     if (!isRiver[mouth]) continue;
     const out = flowTo[mouth];
-    // 河口: 海に注ぐ河川セル、または内陸湖（湛水域）で流れが尽きる河川セル
+    // 終点: 海に注ぐ河口、内陸湖に注ぐ地点、干上がった盆地（塩原）で流れが尽きる地点
     const intoSea = out >= 0 && elev[out] < 0;
-    const intoLake = out >= 0 && !isRiver[out] && filled[out] - elev[out] > LAKE_MIN_DEPTH;
-    if (!intoSea && !intoLake) continue;
+    const intoLake = out >= 0 && !isRiver[out] && terminalLake(out);
+    const intoSink = out < 0;
+    if (!intoSea && !intoLake && !intoSink) continue;
+    const terminal: RiverTerminal = intoSea ? 'sea' : intoLake ? 'lake' : 'sink';
     if (flux[mouth] < threshold) continue; // 主要流路（上位 1.75%）に達しない水系は描かない
     // 上流へ BFS して河口からの距離を求め、水源（上流に河川セルを持たない）を集める
     const sources: number[] = [];
@@ -357,16 +512,18 @@ export function computeHydrology(world: World): HydrologyField {
       const ext = extendUpstream(path[0], used);
       for (const e of ext) used.add(e);
       path.unshift(...ext);
-      if (!joined) path.push(out);
+      if (!joined && out >= 0) path.push(out);
       paths.push(path);
     }
     candidates.push({
       mouth,
-      outlet: out,
+      outlet: out >= 0 ? out : mouth,
       paths,
       length,
       mouthFlux: flux[mouth],
       continent: continentId[mouth],
+      terminal,
+      basin: terminal === 'lake' ? basinOf[out] : terminal === 'sink' ? basinOf[mouth] : -1,
     });
   }
 
@@ -390,6 +547,8 @@ export function computeHydrology(world: World): HydrologyField {
       continent: c.continent,
       length: c.length,
       mouthFlux: c.mouthFlux,
+      terminal: c.terminal,
+      basin: c.basin,
       segments: [],
     };
     c.paths.forEach((path, k) => {
@@ -406,18 +565,48 @@ export function computeHydrology(world: World): HydrologyField {
     systems.push(sys);
   }
 
-  return { filled, flowTo, flux, lake, continentId, riverThreshold: threshold, maxFlux, rivers, systems };
+  // 各陸セルの水が最終的に行き着くセル（海に注ぐ河口の陸セル、または内陸湖・塩原の終点）
+  const drainEnd = new Int32Array(N).fill(-1);
+  for (let k = order.length - 1; k >= 0; k--) {
+    const i = order[k];
+    const j = flowTo[i];
+    drainEnd[i] = j < 0 || elev[j] < 0 ? i : drainEnd[j];
+  }
+
+  return {
+    filled, flowTo, flowToTopo, order, flux, lake, basins, basinOf, drainEnd, continentId,
+    riverThreshold: threshold, maxFlux, rivers, systems,
+  };
+}
+
+/** 流向の木の上流 → 下流の順（Kahn 法）。陸セルのみ */
+export function topologicalOrder(flowTo: Int32Array, elev: Float32Array): Int32Array {
+  const N = flowTo.length;
+  const indeg = new Int32Array(N);
+  for (let i = 0; i < N; i++) {
+    const j = flowTo[i];
+    if (elev[i] >= 0 && j >= 0 && elev[j] >= 0) indeg[j]++;
+  }
+  const out: number[] = [];
+  for (let i = 0; i < N; i++) if (elev[i] >= 0 && indeg[i] === 0) out.push(i);
+  for (let k = 0; k < out.length; k++) {
+    const j = flowTo[out[k]];
+    if (j >= 0 && elev[j] >= 0 && --indeg[j] === 0) out.push(j);
+  }
+  return Int32Array.from(out);
 }
 
 /**
- * 水文学的な地形補正: 湖に指定されなかった浅い窪地は堆積で埋まった沖積平野とみなし、
- * 地表標高を湛水面（スピルオーバー高）まで持ち上げる。これで湖以外の全セルで
- * 「下流ほど地表標高が低い」が厳密に成り立つ。
+ * 水文学的な地形補正: 湖に選ばれなかった浅い窪地と、越流湖の浅い縁は堆積で埋まった沖積平野とみなし、
+ * 地表標高を湛水面（越流高度）まで持ち上げる。内陸湖・干上がった盆地の底はそのまま残す。
  */
 export function conditionElevation(elev: Float32Array, hyd: HydrologyField): Float32Array {
   const out = Float32Array.from(elev);
   for (let i = 0; i < out.length; i++) {
     // 1 mm 未満の差は湛水の微小勾配（FLOOD_EPS）と float32 の丸めなので無視する
+    // 内陸湖・干上がった盆地の底は埋めない（そこが水の行き着く先なので、地形として残す）
+    const b = hyd.basinOf[i];
+    if (b >= 0 && hyd.basins[b].kind !== 'overflow') continue;
     if (elev[i] >= 0 && !hyd.lake[i] && hyd.filled[i] - elev[i] > CONDITION_TOL) out[i] = hyd.filled[i];
   }
   return out;

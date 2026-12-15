@@ -252,11 +252,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     if (elev[i] < 0) budget.oceanLoss += dep * area[i];
     else carry[i] = dep * area[i];
   }
-  // 湛水面の高い順に処理（上流 → 下流）
-  const order: number[] = [];
-  for (let i = 0; i < N; i++) if (elev[i] >= 0) order.push(i);
-  order.sort((a, b) => hyd.filled[b] - hyd.filled[a]);
-  for (const i of order) {
+  // 実際の流向で上流 → 下流の順に処理
+  for (const i of hyd.order) {
     let m = carry[i];
     if (m <= 0) continue;
     if (hyd.lake[i]) {
@@ -271,7 +268,11 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     budget.soil += ab;
     m -= ab;
     const j = hyd.flowTo[i];
-    if (j < 0 || elev[j] < 0) {
+    if (j < 0) {
+      // 内陸湖・塩原の終点: 流れが尽き、運ばれたマナはすべてここで結晶化する
+      crystal[i] += m / area[i];
+      budget.crystal += m;
+    } else if (elev[j] < 0) {
       // 河口: 三角州で一部が結晶化し、残りは海へ
       const cr = m * M.deltaCrystal;
       crystal[i] += cr / area[i];

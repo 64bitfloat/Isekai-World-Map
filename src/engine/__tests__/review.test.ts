@@ -126,3 +126,54 @@ describe('§2 乾燥限界は降水の季節配分で補正し、緯度で決め
     }
   });
 });
+
+import { computeHydrology } from '../hydrology';
+
+describe('§6 湖は盆地の水収支で決まる（越流湖・内陸湖・干上がり）', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 盆地の水収支が閉じ、内陸湖・塩原からは流れ出さない', (seed) => {
+    const w = reviewWorld(seed);
+    const h = w.hydrology;
+    for (const b of h.basins) {
+      if (b.kind === 'overflow') {
+        expect(b.terminal).toBe(-1);
+        // 越流量 = 流入 − 湖面の正味の蒸発（湖面の降水が蒸発を上回れば流入より増える）
+        expect(b.outflow).toBeGreaterThan(0);
+      } else {
+        expect(h.flowTo[b.terminal]).toBe(-1);
+        expect(b.outflow).toBe(0);
+        // 盆地の水はすべて盆地の終点に行き着く
+        for (const c of b.cells) expect(h.drainEnd[c]).toBe(b.terminal);
+        if (b.kind === 'closed') {
+          // 湖面の蒸発が流入とほぼ釣り合う（最後の 1 セル分の誤差）
+          expect(b.lakeKm2).toBeLessThan(b.fullKm2 + 1);
+          expect(b.evaporation).toBeGreaterThan(b.inflow * 0.5);
+        } else {
+          expect(b.lakeKm2).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('同じ盆地で降水だけを変えると、湖は干上がり → 内陸湖 → 越流湖の順に広がる', () => {
+    const w = reviewWorld('a');
+    const rank = { dry: 0, closed: 1, overflow: 2 } as const;
+    const run = (k: number) => {
+      const precipitation = Float32Array.from(w.climate.precipitation, (v) => v * k);
+      return computeHydrology({ ...w, climate: { ...w.climate, precipitation } });
+    };
+    const runs = [0.3, 1, 3].map(run);
+    let compared = 0, changed = 0;
+    for (const b0 of runs[0].basins) {
+      const same = runs.map((h) => h.basins.find((b) => b.spill === b0.spill));
+      if (same.some((b) => !b)) continue;
+      compared++;
+      for (let k = 0; k + 1 < same.length; k++) {
+        expect(rank[same[k + 1]!.kind]).toBeGreaterThanOrEqual(rank[same[k]!.kind]);
+        expect(same[k + 1]!.lakeKm2).toBeGreaterThanOrEqual(same[k]!.lakeKm2 - 1e-6);
+      }
+      if (same[0]!.kind !== same[2]!.kind) changed++;
+    }
+    expect(compared).toBeGreaterThan(5);
+    expect(changed).toBeGreaterThan(0);
+  });
+});

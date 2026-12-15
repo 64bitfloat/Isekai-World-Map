@@ -92,7 +92,8 @@ function emptyClimate(N: number): ClimateField {
 
 function emptyHydrology(N: number): HydrologyField {
   return {
-    filled: new Float64Array(N), flowTo: new Int32Array(N).fill(-1), flux: new Float32Array(N),
+    filled: new Float64Array(N), flowTo: new Int32Array(N).fill(-1), flowToTopo: new Int32Array(N).fill(-1), order: new Int32Array(0),
+    basins: [], basinOf: new Int32Array(N).fill(-1), drainEnd: new Int32Array(N).fill(-1), flux: new Float32Array(N),
     lake: new Uint8Array(N), continentId: new Int32Array(N).fill(-1), riverThreshold: 1, maxFlux: 1,
     rivers: [], systems: [],
   };
