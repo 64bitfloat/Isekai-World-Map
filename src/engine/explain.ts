@@ -227,9 +227,18 @@ export function explainCell(world: World, i: number): Explanation[] {
     const regime = rainRegime(sf);
     const pth = aridityThreshold(t, sf);
     const reasons: Reason[] = [];
-    if (k === Koppen.EF || k === Koppen.ET) reasons.push({ cause: `最暖月 ${fmt(tw, 1)}°C`, effect: k === Koppen.EF ? '夏でも 0°C 未満で氷が融けない' : '夏でも 10°C 未満で樹木が育たない', sign: 'down' });
+    // 採用した判定条件をそのまま示す（EF は「氷床に覆われている」か「最暖月 0°C 未満」のどちらで決まったか）
+    if (k === Koppen.EF) {
+      const iced = world.ice[i] > 50;
+      reasons.push(
+        iced && tw >= 0
+          ? { cause: `氷床 ${fmt(world.ice[i])} m に覆われている`, effect: `最暖月は ${fmt(tw, 1)}°C だが、氷床の上は氷雪気候とする`, sign: 'down' }
+          : { cause: `最暖月 ${fmt(tw, 1)}°C`, effect: '最暖月も 0°C 未満 → 氷雪気候', sign: 'down' },
+      );
+    } else if (k === Koppen.ET) reasons.push({ cause: `最暖月 ${fmt(tw, 1)}°C`, effect: '最暖月が 0〜10°C → ツンドラ（樹木が育たない）', sign: 'down' });
     else if (k === Koppen.BW || k === Koppen.BS) {
-      reasons.push({ cause: `年降水 ${fmt(c.precipitation[i])} mm < 乾燥限界 ${fmt(pth)} mm`, effect: '蒸発が降水を上回る', sign: 'down' });
+      // 乾燥限界は分類の指標で、蒸発量を計算した結果ではない
+      reasons.push({ cause: `年降水 ${fmt(c.precipitation[i])} mm < 乾燥限界 ${fmt(pth)} mm`, effect: 'Köppen の乾燥指標で乾燥気候（気温と推定した季節配分から求めた閾値。実際の蒸発量の計算ではない）', sign: 'down' });
     }
     // 乾燥限界の内訳（すべての陸で表示: 判定を保存値から再現できるように）
     if (k !== Koppen.EF && k !== Koppen.ET) {
@@ -362,7 +371,18 @@ function explainMana(world: World, i: number): Explanation {
   if (m.ambient[i] > local * 1.5) reasons.push({ cause: '卓越風', effect: '風上の湧出地から大気に乗って運ばれてきたマナが大半', sign: 'neutral' });
   if (world.climate.precipitation[i] > 1500) reasons.push({ cause: `年 ${fmt(world.climate.precipitation[i])} mm の雨`, effect: '大気中のマナが雨で洗い落とされ、川へ流れる', sign: 'down' });
   if (world.elevation[i] >= 0 && world.ecology.npp[i] > 1200) reasons.push({ cause: '豊かな森林', effect: '生物がマナを吸収する（森はマナの吸収源）', sign: 'down' });
-  if (world.resources.manaCrystal[i] >= DEPOSIT_THRESHOLD) reasons.push({ cause: world.hydrology.lake[i] ? '湖' : '河口・三角州', effect: '川が運んだマナがここで結晶化し、魔石の鉱床になっている', sign: 'up' });
+  if (world.resources.manaCrystal[i] >= DEPOSIT_THRESHOLD) {
+    // 結晶化の原因別量のうち最も多いもので説明する
+    const by = m.crystalBy;
+    const causes: [number, string, string][] = [
+      [by.lake[i], '湖', '川が湖に運んだマナが湖底で結晶化し、魔石の鉱床になっている'],
+      [by.terminal[i], '内陸の終点（塩原・内陸湖の底）', '流れが尽きる所で、水が運んだマナが蒸発とともに結晶化している'],
+      [by.evaporite[i], '乾燥地の蒸発岩', '蒸発した水に溶けていたマナが地表で結晶化している（運ばれずに残った分）'],
+      [by.delta[i], '河口・三角州', '川が海まで運んだマナの一部が三角州で結晶化している'],
+    ];
+    causes.sort((a, b) => b[0] - a[0]);
+    reasons.push({ cause: causes[0][1], effect: causes[0][2], sign: 'up' });
+  }
   if (!reasons.length) reasons.push({ cause: '湧出源から遠い', effect: '安定した地塊で、マナはわずかに漂う程度', sign: 'down' });
   return { topic: 'マナ', result: `${lvl.name}（指数 ${fmt(m.index[i], 1)}）`, reasons };
 }
