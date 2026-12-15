@@ -2,6 +2,7 @@
 // AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
 import { explainWealth } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
+import { familyName, languageName, lineageOf } from '../engine/language';
 import type { World } from '../types/world';
 import { getGrid } from '../engine/sphere';
 import { KOPPEN_INFO } from '../engine/climate';
@@ -137,7 +138,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
       add('人の営み', '支配する国', owner >= 0 ? polityTitle(history, owner, year) : '無主地（国家の支配外）');
       const cu = snap.culture[p];
       add('人の営み', '民族', cu >= 0 ? history.cultures[cu].name : '狩猟採集民');
-      add('人の営み', '言語', cu >= 0 ? `${history.cultures[cu].name}の言葉（語族 #${history.cultures[cu].family}）` : '狩猟採集民の言葉');
+      add('人の営み', '言語', cu >= 0 ? `${languageName(history, cu)}（${familyName(history, history.cultures[cu].family)}。系譜: ${lineageOf(history, cu).map((c) => languageName(history, c)).join(' → ')}）` : '狩猟採集民の言葉');
       const re = snap.religion[p];
       add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰');
       add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし');

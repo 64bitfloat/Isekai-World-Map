@@ -4,14 +4,17 @@ import { X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { politiesAt, polityTitle, snapshotAt } from '../engine/history';
 import { nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, Composition, EventItem, Facts, TraitsSection, WealthSection, areaOf, fmtPop, landPct } from './NationTab';
+import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
+import { SpecialtiesSection } from './SpecialtiesSection';
+import { familyName, languageName, lineageOf } from '../engine/language';
 import { KeepScroll, SectionTitle, TabBar } from './ui';
 
-type PopTab = 'overview' | 'traits' | 'history' | 'diplomacy';
+type PopTab = 'overview' | 'traits' | 'specialties' | 'history' | 'diplomacy';
 const TABS: { id: PopTab; label: string }[] = [
   { id: 'overview', label: '概要' },
   { id: 'traits', label: '特色' },
+  { id: 'specialties', label: '特産' },
   { id: 'history', label: '歴史' },
   { id: 'diplomacy', label: '外交' },
 ];
@@ -111,6 +114,17 @@ export function NationPopup() {
             </dd>
             {traits && (
               <>
+                {snap.culture[snap.capital[polity]] >= 0 && (
+                  <>
+                    <dt className="text-slate-400">言語</dt>
+                    <dd className="text-slate-100">
+                      {languageName(history, snap.culture[snap.capital[polity]])}（{familyName(history, history.cultures[snap.culture[snap.capital[polity]]].family)}）
+                      <div className="text-[10px] text-slate-400">系譜: {lineageOf(history, snap.culture[snap.capital[polity]]).map((c) => languageName(history, c)).join(' → ')}</div>
+                    </dd>
+                  </>
+                )}
+                <dt className="text-slate-400">統治の形</dt>
+                <dd className="text-slate-100">{traits.regime.label}</dd>
                 <dt className="text-slate-400">主要産業</dt>
                 <dd className="text-slate-100">{traits.industry.label}</dd>
                 <dt className="text-slate-400">気風</dt>
@@ -124,13 +138,14 @@ export function NationPopup() {
           <Chain chain={p.origin} />
           {p.kindCandidates.length > 0 && (
             <details className="mt-1 rounded-lg bg-slate-950/70 px-2 py-1">
-              <summary className="text-[10px] text-sky-300">政体の判定（候補を優先順に評価）</summary>
+              <summary className="text-[10px] text-sky-300">政体の選び方（条件を満たす候補から、地理・近隣の制度・分離元の継承の重みで選ぶ）</summary>
               {p.kindCandidates.map((c, k) => {
-                const first = p.kindCandidates.findIndex((x) => x.met);
+                // 古い保存は優先順の判定（最初に条件を満たした候補を採用）
+                const chosen = c.chosen ?? (p.kindCandidates.every((x) => x.chosen === undefined) && k === p.kindCandidates.findIndex((x) => x.met));
                 return (
-                  <div key={k} className={`mt-1 ${k > first ? 'opacity-50' : ''}`}>
-                    <div className={`text-[10px] ${k === first ? 'font-bold text-amber-200' : 'text-slate-400'}`}>
-                      {k + 1}. {c.label} {k === first ? '← 採用' : c.met ? '（条件は満たすが優先順位が低い）' : ''}
+                  <div key={k} className={`mt-1 ${c.met ? '' : 'opacity-50'}`}>
+                    <div className={`text-[10px] ${chosen ? 'font-bold text-amber-200' : 'text-slate-400'}`}>
+                      {c.label} {c.p !== undefined ? `（確率 ${(c.p * 100).toFixed(1)}%）` : ''} {chosen ? '← 採用' : c.met ? '' : '（条件を満たさない）'}
                     </div>
                     <Facts facts={c.facts} />
                   </div>
@@ -146,11 +161,21 @@ export function NationPopup() {
         {cur ? (
           <>
             <TraitsSection h={history} id={polity} year={year} />
+            {snap.culture[snap.capital[polity]] >= 0 && (
+              <div>
+                <h4 className="text-xs font-semibold text-slate-300">言語（首都の民族）</h4>
+                <LanguageDetails h={history} culture={snap.culture[snap.capital[polity]]} />
+              </div>
+            )}
             <WealthSection h={history} id={polity} year={year} />
           </>
         ) : (
           <p className="text-[11px] text-slate-500">この年には国がないので、特色は計算できません。</p>
         )}
+      </KeepScroll>
+
+      <KeepScroll show={tab === 'specialties'} className="min-h-0 flex-1 overflow-y-auto bg-slate-900 p-3">
+        {cur ? <SpecialtiesSection h={history} id={polity} year={year} /> : <p className="text-[11px] text-slate-500">この年には国がないので、特産は計算できません。</p>}
       </KeepScroll>
 
       <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">

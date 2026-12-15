@@ -1,6 +1,7 @@
 // 政治レイヤー: 州 → 国の塗り分けと国境線（古地図の上に重ねる）
 // 国境は計算グリッド（約 156km）のセル境界をそのまま描かず、ノイズで揺らした座標で
 // 最寄りのセルを引くことで、地形に沿った有機的な線にする（セルの矩形を描かない）。
+import { familyColor } from '../engine/language';
 import type { World } from '../types/world';
 import { snapshotAt, type History } from '../engine/history';
 import { Noise3D } from '../engine/noise';
@@ -52,12 +53,13 @@ export function pixelProvinces(h: History): Int32Array {
 
 const canvasCache = new WeakMap<History, Map<string, HTMLCanvasElement>>();
 
-export type OverlayMode = 'nation' | 'culture' | 'religion';
+export type OverlayMode = 'nation' | 'culture' | 'family' | 'religion';
 
 /** 州 → 塗り分けのキー（国 / 民族 / 宗教）と色 */
 export function overlayKeys(h: History, year: number, mode: OverlayMode): { key: ArrayLike<number>; color: (k: number) => [number, number, number] } {
   const snap = snapshotAt(h, year);
   if (mode === 'culture') return { key: snap.culture, color: (k) => h.cultures[k].color };
+  if (mode === 'family') return { key: Int32Array.from(snap.culture, (c) => (c >= 0 ? h.cultures[c].family : -1)), color: (k) => familyColor(h, k) };
   if (mode === 'religion') return { key: snap.religion, color: (k) => h.religions[k].color };
   return { key: snap.owner, color: (k) => h.polities[k].color };
 }

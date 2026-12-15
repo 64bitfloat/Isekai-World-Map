@@ -4,10 +4,12 @@ import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
-import { nationTraits } from '../engine/nationTraits';
+import { CLAIM_LABEL, nationTraits, type Claim, type ClaimKind } from '../engine/nationTraits';
 import { loadSessionSave } from '../store/useWorldStore';
 import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, type PolityTier } from '../engine/mapStatus';
 import { CELL_NOTE, term } from './terms';
+import { formatFact } from '../engine/factFormat';
+import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
 import { BTN, BTN_ACCENT, BTN_PRIMARY, SectionTitle } from './ui';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
@@ -43,8 +45,7 @@ export function Chain({ chain }: { chain: string[] }) {
 
 function fmtVal(f: Fact): string {
   if (!Number.isFinite(f.value)) return '未計算';
-  const a = Math.abs(f.value);
-  const v = a >= 1000 ? Math.round(f.value).toLocaleString() : Number.isInteger(f.value) ? String(f.value) : a < 0.01 ? f.value.toPrecision(3) : f.value.toFixed(2);
+  const v = formatFact(f);
   return f.unit ? `${v} ${term(f.unit)}` : v;
 }
 
@@ -166,6 +167,59 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
   );
 }
 
+/** 言語: 語族・系譜・音韻 */
+export function LanguageDetails({ h, culture }: { h: History; culture: number }) {
+  const L = languageOf(h, culture);
+  if (!L) return null;
+  const ph = L.phonology;
+  return (
+    <div className="mt-1 space-y-0.5 text-[11px]">
+      <div className="text-slate-300">
+        <span className="text-slate-400">言語</span> {L.name}（{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">魔族との接触言語</span>}
+      </div>
+      <div className="text-slate-300"><span className="text-slate-400">系譜</span> {L.lineage.map((c) => languageName(h, c)).join(' → ')}</div>
+      <details className="rounded bg-slate-950/50 px-1.5 py-0.5">
+        <summary className="cursor-pointer text-[10px] text-sky-300">音韻（子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}）</summary>
+        <div className="mt-0.5 font-mono text-[11px] text-slate-200">/{ph.consonants.join(' ')}/ ・ /{ph.vowels.join(' ')}/</div>
+        <div className="mt-0.5 space-y-0.5">{ph.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
+      </details>
+    </div>
+  );
+}
+
+/** 語族モードの一覧: 語族ごとの話者と、属する言語 */
+function FamilyList({ h, snap }: { h: History; snap: Snapshot }) {
+  const m = new Map<number, { n: number; pop: number; langs: Set<number> }>();
+  for (let i = 0; i < snap.culture.length; i++) {
+    const c = snap.culture[i];
+    if (c < 0) continue;
+    const f = h.cultures[c].family;
+    const e = m.get(f) ?? { n: 0, pop: 0, langs: new Set<number>() };
+    e.n++;
+    e.pop += snap.population[i];
+    e.langs.add(c);
+    m.set(f, e);
+  }
+  const rows = [...m.entries()].sort((a, b) => b[1].pop - a[1].pop);
+  return (
+    <div className="space-y-1">
+      <h4 className="text-xs font-semibold text-slate-300">語族（同じ祖語から分かれた言語のまとまり）</h4>
+      {rows.map(([f, v]) => (
+        <details key={f} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
+          <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+            <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${familyColor(h, f).join(',')})` }} />
+            <span className="truncate">{familyName(h, f)}</span>
+            <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.langs.size} 言語・{v.n} 区画 {fmtPop(v.pop)}</span>
+          </summary>
+          <ul className="mt-1 space-y-0.5 text-[11px] text-slate-300">
+            {[...v.langs].map((c) => <li key={c}>{lineageOf(h, c).map((x) => languageName(h, x)).join(' → ')}{phonologyOf(h, c).contact ? '（魔族との接触言語）' : ''}</li>)}
+          </ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 /** 民族・宗教モードの一覧 */
 function GroupList({ h, snap, mode }: { h: History; snap: Snapshot; mode: 'culture' | 'religion' }) {
   const arr = mode === 'culture' ? snap.culture : snap.religion;
@@ -192,8 +246,11 @@ function GroupList({ h, snap, mode }: { h: History; snap: Snapshot; mode: 'cultu
             </summary>
             <div className="mt-1 text-[10px] text-slate-500">
               {g.founded} 年成立{mode === 'religion' ? ` ・ ${RELIGION_KIND[h.religions[k].kind]}` : parent ? ` ・ ${parent}から分化` : ''}
+              {mode === 'religion' && h.religions[k].militant != null ? ` ・ ${h.religions[k].militant} 年から聖戦を説く` : ''}
+              {mode === 'religion' && (h.religions[k].parent ?? -1) >= 0 ? ` ・ ${h.religions[h.religions[k].parent!].name}の改革派` : ''}
             </div>
             <Chain chain={g.chain} />
+            {mode === 'culture' && <LanguageDetails h={h} culture={k} />}
           </details>
         );
       })}
@@ -227,7 +284,8 @@ export function NationTab() {
       <div className="text-[11px] text-slate-400">
         農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length}。国を選ぶと、地図の上に詳細が開きます
       </div>
-      {mode !== 'nation' && <GroupList h={history} snap={snap} mode={mode} />}
+      {(mode === 'culture' || mode === 'religion') && <GroupList h={history} snap={snap} mode={mode} />}
+      {mode === 'family' && <FamilyList h={history} snap={snap} />}
       <div className={`space-y-0.5 ${mode !== 'nation' ? 'hidden' : ''}`}>
         {(['major', 'middle', 'minor'] as PolityTier[]).map((tier) => {
           const rows = list.filter((x) => tiers.get(x.id) === tier);
@@ -374,11 +432,47 @@ export function WealthSection({ h, id, year }: { h: History; id: number; year: n
 }
 
 /** 国の特色の材料（計算値による分類）。説明文の生成は第 3 ラウンド §5 で行う */
+const CLAIM_STYLE: Record<ClaimKind, string> = {
+  fact: 'bg-emerald-950 text-emerald-300',
+  model: 'bg-sky-950 text-sky-300',
+  inference: 'bg-amber-950 text-amber-300',
+  fiction: 'bg-fuchsia-950 text-fuchsia-300',
+};
+/** 主張の種類（計算値・モデル・解釈・架空）の印をつけて 1 文を表示する */
+export function ClaimLine({ claims }: { claims: Claim[] }) {
+  return (
+    <p className="text-[11px] leading-relaxed text-slate-200">
+      {claims.map((c, k) => (
+        <span key={k}>
+          <span className={`mr-0.5 rounded px-0.5 align-[1px] text-[9px] ${CLAIM_STYLE[c.kind]}`}>{CLAIM_LABEL[c.kind]}</span>
+          {term(c.text)}
+        </span>
+      ))}
+    </p>
+  );
+}
+export function ClaimLegend() {
+  return (
+    <p className="mt-1 text-[10px] leading-snug text-slate-500">
+      {(Object.keys(CLAIM_LABEL) as ClaimKind[]).map((k) => (
+        <span key={k} className="mr-2"><span className={`rounded px-0.5 text-[9px] ${CLAIM_STYLE[k]}`}>{CLAIM_LABEL[k]}</span> {CLAIM_DESC[k]}</span>
+      ))}
+    </p>
+  );
+}
+const CLAIM_DESC: Record<ClaimKind, string> = {
+  fact: 'この世界で計算した値',
+  model: '地球の知見に基づく仮定・仮置きの係数',
+  inference: '計算値からの解釈',
+  fiction: 'マナ・魔石・魔物に関わる設定',
+};
+
 export function TraitsSection({ h, id, year }: { h: History; id: number; year: number }) {
   const t = nationTraits(h, id, year);
   if (!t) return null;
   const rows: [string, string, Fact[], string[]][] = [
     ['主要産業', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
+    ['統治の形', t.regime.label, t.regime.facts, t.regime.chain],
     ['食の基盤', t.food.label, t.food.facts, t.food.chain],
     ['魔物との関係', t.monsters.label, t.monsters.facts, t.monsters.chain],
     ['魔法の使われ方', t.magic.label, t.magic.facts, t.magic.chain],
@@ -389,8 +483,11 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
     <div>
       <h4 className="text-xs font-semibold text-slate-300">国の特色（計算値による分類）</h4>
       <details className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5" open>
-        <summary className="cursor-pointer text-[11px] text-slate-400">なぜこの特色か（解釈。根拠は下の計算値と各項目）</summary>
-        <p className="mt-0.5 text-[11px] leading-relaxed text-slate-200">{t.story.join('')}</p>
+        <summary className="cursor-pointer text-[11px] text-slate-400">なぜこの特色か（印は主張の種類。根拠は下の計算値と各項目）</summary>
+        <div className="mt-0.5 space-y-1">
+          {t.claims.map((cs, k) => <ClaimLine key={k} claims={cs} />)}
+        </div>
+        <ClaimLegend />
         <Facts facts={t.geography.facts} />
       </details>
       {rows.map(([k, v, facts, chain]) => (

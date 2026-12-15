@@ -208,11 +208,17 @@ describe('文化と宗教', () => {
     expect(Math.max(...count.values())).toBeGreaterThanOrEqual(10);
   });
 
-  it('聖戦は異教徒との戦いを教義に持つ宗教（天空神・武神）の国だけが起こし、民族統一は同胞の住む土地に向かう', () => {
+  it('聖戦は、異教徒との戦争を重ねて聖戦を説くようになった宗教の国だけが起こし、民族統一は同胞の住む土地に向かう', () => {
     for (const seed of SEEDS) {
       const h = hist(seed);
       for (const e of h.events.filter((x) => x.kind === 'war')) {
-        if (e.motives?.[0] === 'holy') expect(e.chain[0]).toMatch(/天空神の一神教|武神と守護聖人/);
+        if (e.motives?.includes('holy')) {
+          const ev = e.evidence!.find((m) => m.kind === 'holy')!;
+          const since = ev.facts.find((f) => f.label.startsWith('国教が聖戦を説くようになった年'))!.value;
+          expect(since).toBeLessThanOrEqual(e.year);
+          // 聖戦の教義は、その年までに記録された「聖戦を説くようになる」出来事の後にだけある
+          expect(h.events.some((x) => x.kind === 'religion' && x.title.includes('聖戦を説くようになる') && x.year === since)).toBe(true);
+        }
         if (e.motives?.[0] === 'irredentism') {
           // 同化は同じターンの戦争より先に進むので、戦争の年のスナップショットで比べる
           const at = snapshotAt(h, e.year);

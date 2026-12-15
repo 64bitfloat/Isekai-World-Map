@@ -398,9 +398,9 @@ function BarExtras({ viewYear }: { viewYear: number }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-slate-400">地図に塗る</span>
         <div className="flex overflow-hidden rounded-full border border-slate-700">
-          {(['nation', 'culture', 'religion'] as const).map((m) => (
-            <button key={m} type="button" onClick={() => setMode(m)} className={seg(mode === m)} aria-pressed={mode === m}>
-              {m === 'nation' ? '国家' : m === 'culture' ? '民族' : '宗教'}
+          {(['nation', 'culture', 'family', 'religion'] as const).map((m) => (
+            <button key={m} type="button" onClick={() => setMode(m)} className={seg(mode === m)} aria-pressed={mode === m} title={m === 'family' ? '同じ祖語から分かれた言語のまとまり（語族）で塗る' : undefined}>
+              {m === 'nation' ? '国家' : m === 'culture' ? '民族' : m === 'family' ? '語族' : '宗教'}
             </button>
           ))}
         </div>

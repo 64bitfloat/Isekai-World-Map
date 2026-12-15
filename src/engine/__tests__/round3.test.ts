@@ -47,7 +47,7 @@ describe('§3 政体の閾値（マナの水準に合わせる）と力学係数
       const mBase = capW(h, 'martial');
       const aBase = capW(h, 'arcane');
       for (const p of h.polities.filter((x) => x.kindCandidates.length > 0)) {
-        const chosen = p.kindCandidates.find((c) => c.met)!;
+        const chosen = p.kindCandidates.find((c) => c.chosen)!;
         if (chosen.kind === 'march' && chosen.label === '魔物の脅威（辺境伯領）') {
           const fm = chosen.facts.find((x) => x.label === '尚武')!;
           const ff = chosen.facts.find((x) => x.label === '要害')!;

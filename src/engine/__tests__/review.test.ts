@@ -98,14 +98,22 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
     expect(n).toBeGreaterThan(0);
   });
 
-  it.each(seeds)('seed=%s: 独立国の政体は分離元からの継承として根拠を残す', (seed) => {
+  it.each(seeds)('seed=%s: 独立国の政体は、分離元の継承を重みに含めて選び、根拠を残す', (seed) => {
     const h = simulateHistory(reviewWorld(seed));
     const split = h.polities.filter((p) => p.parent >= 0);
     expect(split.length).toBeGreaterThan(0);
+    let inherited = 0;
     for (const p of split) {
-      expect(p.kindCandidates.length).toBeGreaterThan(0);
-      expect(p.kindCandidates.find((c) => c.met)!.kind).toBe(p.kind);
+      const chosen = p.kindCandidates.filter((c) => c.chosen);
+      expect(chosen.length).toBe(1);
+      expect(chosen[0].met).toBe(true);
+      expect(chosen[0].kind === 'irrigation' ? 'kingdom' : chosen[0].kind).toBe(p.kind);
+      if (p.kind === h.polities[p.parent].kind) inherited++;
+      const pk = p.kindCandidates.find((c) => c.kind === h.polities[p.parent].kind && c.met);
+      if (pk) expect(pk.facts.some((f) => f.label === '選ばれる重み' && f.test!.includes('分離元の継承 1.0'))).toBe(true);
     }
+    // 継承しやすいが、必ずではない
+    expect(inherited / split.length).toBeGreaterThan(0.5);
   });
 
   it.each(seeds)('seed=%s: 計算していない具体的な出来事を断定しない', (seed) => {
@@ -117,14 +125,25 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
     }
   });
 
-  it.each(seeds)('seed=%s: 政体は候補を優先順に評価し、条件を満たした最初の候補が採用される', (seed) => {
+  it.each(seeds)('seed=%s: 政体は条件を満たす候補から重みで選び、確率の合計は 1、条件を満たさない候補は選ばれない', (seed) => {
     const h = simulateHistory(reviewWorld(seed));
     const founded = h.polities.filter((p) => p.parent < 0);
     expect(founded.length).toBeGreaterThan(10);
     for (const p of founded) {
       expect(p.kindCandidates.length).toBe(7);
-      const first = p.kindCandidates.find((c) => c.met)!;
-      expect(first.kind === 'irrigation' ? 'kingdom' : first.kind).toBe(p.kind);
+      const chosen = p.kindCandidates.find((c) => c.chosen)!;
+      expect(chosen.met).toBe(true);
+      expect(chosen.kind === 'irrigation' ? 'kingdom' : chosen.kind).toBe(p.kind);
+      expect(p.kindCandidates.reduce((a, c) => a + (c.p ?? 0), 0)).toBeCloseTo(1, 6);
+      for (const c of p.kindCandidates) if (!c.met) expect(c.p).toBe(0);
+      // 乱数は、重みの累積のうち選ばれた候補の区間に入る
+      const ev = h.events.find((e) => e.kind === 'found' && e.polities[0] === p.id)!;
+      const u = ev.facts!.find((f) => f.label.startsWith('政体の乱数'))!.value;
+      let acc = 0;
+      for (const c of p.kindCandidates) {
+        if (c === chosen) { expect(u).toBeGreaterThanOrEqual(acc - 1e-9); expect(u).toBeLessThan(acc + c.p! + 1e-9); break; }
+        acc += c.p!;
+      }
       for (const c of p.kindCandidates) for (const f of c.facts) if (f.met !== undefined && f.test) expect(c.met || !f.met || c.facts.some((g) => g.met === false)).toBe(true);
     }
   });

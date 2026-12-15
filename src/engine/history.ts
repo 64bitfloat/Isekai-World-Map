@@ -106,8 +106,15 @@ export interface Motive {
 export interface KindCandidate {
   kind: PolityKind | 'irrigation';
   label: string;
+  /** 地理の条件を満たす（満たさない候補の重みは 0） */
   met: boolean;
   facts: Fact[];
+  /** 選ばれる重み（地理 + 近隣の制度の伝播 + 分離元の継承） */
+  weight?: number;
+  /** 選ばれる確率 = 重み / 重みの合計 */
+  p?: number;
+  /** 採用された候補 */
+  chosen?: boolean;
 }
 
 export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse';
@@ -150,6 +157,9 @@ export type PolityKind = 'kingdom' | 'theocracy' | 'march' | 'horde' | 'merchant
  * 王国・教国・ハン国は 1（教国は宗教の伝播、ハン国は遊牧と略奪の別の処理を持つ）
  */
 export interface KindEffect { levy: number; defense: number; trade: number; portTrade: number; magi: number }
+/** 政体の種類の名前 */
+export const KIND_NAME: Record<PolityKind, string> = { kingdom: '王国', horde: '遊牧国家', theocracy: '教国', march: '辺境伯領', merchant: '商業共和国', arcane: '魔導国' };
+
 export const KIND_EFFECT: Record<PolityKind, KindEffect> = {
   kingdom: { levy: 1, defense: 0, trade: 1, portTrade: 1, magi: 1 },
   theocracy: { levy: 1, defense: 0, trade: 1, portTrade: 1, magi: 1 },
@@ -211,6 +221,10 @@ export interface Religion {
   founded: number;
   origin: number;
   chain: string[];
+  /** 分かれた元の宗教（なければ -1。古い保存にはない） */
+  parent?: number;
+  /** 聖戦を説くようになった年（説かなければ null。古い保存にはない） */
+  militant?: number | null;
 }
 
 /** 魔石の収支（世界全体、0 年からの累計）[マナ] */
@@ -345,9 +359,9 @@ export const SECESSION_P = 0.35;
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
  * 計算の結果が変わる変更をしたら上げる
  */
-export const HISTORY_ENGINE_VERSION = 3;
+export const HISTORY_ENGINE_VERSION = 4;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
-export const HISTORY_RNG_VERSION = 2;
+export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -360,6 +374,13 @@ const CULTURE_SPLIT_KM = 2200;
 const ASSIMILATION = 0.003;
 /** 宗教: 普遍宗教が生まれ始める年（枢軸時代）、宗教の上限数、伝播の強さ */
 const AXIAL_START = 600;
+/** 異教徒の国との戦争がこの回数に達すると、聖戦の教義が育ちうる */
+const INFIDEL_WARS = 5;
+/**
+ * 異教徒との戦争 1 回あたりに聖戦の教義が育つ確率（仮置き）。地球では、普遍宗教の一神教（十字軍・ジハード）や
+ * 戦士の信仰で聖戦の観念が育ち、多神教の豊穣信仰ではまれだった
+ */
+const MILITANT_P: Record<ReligionKind, number> = { war: 0.1, sky: 0.05, spring: 0.01, river: 0.002, arcane: 0.002 };
 const MAX_RELIGIONS = 9;
 const MAX_SPRING_RELIGIONS = 3;
 const RELIGION_SPREAD = 0.06;
@@ -667,12 +688,83 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     return id;
   };
 
-  const newReligion = (prov: number, year: number, kind: ReligionKind, chain: string[]) => {
+  /**
+   * 政体を選ぶ: 地理の条件を満たす候補から、重みに比例して乱数で選ぶ（優先順の固定表にしない）。
+   * 重み = 地理（条件をどれだけ超えるか）+ 近隣の国の制度の伝播（隣国の政体の割合 × 0.6）+ 分離元の制度の継承（+1）。
+   * 重みの値は仮置き（モデルの仮定）で、すべて facts に残す
+   */
+  const chooseKind = (i: number, parent: number, r: Rng): { kind: PolityKind; cands: KindCandidate[]; chosen: KindCandidate; roll: number } => {
+    const p = P[i];
+    const marchExcess = Math.max(p.martial - marchMartial, p.fortress - marchFortress);
+    const arcaneExcess = p.arcane - arcaneMin;
+    const nb = new Map<PolityKind, number>();
+    const seen = new Set<number>();
+    for (const l of p.links) {
+      const o = owner[l.to];
+      if (o < 0 || o === parent || seen.has(o) || polities[o].fell !== null) continue;
+      seen.add(o);
+      nb.set(polities[o].kind, (nb.get(polities[o].kind) ?? 0) + 1);
+    }
+    const nbN = seen.size;
+    const holyCity = relOf[i] >= 0 && religions[relOf[i]].origin === i;
+    const port = p.coastal && (p.riverMouth || traffic[i] > 0.15);
+    const cands: KindCandidate[] = [
+      { kind: 'horde', label: '遊牧（ハン国）', met: p.nomadic, weight: 4, facts: [fact('遊牧適地（草原・乾燥）', p.nomadic ? 1 : 0, '= 1', p.nomadic)] },
+      { kind: 'theocracy', label: '聖地・聖都（教国）', met: p.sanctuary > 0.5 || holyCity, weight: 0.8 + 2 * Math.max(0, p.sanctuary - 0.5) + (holyCity ? 1 : 0), facts: [
+        fact('聖地度（マナの泉）', p.sanctuary, '> 0.5', p.sanctuary > 0.5),
+        fact('宗教が生まれた州（聖都）', holyCity ? 1 : 0, '= 1', holyCity),
+      ] },
+      { kind: 'march', label: '魔物の脅威（辺境伯領）', met: marchExcess > 0, weight: 0.8 + 3 * Math.max(0, marchExcess), facts: [
+        fact('尚武', p.martial, `> ${MARCH_MARGIN.martial} + 世界の定住地の平均 ${martialBase.toFixed(2)}`, p.martial > marchMartial),
+        fact('要害', p.fortress, `> ${MARCH_MARGIN.fortress} + 世界の定住地の平均 ${fortressBase.toFixed(2)}`, p.fortress > marchFortress),
+        fact('魔物の脅威', p.threat),
+      ] },
+      { kind: 'arcane', label: '魔術（魔導国）', met: arcaneExcess > 0, weight: 0.8 + 3 * Math.max(0, arcaneExcess), facts: [fact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0)] },
+      { kind: 'merchant', label: '港の都市（商業共和国）', met: port, weight: (p.riverMouth ? 0.8 : 0.4) + 2 * traffic[i], facts: [
+        fact('海に面する', p.coastal ? 1 : 0, '= 1', p.coastal),
+        fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, '= 1（なければ交易量 > 0.15）', p.riverMouth),
+        fact('交易量（世界最大 = 1）', traffic[i], '> 0.15（河口がないとき）', traffic[i] > 0.15),
+      ] },
+      { kind: 'irrigation', label: '灌漑（王国）', met: irrigated[i] && arid[i] >= 0.5, weight: 1.2, facts: [
+        fact('灌漑可能（大河が流れる）', irrigated[i] ? 1 : 0, '= 1', irrigated[i]),
+        fact('乾燥度', arid[i], '≥ 0.5', arid[i] >= 0.5),
+      ] },
+      { kind: 'kingdom', label: '農耕（王国）', met: true, weight: 1, facts: [fact('人口', pop[i], `≥ ${STATE_POP}`, pop[i] >= STATE_POP, '人')] },
+    ];
+    let total = 0;
+    for (const c of cands) {
+      const k: PolityKind = c.kind === 'irrigation' ? 'kingdom' : c.kind;
+      if (!c.met) { c.weight = 0; continue; }
+      const geo = c.weight!;
+      const diffusion = nbN ? (0.6 * (nb.get(k) ?? 0)) / nbN : 0;
+      const inherit = parent >= 0 && polities[parent].kind === k && c.kind !== 'irrigation' ? 1 : 0;
+      // 草原では定住の制度は根づきにくい
+      const steppe = p.nomadic && k !== 'horde' ? 0.15 : 1;
+      c.weight = (geo + diffusion + inherit) * steppe;
+      c.facts.push(fact('選ばれる重み', c.weight, `= (地理 ${geo.toFixed(2)} + 近隣の制度 ${diffusion.toFixed(2)} + 分離元の継承 ${inherit.toFixed(1)})${steppe < 1 ? ' × 草原 0.15' : ''}`));
+      total += c.weight;
+    }
+    const roll = r.next();
+    let acc = 0;
+    let chosen = cands[cands.length - 1];
+    for (const c of cands) c.p = total > 0 ? c.weight! / total : 0;
+    for (const c of cands) {
+      if (!c.met) continue;
+      if (roll * total < acc + c.weight!) { chosen = c; acc = Infinity; break; }
+      acc += c.weight!;
+    }
+    for (const c of cands) if (c.met) c.facts.push(fact('選ばれる確率（重み / 合計）', c.p!));
+    chosen.chosen = true;
+    return { kind: chosen.kind === 'irrigation' ? 'kingdom' : chosen.kind, cands, chosen, roll };
+  };
+
+  const newReligion = (prov: number, year: number, kind: ReligionKind, chain: string[], parent = -1) => {
     const id = religions.length;
     const fam = cultureOf[prov] >= 0 ? cultures[cultureOf[prov]].family : id;
     const base = makeName(rng.fork(`religion-${id}`), fam);
     const name = kind === 'spring' ? `${base}泉教` : kind === 'sky' ? `${base}教` : kind === 'war' ? `${base}武神教` : kind === 'arcane' ? `${base}学派` : `${base}神殿信仰`;
-    religions.push({ id, name, kind, color: hsl((id * 97 + 200) % 360, 0.6, 0.45), founded: year, origin: prov, chain });
+    religions.push({ id, name, kind, color: hsl((id * 97 + 200) % 360, 0.6, 0.45), founded: year, origin: prov, chain, parent, militant: null });
+    infidelWars.push(0);
     relOf[prov] = id;
     return id;
   };
@@ -680,6 +772,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const stateCulture = (id: number) => (capital[id] >= 0 ? cultureOf[capital[id]] : -1);
   const stateReligion = (id: number) => (capital[id] >= 0 ? relOf[capital[id]] : -1);
   const stateRelPrev: number[] = [];
+  /** 宗教ごとの、異教徒の国との戦争の回数（聖戦の教義が育つ材料） */
+  const infidelWars: number[] = [];
+  /** 国家が意図して国教を定めた年（首都の改宗と区別する） */
+  const adoptedAt = new Map<number, { year: number; share: number; from: number }>();
   const stateCapPrev: number[] = [];
 
   // ---- 統治距離（首都からの移動日数, 自国領と隣接州のみ）
@@ -788,15 +884,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
    * 国を地域ごとに割る: seats[0] の地域が元の国に残り、他の席はそれぞれ新しい国（地方政権）になる。
    * 各州は、いちばん近い席の地域に入る。新しい国の id を返す
    */
-  const splitPolity = (id: number, seats: number[], year: number, origin: string[], label: string) => {
+  const splitPolity = (id: number, seats: number[], year: number, origin: string[], label: string, r: Rng) => {
     const mine = ownedBy(id);
     const nids: number[] = [];
     for (let k = 1; k < seats.length; k++) {
       const seat = seats[k];
-      const inheritedKind: PolityKind = P[seat].nomadic ? 'horde' : polities[id].kind === 'horde' ? 'kingdom' : polities[id].kind;
-      const nid = newPolity(seat, year, inheritedKind, [...origin, `→ ${regionName(seat)}を拠点に${label}`], id, [
-        { kind: inheritedKind, label: `分離元（${polities[id].name}）の政体を継承`, met: true, facts: [fact('分離元の国（国 id）', id)] },
-      ]);
+      const ck = chooseKind(seat, id, r);
+      const nid = newPolity(seat, year, ck.kind, [...origin, `→ ${regionName(seat)}を拠点に${label}（政体は${ck.chosen.label}）`], id, ck.cands);
       polities[nid].name = makeName(rng.fork(`split-${nid}`), cultureOf[seat] >= 0 ? cultures[cultureOf[seat]].family : culture[id]);
       momentum[nid] = 0;
       nids.push(nid);
@@ -1171,7 +1265,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       security: `${polities[a].name}は先制攻撃を「守り」と称するだろう。こちらから見れば侵略`,
       sanctuary: '聖地を奪いに来る。信仰が絡むので、住民も激しく抵抗するだろう',
       holy: '異教徒討伐の名目で攻めてくる。和解の余地は小さい',
-      irredentism: `住民は${polities[a].name}と同じ民族で、引き留めるのは難しい。住民が呼応するかは計算していない`,
+      irredentism: `住民は${polities[a].name}と同じ民族で、${polities[a].name}はそれを領有の根拠に掲げている`,
       conquest: `${polities[a].name}は勝ち続けて勢いがある。ここで止めなければ、次は周りの国が狙われる`,
     };
     const defender: DecisionView = {
@@ -1348,33 +1442,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (!farming && !p.nomadic) continue;
       // 周囲に既存国家の首都が近ければ、その国に服属する（下の 4 で処理）
       if (p.links.some((l) => owner[l.to] >= 0 && l.barrier < 0.6)) continue;
-      // 政体の候補を優先順に評価し、条件を満たした最初のものを採用する（全候補の根拠を残す）。
-      // 辺境伯領と魔導国の両方を満たすときは、閾値を大きく超えている方を先に評価する
-      const marchExcess = Math.max(p.martial - marchMartial, p.fortress - marchFortress);
-      const marchMet = marchExcess > 0;
-      const arcaneExcess = p.arcane - arcaneMin;
-      const arcaneMet = arcaneExcess > 0;
-      const cands: KindCandidate[] = [
-        { kind: 'horde', label: '遊牧（ハン国）', met: p.nomadic, facts: [fact('遊牧適地（草原・乾燥）', p.nomadic ? 1 : 0, '= 1', p.nomadic)] },
-        { kind: 'theocracy', label: '聖地（教国）', met: p.sanctuary > 0.5, facts: [fact('聖地度（マナの泉）', p.sanctuary, '> 0.5', p.sanctuary > 0.5)] },
-        { kind: 'march', label: '魔物の脅威（辺境伯領）', met: marchMet, facts: [
-          fact('尚武', p.martial, `> ${MARCH_MARGIN.martial} + 世界の定住地の平均 ${martialBase.toFixed(2)}`, p.martial > marchMartial),
-          fact('要害', p.fortress, `> ${MARCH_MARGIN.fortress} + 世界の定住地の平均 ${fortressBase.toFixed(2)}`, p.fortress > marchFortress),
-          fact('魔物の脅威', p.threat),
-          ...(marchMet && arcaneMet ? [fact('辺境伯領の条件の超過分 − 魔導国の条件の超過分（大きい方を先に評価）', marchExcess - arcaneExcess)] : []),
-        ] },
-        { kind: 'arcane', label: '魔術（魔導国）', met: arcaneMet, facts: [fact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneMet)] },
-        { kind: 'merchant', label: '河口の港（商業共和国）', met: p.coastal && p.riverMouth, facts: [fact('海に面する', p.coastal ? 1 : 0, '= 1', p.coastal), fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, '= 1', p.riverMouth)] },
-        { kind: 'irrigation', label: '灌漑（王国）', met: irrigated[i], facts: [fact('灌漑可能（乾燥地を大河が流れる）', irrigated[i] ? 1 : 0, '= 1', irrigated[i])] },
-        { kind: 'kingdom', label: '農耕（王国）', met: true, facts: [fact('人口', pop[i], `≥ ${STATE_POP}`, pop[i] >= STATE_POP, '人')] },
-      ];
-      if (marchMet && arcaneMet && arcaneExcess > marchExcess) {
-        const ai = cands.findIndex((c) => c.kind === 'arcane');
-        const [ac] = cands.splice(ai, 1);
-        cands.splice(cands.findIndex((c) => c.kind === 'march'), 0, ac);
-      }
-      const chosen = cands.find((c) => c.met)!;
-      const kind: PolityKind = chosen.kind === 'irrigation' ? 'kingdom' : chosen.kind;
+      // 政体: 地理の条件を満たす候補から、重み（地理・近隣の制度・継承）に比例して選ぶ
+      const { kind, cands, chosen, roll: kindRoll } = chooseKind(i, -1, trng);
       const origin: string[] = [];
       if (chosen.kind === 'horde') {
         origin.push('雨が少なく穀物より牧草が育つ草原', '→ 家畜を連れて移動する遊牧民', '→ 騎馬の機動力で部族が連合し、ハン国が生まれる');
@@ -1385,7 +1454,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       } else if (chosen.kind === 'arcane') {
         origin.push('マナが濃く、魔石が採れる', '→ 魔術の知識が富と力になる', '→ 魔術師の評議会が治める魔導国が生まれる');
       } else if (chosen.kind === 'merchant') {
-        origin.push('海に注ぐ大河の河口に面した港', '→ 流域の産物と海の交易が集まる', '→ 商人の寡頭制が治める商業共和国が生まれる');
+        origin.push(p.riverMouth ? '海に注ぐ大河の河口に面した港' : `交易量の多い港（世界最大の ${pct(traffic[i])}）`, p.riverMouth ? '→ 流域の産物と海の交易が集まる' : '→ 海の交易が集まる', '→ 商人の寡頭制が治める商業共和国が生まれる（政体は重みで選ばれた。王国になる可能性もあった）');
       } else if (chosen.kind === 'irrigation') {
         origin.push('乾燥地を大河が流れ、灌漑なしでは農耕が難しい', '→ 用水路の建設と配水の管理には強い統制が要る（と考えられる）', `→ 人口 ${fmtPop(pop[i])} を束ねる王権が生まれる`);
       } else {
@@ -1415,7 +1484,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         }
       }
       const id = newPolity(i, year, kind, origin, -1, cands);
-      record({ year, kind: 'found', title: `${polities[id].name}の建国`, chain: origin, facts: [...chosen.facts, fact('周囲に障壁の低い既存国家', 0, '= 0', true)], polities: [id], province: i });
+      record({ year, kind: 'found', title: `${polities[id].name}の建国`, chain: origin, facts: [...chosen.facts, fact('政体の乱数（丸めない値、重みの累積に当てる）', kindRoll), fact('周囲に障壁の低い既存国家', 0, '= 0', true)], polities: [id], province: i });
     }
 
     // ---- 文化の同化と宗教（発生・伝播・国教化）
@@ -1434,32 +1503,44 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (religions.length < MAX_RELIGIONS) {
         for (let i = 0; i < n && religions.length < MAX_RELIGIONS; i++) {
           const p = P[i];
-          if (relOf[i] >= 0) continue;
           const springs = religions.filter((r) => r.kind === 'spring').length;
-          if (p.sanctuary > 0.5 && springs < MAX_SPRING_RELIGIONS && pop[i] > STATE_POP * 0.7 && trng.next() < 0.006) {
+          if (relOf[i] < 0 && p.sanctuary > 0.5 && springs < MAX_SPRING_RELIGIONS && pop[i] > STATE_POP * 0.7 && trng.next() < 0.006) {
             const id = newReligion(i, year, 'spring', [
               `${regionName(i)}で地脈のマナが地表に噴き出す`,
               '→ 泉のそばでは病が癒え、奇跡が起きると信じられる（推測: 治癒は計算していない）',
               '→ 泉を神の恵みとして祀る巡礼の信仰が生まれる',
             ]);
             record({ year, kind: 'religion', title: `${religions[id].name}の成立`, chain: religions[id].chain, polities: owner[i] >= 0 ? [owner[i]] : [], province: i });
-          } else if (year >= AXIAL_START && traffic[i] > 0.5 && pop[i] > STATE_POP * 1.5 && trng.next() < 0.01) {
-            const head = ['交易の要衝で、多くの民族と思想が出会う', '→ 民族を越えた救いを説く教えが生まれる（都市の不安や格差は計算していない: 推測）'];
-            let kind: ReligionKind = 'river';
-            let doctrine: string[];
-            if (arid[i] > 0.5) {
-              kind = 'sky';
-              doctrine = ['乾いた大地では空と太陽が生死を決める', '→ 天にただ一柱の神を仰ぎ、契約と律法を重んじる一神教（隊商とともに広がり、異教徒への聖戦を説く）'];
-            } else if (p.threat > 0.35 || p.martial > 0.4) {
-              kind = 'war';
-              doctrine = [`魔物の脅威 ${pct(p.threat)} の土地`, '→ 魔物を討つ武神と、戦死した英雄を守護聖人として祀る（騎士修道会が生まれ、異教徒への聖戦を説く）'];
-            } else if (p.arcane > 0.4) {
-              kind = 'arcane';
-              doctrine = ['マナが濃く、魔術の研究が進む', '→ 世界をマナの原理で説明し、神々より法則を重んじる学派'];
-            } else {
-              doctrine = [irrigated[i] ? '大河の氾濫が豊穣を決める' : '季節の雨が豊穣を決める', '→ 河・太陽・大地の神々を祀り、王を神の代理とする多神教（神殿と暦が発達）'];
-            }
-            const id = newReligion(i, year, kind, [...head, ...doctrine]);
+          } else if (year >= AXIAL_START && traffic[i] > 0.5 && pop[i] > STATE_POP * 1.5 && trng.next() < (relOf[i] >= 0 ? 0.005 : 0.01)) {
+            // 教義は地理と既存の信仰から重みで選ぶ（乾燥地なら一神教、という固定表にしない）。
+            // 既存の信仰がある土地では、その改革派として生まれやすい（教義の連続性）
+            const par = relOf[i] >= 0 ? relOf[i] : -1;
+            const parKind = par >= 0 ? religions[par].kind : null;
+            const pastoralShare = (() => { let a = 0, h2 = 0; for (const c of p.cells) { a += eco.agriculture[c]; h2 += eco.pastoral[c]; } return h2 / Math.max(1e-9, a + h2); })();
+            const wts: { kind: ReligionKind; geo: number; why: string }[] = [
+              { kind: 'river', geo: 1 + (irrigated[i] ? 0.5 : 0), why: '農耕の豊穣を祈る多神教は、前近代の農耕社会で最も多い（地球の宗教史）' },
+              { kind: 'sky', geo: 0.3 + 0.8 * arid[i] + 0.6 * pastoralShare, why: `乾燥度 ${arid[i].toFixed(2)}・牧畜の割合 ${pastoralShare.toFixed(2)}（牧畜民の天空神の伝統は一神教の土壌の一つ）` },
+              { kind: 'war', geo: 2 * p.threat, why: `魔物の脅威 ${p.threat.toFixed(2)}` },
+              { kind: 'arcane', geo: 1.5 * Math.max(0, p.arcane - 0.2), why: `魔導適性 ${p.arcane.toFixed(2)}` },
+            ];
+            const totalW = wts.reduce((acc, x) => acc + x.geo + (x.kind === parKind ? 1.5 : 0), 0);
+            const u = trng.next() * totalW;
+            let accW = 0;
+            let pick = wts[0];
+            for (const x of wts) { accW += x.geo + (x.kind === parKind ? 1.5 : 0); if (u < accW) { pick = x; break; } }
+            const kind: ReligionKind = pick.kind;
+            const pk = (x: (typeof wts)[number]) => (x.geo + (x.kind === parKind ? 1.5 : 0)) / totalW;
+            const head = [
+              '交易の要衝で、多くの民族と思想が出会う',
+              par >= 0 ? `→ 土地の信仰（${religions[par].name}）の改革を説く一派が生まれる（都市の不安や格差は計算していない: 推測）` : '→ 民族を越えた救いを説く教えが生まれる（都市の不安や格差は計算していない: 推測）',
+            ];
+            const doctrine: string[] =
+              kind === 'sky' ? ['→ 天の唯一神を仰ぎ、契約と律法を重んじる教えになる（聖戦の教義は、異教徒との戦争を重ねたときにだけ育つ）']
+              : kind === 'war' ? [`→ 魔物の脅威 ${pct(p.threat)} の土地で、魔物を討つ武神と英雄を守護聖人として祀る`]
+              : kind === 'arcane' ? ['→ 世界をマナの原理で説明し、神々より法則を重んじる学派になる']
+              : [irrigated[i] ? '→ 大河の氾濫と豊穣の神々を祀る多神教になる（神殿と暦が発達すると考えられる: 推測）' : '→ 季節の雨と豊穣の神々を祀る多神教になる（神殿と暦が発達すると考えられる: 推測）'];
+            doctrine.push(`（教義の選択は重みによる: ${wts.map((x) => `${RELIGION_KIND[x.kind]} ${pct(pk(x))}`).join('・')}。${pick.why}${par >= 0 ? `。元の信仰と同じ教義に +1.5` : ''}。重みは仮置き）`);
+            const id = newReligion(i, year, kind, [...head, ...doctrine], par);
             record({ year, kind: 'religion', title: `${religions[id].name}の成立`, chain: religions[id].chain, polities: owner[i] >= 0 ? [owner[i]] : [], province: i });
           }
         }
@@ -1487,7 +1568,26 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const sr = stateReligion(o);
         if (sr >= 0 && relOf[i] !== sr && trng.next() < 0.012) relOf[i] = sr;
       }
-      // 国教化（首都が改宗した）
+      // 国家の選択による国教化: 領内の多数派の信仰が首都の信仰と違うと、支配層は多数派に合わせて国をまとめようとする
+      for (const pol of polities) {
+        if (pol.fell !== null || capital[pol.id] < 0) continue;
+        const cur = stateReligion(pol.id);
+        const byRel = new Map<number, number>();
+        let tot = 0;
+        for (let i = 0; i < n; i++) {
+          if (owner[i] !== pol.id) continue;
+          tot += pop[i];
+          if (relOf[i] >= 0) byRel.set(relOf[i], (byRel.get(relOf[i]) ?? 0) + pop[i]);
+        }
+        let topR = -1, topP = 0;
+        for (const [r, v] of byRel) if (v > topP) { topP = v; topR = r; }
+        const share = tot > 0 ? topP / tot : 0;
+        if (topR < 0 || topR === cur || share < 0.5) continue;
+        if (trng.next() >= 0.05) continue;
+        relOf[capital[pol.id]] = topR;
+        adoptedAt.set(pol.id, { year, share, from: cur });
+      }
+      // 国教化（首都の信仰が変わった）
       for (const pol of polities) {
         if (pol.fell !== null) continue;
         const now = stateReligion(pol.id);
@@ -1496,15 +1596,31 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         stateCapPrev[pol.id] = capital[pol.id];
         if (now >= 0 && now !== before && sameCapital && year > pol.founded) {
           const rel = religions[now];
-          record({
-            year, kind: 'convert', title: `${pol.name}が${rel.name}を国教とする`,
-            chain: [
-              `${rel.name}（${RELIGION_KIND[rel.kind]}）が交易路を通じて首都に届く`,
-              before >= 0 ? `→ 国教を旧来の${religions[before].name}から改める` : '→ 祖霊・精霊信仰に代わり、国教とする',
-              '→ 一つの信仰で多民族の国をまとめ、同じ信仰の交易相手と結びつく',
-            ],
-            polities: [pol.id], province: capital[pol.id],
-          });
+          const ad = adoptedAt.get(pol.id);
+          const intended = ad !== undefined && ad.year === year;
+          record(intended
+            ? {
+                year, kind: 'convert', title: `${pol.name}が${rel.name}を国教に定める`,
+                chain: [
+                  `領内の人口の ${pct(ad.share)} が${rel.name}（${RELIGION_KIND[rel.kind]}）を奉じ、首都の信仰${before >= 0 ? `（${religions[before].name}）` : '（祖霊・精霊信仰）'}と違う`,
+                  '→ 支配層が多数派の信仰に合わせて国をまとめようとする（国家の意図としてモデル化: 確率 5%/10 年は仮置き）',
+                  `→ 首都の神殿を${rel.name}に改め、国教とする`,
+                ],
+                facts: [
+                  fact(`領内の人口のうち${rel.name}の割合`, ad.share, '≥ 0.5', true),
+                  fact('国家が国教を改める確率（10 年あたり）', 0.05),
+                ],
+                polities: [pol.id], province: capital[pol.id],
+              }
+            : {
+                year, kind: 'convert', title: `${pol.name}の首都が${rel.name}に改宗`,
+                chain: [
+                  `${rel.name}（${RELIGION_KIND[rel.kind]}）が交易路・隣の州から首都に広まる`,
+                  `→ 首都の住民の信仰が${before >= 0 ? `${religions[before].name}から` : '祖霊・精霊信仰から'}${rel.name}に変わる`,
+                  '→ 国の宗教（首都の宗教として計算）も変わる。国家の政策による国教化かは計算していない',
+                ],
+                polities: [pol.id], province: capital[pol.id],
+              });
         }
         stateRelPrev[pol.id] = now;
       }
@@ -1593,7 +1709,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 版図が広すぎる国ほど、多くの地方が同時に自立する（到達範囲の外の州 15 州ごとに 1 勢力、最大 5）
       const parties = Math.min(5, 2 + Math.floor((over * mine.length) / 15));
       const seats = [capital[id], seat, ...pickSeats(rivals, seat, parties - 1).slice(1)];
-      const nids = splitPolity(id, seats, year, origin, '地方政権が立つ');
+      const nids = splitPolity(id, seats, year, origin, '地方政権が立つ', trng);
       const nid = nids[0];
       for (const x of [id, ...nids]) dists.set(x, distFrom(x));
       record({ year, kind: 'civilwar', title: `${polities[id].name}の内戦（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [nid, id, ...nids.slice(1)], province: seat,
@@ -1760,7 +1876,20 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               fact('その水系で通る下流の州の数', up.through.length),
             ], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ その川は${polities[b].name}領の${regionName(t)}を通って海に注ぐ`, '→ 河口を押さえられると、海への出口と交易に通行税をかけられる', '→ 流域の出口を奪う'] });
           } else if (tp.basin >= 0 && tp.basin === capBasin) {
-            motives.push({ kind: 'basin', weight: 0.35, facts: [fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true)], chain: ['同じ大河の流域は治水・水運で利害が一体', '→ 上流の森林伐採や取水が下流の死活問題になる', '→ 流域を一国にまとめようとする'] });
+            // 上流・下流の関係は、州の水の経路（州内の全セルの経路）で判定する
+            const aUp = myProv.some((i) => P[i].drains.some((x) => x.through.includes(t)));
+            const aDown = P[t].drains.some((x) => x.through.some((j) => owner[j] === a));
+            motives.push({ kind: 'basin', weight: 0.35, facts: [
+              fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true),
+              fact('自国の州の水が相手の州を通って流れる（自国が上流）', aUp ? 1 : 0),
+              fact('相手の州の水が自国の州を通って流れる（自国が下流）', aDown ? 1 : 0),
+            ], chain: [
+              `${regionName(t)}は${polities[a].name}の首都と同じ大河の流域にある`,
+              aUp ? `→ ${polities[a].name}の州の水は${regionName(t)}を通って流れる（${polities[a].name}が上流）`
+              : aDown ? `→ ${regionName(t)}の水は${polities[a].name}の州を通って流れる（${polities[a].name}が下流）`
+              : '→ 水の経路で両国の州が直接つながってはいない',
+              '→ 流域を一国にまとめれば、治水と水運を一体で管理できる（動機のモデル。取水や伐採の影響の大きさは計算していない）',
+            ] });
           }
           if (!hasCoast && tp.coastal) {
             motives.push({ kind: 'sea', weight: 0.5, facts: [fact('自国の沿岸州の数', 0, '= 0', true), fact('相手の州は沿岸', 1, '= 1', true)], chain: [`${polities[a].name}は内陸国で港を持たない`, '→ 交易は隣国の港を通るしかなく、関税と封鎖に弱い', `→ 海に面した${regionName(t)}を求める`] });
@@ -1774,9 +1903,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               infidel ? `→ ${religions[relA].name}の聖地を異教徒（${relB >= 0 ? religions[relB].name : '祖霊信仰'}）の手から奪還する` : '→ 聖地の「解放・保護」を名目に侵攻',
             ] });
           }
-          if (relA >= 0 && relB !== relA && (religions[relA].kind === 'sky' || religions[relA].kind === 'war')) {
-            motives.push({ kind: 'holy', weight: 0.3, facts: [fact('国教の教義が聖戦を説く（天空神・武神）', 1, '= 1', true), fact('相手の国教が異なる', 1, '= 1', true)], chain: [
-              `${polities[a].name}の国教 ${religions[relA].name}（${RELIGION_KIND[religions[relA].kind]}）は異教徒との戦いを教義に持つ`,
+          if (relA >= 0 && relB !== relA && religions[relA].militant != null) {
+            motives.push({ kind: 'holy', weight: 0.3, facts: [fact('国教が聖戦を説くようになった年', religions[relA].militant!, `異教徒の国との戦争 ${INFIDEL_WARS} 回以上で育つ`, true, '年'), fact('相手の国教が異なる', 1, '= 1', true)], chain: [
+              `${polities[a].name}の国教 ${religions[relA].name}（${RELIGION_KIND[religions[relA].kind]}）は、${religions[relA].militant} 年から異教徒との戦いを説く`,
               `→ 隣の${polities[b].name}は${relB >= 0 ? religions[relB].name : '祖霊・精霊信仰'}を奉じる`,
               '→ 聖職者が聖戦を呼びかけると考えられる（推測）',
             ] });
@@ -1786,7 +1915,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             motives.push({ kind: 'irredentism', weight: 0.35, facts: [fact('相手の州の民族 = 自国の支配民族', cultureOf[t], `= ${ca}`, true), fact('相手国の支配民族が異なる', 1, '= 1', true)], chain: [
               `${regionName(t)}には${cultures[ca].name}が住むが、${polities[b].name}（${stateCulture(b) >= 0 ? cultures[stateCulture(b)].name : '他民族'}の国）の支配下にある`,
               '→ 言葉と習慣を同じくする同胞の土地',
-              '→ 民族の統一を掲げて回収する（住民の呼応は計算していない: 推測）',
+              '→ 民族の統一を領有の名目に掲げる',
             ] });
           }
           if (traffic[t] > 0.5) {
@@ -1925,6 +2054,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       atWarUntil[b] = year + HISTORY_STEP;
       const taken: number[] = [];
       let annexed = false;
+      let annexRest = 0;
+      const annexPowerRatio = (power.get(b) ?? 0) / Math.max(1e-12, power.get(a) ?? 0);
       const goal = best.motives[0].kind;
       let terms = { taken: [] as number[], budget: 0, capped: false };
       const momentumBefore = momentum[a];
@@ -1937,6 +2068,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           // 併合: 抗戦をあきらめた支配層が臣従し、全土が編入される
           for (const i of bLeft) { owner[i] = a; taken.push(i); conqueredAt[i] = year; }
           annexed = true;
+          annexRest = bLeft.length;
         }
         // 勢い: 勝つたびに増える（取った州が多いほど大きい）。負けた側の勢いは失われる
         momentum[a] = Math.min(MOMENTUM_MAX, momentum[a] + 0.2 + 0.06 * Math.sqrt(taken.length));
@@ -1989,7 +2121,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ...(allies.length ? [`勢力均衡: ${polities[a].name}の膨張を恐れた${allies.map((c) => polities[c].name).join('・')}が${polities[b].name}に加勢`] : []),
         win
           ? annexed
-            ? `→ ${polities[a].name}が勝利し、${polities[b].name}の全 ${taken.length} 州が併合される（残る州がなくなった）`
+            ? `→ ${polities[a].name}が勝利し、講和で ${terms.taken.length} 州を獲得。残る ${annexRest} 州も明け渡され、${polities[b].name}は併合される（同じ年の「併合」の記録と同じ出来事）`
             : `→ ${polities[a].name}が勝利し、講和で ${taken.length} 州を獲得（戦争目的「${MOTIVE_INFO[goal].name}」と兵力比から最大 ${terms.budget} 州${terms.capped ? '。兵站の届かない州は取らない' : ''}）`
           : `→ ${polities[b].name}が防衛に成功`,
         ...(submitted.length ? [`→ 勝ちの勢いに押され、${submitted.map((c) => polities[c].name).join('・')}が服属`] : []),
@@ -2025,6 +2157,27 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           ] : []),
         ],
       });
+      // 聖戦の教義: 異教徒の国との戦争を重ねた宗教は、戦いを信仰で正当化する教えを育てうる（教義は戦争の結果であって前提ではない）
+      for (const [x, y] of [[a, b], [b, a]] as const) {
+        const rx = stateReligion(x), ry = stateReligion(y);
+        if (rx < 0 || rx === ry) continue;
+        infidelWars[rx]++;
+        const rel = religions[rx];
+        if (rel.militant != null || infidelWars[rx] < INFIDEL_WARS) continue;
+        const pMil = MILITANT_P[rel.kind];
+        const uMil = trng.next();
+        if (uMil >= pMil) continue;
+        rel.militant = year;
+        record({ year, kind: 'religion', title: `${rel.name}が聖戦を説くようになる`, polities: [x], province: capital[x] >= 0 ? capital[x] : t, chain: [
+          `${rel.name}を奉じる国は、異教徒の国と ${infidelWars[rx]} 回戦った`,
+          '→ 戦いを信仰で正当化し、戦死者を殉教者とする教えが育つ（解釈）',
+          '→ 以後、異教徒の国への戦争の動機（聖戦）になりうる',
+        ], facts: [
+          fact('異教徒の国との戦争の回数', infidelWars[rx], `≥ ${INFIDEL_WARS}`, true, '回'),
+          fact(`聖戦の教義が育つ確率（${RELIGION_KIND[rel.kind]}、異教徒との戦争 1 回あたり）`, pMil, '武神 0.1 / 天空神 0.05 / 泉 0.01 / 多神教・魔導 0.002（仮置き）'),
+          fact('乱数（丸めない値）', uMil, `< ${pMil}`, true),
+        ] });
+      }
       // 首都を失った国は遷都、領土がなくなれば滅亡
       if (owner[capital[b]] !== b) {
         const rest = ownedBy(b);
@@ -2036,7 +2189,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           reserveOf.set(a, (reserveOf.get(a) ?? 0) + (reserveOf.get(b) ?? 0));
           reserveOf.set(b, 0);
           record(annexed
-            ? { year, kind: 'annex', title: `${polities[a].name}が${polities[b].name}を併合`, chain: [`${polities[a].name}の兵力は${polities[b].name}の約 ${ratio.toFixed(1)} 倍`, `→ 兵力比が併合の閾値を超え、戦わずに全土が併合される`, '→ 旧王家の処遇は計算していない（臣従したと考えられる: 推測）'], polities: [a, b], province: t }
+            ? { year, kind: 'annex', title: `${polities[a].name}が${polities[b].name}を併合（同年の戦争の講和）`, chain: [
+                `${polities[b].name}は同年の戦争で${polities[a].name}に敗れる（兵力比 ${ratio.toFixed(2)} 倍）`,
+                `→ 講和で ${terms.taken.length} 州を失い、残る ${annexRest} 州では抗戦を続けられない`,
+                '→ 残りの領土も明け渡し、国は併合される（旧王家の処遇は計算していない: 推測）',
+              ], facts: [
+                fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '> 2.2', ratio > 2.2),
+                fact('講和で移った州', terms.taken.length, undefined, undefined, '州'),
+                fact('講和の後に残った州', annexRest, `≤ ${ANNEX_MAX_PROVINCES}、または兵力が勝者の 25% 未満`, true, '州'),
+                fact('敗者の兵力 / 勝者の兵力（戦前）', annexPowerRatio, '< 0.25', annexPowerRatio < 0.25),
+              ], polities: [a, b], province: t }
             : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [`${polities[a].name}に首都を奪われ、残る領土もない`], polities: [b, a], province: t });
         } else {
           diag.capitalLost++;
@@ -2056,7 +2218,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               '→ 王権と官僚の中枢を失い、地方の総督・有力者に命令が届かなくなる',
               '→ 地方がそれぞれ自立し、地方政権が並び立つ',
             ];
-            const nids = splitPolity(b, seats, year, origin, '地方政権が立つ');
+            const nids = splitPolity(b, seats, year, origin, '地方政権が立つ', trng);
             for (const x of [b, ...nids]) { dists.set(x, distFrom(x)); power.set(x, powerOf(x, dists.get(x)!, year)); }
             record({ year, kind: 'collapse', title: `${polities[b].name}の中央崩壊（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [b, a, ...nids], province: newCap, facts: [
               fact('首都陥落後に残った州', rest.length, '≥ 6', true, '州'),
@@ -2101,11 +2263,28 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const d = dist.get(core);
         const ethnic = alien(core);
         const secFactor = FACTOR_BY_ID[ethnic ? 'EXT-ethnic-secession' : 'F03'];
-        const secFacts = [
-          fact('首都からの距離', Number.isFinite(d) ? d! : Infinity, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
+        // 独立の候補になった条件を、核の州について実際に判定し直す（✓ は値が条件を満たすときだけ）
+        const dCore = Number.isFinite(d) ? d! : Infinity;
+        const farMet = dCore > rp * 1.6;
+        const alienMet = ethnic && dCore > rp * 0.8;
+        const weakNow = crisisUntil[id] >= year || momentum[id] < 0.15;
+        const coreFacts = [
+          fact('首都からの距離', dCore, `> ${(rp * 1.6).toFixed(1)}（到達範囲の 1.6 倍）`, farMet, '日'),
+          fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0, '= 1 なら、距離 > 到達範囲の 0.8 倍で候補', ethnic),
+          ...(ethnic ? [fact('首都からの距離（異民族・異教の基準）', dCore, `> ${(rp * 0.8).toFixed(1)}（到達範囲の 0.8 倍）`, alienMet, '日')] : []),
           fact('統治の到達範囲', rp, undefined, undefined, '日'),
-          fact('遠すぎる州（独立の候補）', far.length, '≥ 1', true, '州'),
-          fact('征服地の反乱の候補（危機または勢いを失った国の、近年奪った異民族の州）', revolt.length, undefined, undefined, '州'),
+          ...(rebel ? [
+            fact(`力で奪われてからの年数`, year - conqueredAt[core], `< ${CONQUEST_MEMORY}`, year - conqueredAt[core] < CONQUEST_MEMORY, '年'),
+            fact('住民の民族が支配層と異なる', cultureOf[core] !== sc ? 1 : 0, '= 1', cultureOf[core] !== sc),
+            fact('国が継承の危機にあるか、征服の勢いを失っている（勢い < 0.15）', weakNow ? 1 : 0, '= 1', weakNow),
+            fact('国の征服の勢い', momentum[id]),
+          ] : []),
+          fact('州の人口', pop[core], rebel && !farMet && !alienMet ? `> ${Math.round(STATE_POP * 0.4)}（征服地の反乱の基準）` : `> ${Math.round(STATE_POP * 0.8)}`, pop[core] > STATE_POP * (rebel && !farMet && !alienMet ? 0.4 : 0.8), '人'),
+        ];
+        const secFacts = [
+          ...coreFacts,
+          fact('独立の候補の州（遠すぎる州・征服地の反乱）', far.length, '≥ 1', true, '州'),
+          fact('そのうち征服地の反乱の候補', revolt.length, undefined, undefined, '州'),
           fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`),
         ];
         const secReply: DecisionReply | undefined = yield {
@@ -2140,26 +2319,20 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               '→ 命令も軍も届くのに時間がかかる',
               '→ 地方が独立する（地方の有力者が実権を握ったと考えられる: 推測）',
             ];
-        const inheritedKind: PolityKind = P[core].nomadic ? 'horde' : polities[id].kind === 'horde' ? 'kingdom' : polities[id].kind;
-        // 独立国の政体は分離元から継承する（遊牧地なら遊牧国家、遊牧国家から分かれた定住地なら王国）
-        const inheritCandidates: KindCandidate[] = [
-          { kind: 'horde', label: '遊牧地の独立国（遊牧国家）', met: P[core].nomadic, facts: [fact('独立した州は遊牧地', P[core].nomadic ? 1 : 0, '= 1', P[core].nomadic)] },
-          { kind: 'kingdom', label: '遊牧国家から分かれた定住地（王国）', met: !P[core].nomadic && polities[id].kind === 'horde', facts: [fact('分離元は遊牧国家', polities[id].kind === 'horde' ? 1 : 0, '= 1', polities[id].kind === 'horde')] },
-          { kind: polities[id].kind, label: `分離元（${polities[id].name}）の政体を継承`, met: true, facts: [fact('分離元の国（国 id）', id)] },
-        ];
-        const nid = newPolity(core, year, inheritedKind, origin, id, inheritCandidates);
+        // 独立国の政体: 分離元の制度を継承しやすいが、地理と近隣の制度でも変わりうる
+        const ck = chooseKind(core, id, trng);
+        origin.push(`→ 政体は${ck.chosen.label}（分離元は${KIND_NAME[polities[id].kind]}。重みで選ぶ）`);
+        const nid = newPolity(core, year, ck.kind, origin, id, ck.cands);
         polities[nid].name = makeName(rng.fork(`sec-${nid}`), cultureOf[core] >= 0 ? cultures[cultureOf[core]].family : culture[id]);
         // 遠い州のうち、新首都に近いものが合流
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) owner[i] = nid;
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) owner[l.to] = nid;
-        const dd = Number.isFinite(d) ? d! : Infinity;
         record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core,
           ...(secReply ? { decision: { id: `sec:${year}:${id}`, key: secReply.key, mode: secReply.mode } } : {}), facts: [
-          fact('首都からの距離', dd, ethnic ? `> ${Math.round(rp * 0.8)}（異民族・異教は到達範囲の 0.8 倍）` : `> ${Math.round(rp * 1.6)}（到達範囲の 1.6 倍）`, true, '日'),
-          fact('統治の到達範囲', rp, undefined, undefined, '日'),
-          fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0),
-          fact('州の人口', pop[core], `> ${Math.round(STATE_POP * 0.8)}`, true, '人'),
-          fact('国の州数', mine.length, '≥ 6', true),
+          ...coreFacts,
+          fact('国の州数', mine.length, '≥ 6', mine.length >= 6, '州'),
+          fact('独立の確率', pSec),
+          ...(secReply ? [] : [fact('独立の乱数（丸めない値）', rollSec, `≤ ${pSec} で独立`, rollSec <= pSec)]),
         ] });
       }
     }

@@ -1,3 +1,4 @@
+import { familyName } from '../engine/language';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoaderCircle } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
@@ -545,7 +546,7 @@ export function MapCanvas() {
         const tier = tiers?.get(L.id);
         const size = Math.min(mode === 'nation' ? (tier === 'major' ? 40 : 30) : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5 * (tier === 'major' ? 1.2 : tier === 'minor' ? 0.85 : 1));
         if (size < 10 || (L.provinces < 3 && size < 13) || (tier === 'minor' && k < 1.3)) continue;
-        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
+        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
         ctx.font = `${tier === 'major' ? 800 : tier === 'minor' ? 500 : 700} ${size.toFixed(1)}px "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif`;
         const tw2 = ctx.measureText(title).width;
         for (const x0 of tiles) {

@@ -189,12 +189,17 @@ describe('国家の特色の材料（計算値による分類）', () => {
       const march = base.polities[id].kind === 'march';
       if (march || T >= 0.3) expect(t.monsters.kind).toBe('conflict');
       else if (T < 0.1) expect(t.monsters.kind).toBe('indifferent');
-      const sc = v(t.outlook, '合計');
-      expect(t.outlook.kind).toBe(sc >= 0.5 ? 'innovative' : sc <= 0.15 ? 'conservative' : 'middle');
+      // 気風は同時代の諸国の上位・下位 25% の値と比べる（閾値は facts の test に書いてある）
+      const sc = v(t.outlook, '合計'), hi = v(t.outlook, '同時代の諸国の上位'), lo = v(t.outlook, '同時代の諸国の下位');
+      expect(t.outlook.kind).toBe(sc >= hi ? 'innovative' : sc <= lo ? 'conservative' : 'middle');
       const fs = [v(t.food, '人口収容力のうち農耕'), v(t.food, '人口収容力のうち牧畜'), v(t.food, '人口収容力のうち漁労')];
       expect(fs.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 5);
       expect(t.food.kind).toBe(['farming', 'herding', 'fishing'][fs.indexOf(Math.max(...fs))]);
-      if (v(t.industry, '富のうち魔導産業の割合') >= 0.3) expect(t.industry.kind).toBe('magi');
+      // 主要産業は特化係数が最大で 1.5 以上の部門。なければ食の基盤
+      const lq = t.industry.facts.filter((f) => f.label.startsWith('特化係数'));
+      const top = lq.reduce((m, f) => (f.value > m.value ? f : m), lq[0]);
+      if (top.value >= 1.5) expect(top.met).toBe(true);
+      else expect(t.industry.kind).toBe(t.food.kind);
       expect(t.magic.dependency).toBeCloseTo(last.magiWealth[id] / Math.max(1e-9, last.wealth[id]), 4);
     }
   });

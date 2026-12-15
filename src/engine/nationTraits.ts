@@ -1,8 +1,9 @@
 // 国家の特色の材料（第 3 ラウンド §4）。国ごと・年ごとに、特色を語るための値と分類を計算する。
 // 分類はすべて閾値による機械的なもので、判定に使った値と閾値を facts に残す。chain は解釈で、計算以上の因果を断定しない。
 import { getGrid } from './sphere';
-import { RESOURCE_INFO } from './resources';
-import { MIL_BONUS, RELIGION_KIND, fact, snapshotAt, tradeAt, type Fact, type History, type PolityKind } from './history';
+import { CRYSTAL_DEMAND, KIND_NAME, MIL_BONUS, MIL_DEMAND, RELIGION_KIND, STATE_POP, fact, snapshotAt, tradeAt, type Fact, type History, type PolityKind } from './history';
+import { formatValue } from './factFormat';
+import { specialtiesOf, type NationSpecialties } from './specialties';
 import { explainWealth } from './wealth';
 import { KOPPEN_INFO } from './climate';
 
@@ -30,6 +31,10 @@ export interface NeighborRelation {
   sameFaith: boolean;
   /** 両国の州を結ぶ交易路の区間数 */
   tradeLinks: number;
+  /** 相手の領内に自国の支配民族の州が 2 つ以上ある、またはその逆（領有の名目になる） */
+  claim?: boolean;
+  /** 国教が違い、どちらかが聖戦を説く */
+  holy?: boolean;
 }
 
 /** 特色を地理まで遡るための、領内の地理の集計（人口加重） */
@@ -49,10 +54,28 @@ export interface NationGeography {
   facts: Fact[];
 }
 
+/** 説明の主張の種類: 計算値・モデルの仮定（地球の知見・仮置きの係数）・解釈・架空の要素（マナ・魔石・魔物） */
+export type ClaimKind = 'fact' | 'model' | 'inference' | 'fiction';
+export interface Claim { kind: ClaimKind; text: string }
+export const CLAIM_LABEL: Record<ClaimKind, string> = { fact: '計算値', model: 'モデル', inference: '解釈', fiction: '架空' };
+
+export type RegimeForm = 'chiefdom' | 'hydraulic' | 'feudal' | 'bureaucratic' | 'petty';
+const REGIME_LABEL: Record<RegimeForm, string> = { chiefdom: '首長国', hydraulic: '灌漑の集権王権', feudal: '封建的な分権', bureaucratic: '官僚による直接統治', petty: '小王国' };
+/** 前近代の直接統治の目安の距離（徒歩・騎馬で 2〜3 週間） */
+const FAR_KM = 600;
+/** 特化係数がこれ以上の部門を主要産業とする */
+export const LQ_SPECIAL = 1.5;
+const SECTORS = ['magi', 'trade', 'mining', 'farming', 'herding', 'fishing'] as const;
+type Sector = (typeof SECTORS)[number];
+
 export interface NationTraits {
   geography: NationGeography;
-  /** 地理から特色までを通して語る説明（解釈）。各文の根拠は各材料の facts と geography.facts */
+  /** 地理から特色までを通して語る説明。各文の根拠は各材料の facts と geography.facts */
   story: string[];
+  /** 説明文の各文を、主張の種類ごとに分けたもの（story は claims をつないだ文） */
+  claims: Claim[][];
+  regime: TraitMaterial<RegimeForm>;
+  specialties: NationSpecialties;
   industry: TraitMaterial<IndustryKind> & { specialties: string[] };
   food: TraitMaterial<FoodBase> & { staple: string };
   monsters: TraitMaterial<MonsterRelation>;
@@ -139,7 +162,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     }
   }
   const pw = (v: number) => (pop > 0 ? v / pop : 0);
-  const T = pw(threat), M = pw(martial), A = pw(arcane), TR = pw(traffic), tMean = pw(temp), pMean = pw(precip);
+  const T = pw(threat), M = pw(martial), A = pw(arcane), tMean = pw(temp), pMean = pw(precip);
   const [climK, climP] = [...climPop.entries()].reduce((a, b) => (b[1] > a[1] ? b : a), [-1, 0]);
   const causeName: Record<keyof typeof cause, string> = { lake: '湖', terminal: '内陸の終点（塩原・内陸湖）', evaporite: '乾燥地の蒸発岩', delta: '河口の三角州' };
   const topCause = (Object.keys(cause) as (keyof typeof cause)[]).reduce((a, b) => (cause[b] > cause[a] ? b : a), 'lake');
@@ -186,35 +209,37 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
   };
 
-  // ---- 主要産業と特産品
-  const metals = ['copper', 'tin', 'iron', 'gold', 'coal'];
-  const metalProv = mine.filter((i) => P[i].resources.some((r) => metals.includes(r))).length;
-  const tradePerCap = pop > 0 ? w.trade / (pop / 1e6) : 0;
-  let industryKind: IndustryKind;
-  if (w.magiShare >= 0.3) industryKind = 'magi';
-  else if (w.trade > 0 && tradePerCap >= 0.2) industryKind = 'trade';
-  else if (metalProv >= Math.max(2, mine.length * 0.3)) industryKind = 'mining';
-  else industryKind = foodKind;
-  const specialties = [...resCount.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
-    .map(([r]) => RESOURCE_INFO[r as keyof typeof RESOURCE_INFO].name);
+  // ---- 主要産業: 部門ごとの生産を同じ尺度（特化係数 = 国の部門シェア / 国の人口シェア）で比べる。
+  // 鉱床の州数ではなく、採掘量（豊度 × 面積 × 働き手）で測る。単位は部門ごとに違っても、特化係数では打ち消し合う
+  const ws = worldSectors(h, year);
+  const me = ws.byPolity.get(id)!;
+  const popShare = me.pop / Math.max(1, ws.total.pop);
+  const lq = (k: Sector) => (ws.total[k] > 0 ? me[k] / ws.total[k] / Math.max(1e-12, popShare) : 0);
+  const lqs = (SECTORS as readonly Sector[]).map((k) => ({ k, v: lq(k) }));
+  const topLq = lqs.reduce((m, x) => (x.v > m.v ? x : m), lqs[0]);
+  const industryKind: IndustryKind = topLq.v >= LQ_SPECIAL ? topLq.k : foodKind;
+  const sp = specialtiesOf(h, id, year);
+  const specialties = sp.items.slice(0, 3).map((x) => x.name);
   if (w.magiShare >= 0.1) specialties.unshift('魔道具');
+  const tradePerCap = pop > 0 ? w.trade / (pop / 1e6) : 0;
   const industry: NationTraits['industry'] = {
     kind: industryKind,
-    label: INDUSTRY_LABEL[industryKind],
+    label: industryKind === foodKind && topLq.v < LQ_SPECIAL ? `${INDUSTRY_LABEL[industryKind]}（特化した産業はない）` : `${INDUSTRY_LABEL[industryKind]}（特化係数 ${formatValue(topLq.v, [LQ_SPECIAL])}）`,
     specialties,
     facts: [
-      fact('富のうち魔導産業の割合', w.magiShare, '≥ 0.3 なら魔導産業', w.magiShare >= 0.3),
-      fact('100 万人あたりの交易の富', tradePerCap, '≥ 0.2 なら交易', tradePerCap >= 0.2),
-      fact('金属・石炭の鉱床のある州', metalProv, `≥ max(2, 州数の 30%) なら鉱業`, metalProv >= Math.max(2, mine.length * 0.3), '州'),
+      ...lqs.map((x) => fact(`特化係数: ${INDUSTRY_LABEL[x.k]}`, x.v, `≥ ${LQ_SPECIAL} かつ最大なら主要産業`, x.k === topLq.k && x.v >= LQ_SPECIAL)),
+      fact('世界の人口に占める割合', popShare),
+      fact('採掘量（金属・塩・石炭の豊度 × 面積 × 働き手）', me.mining, undefined, undefined, ' 相対値'),
+      fact('富のうち魔導産業の割合', w.magiShare),
+      fact('100 万人あたりの交易の富', tradePerCap),
       fact('州数', mine.length),
-      fact('魔導適性（人口加重）', A),
-      fact('富のうち交易の割合', 1 - w.magiShare),
     ],
     chain: [
-      `判定は 魔導産業 → 交易 → 鉱業 → 食の基盤 の順で、最初に閾値を満たしたもの: ${INDUSTRY_LABEL[industryKind]}`,
-      specialties.length ? `特産品の候補（領内の州に多い資源${w.magiShare >= 0.1 ? '、魔導産業が富の 1 割以上なら魔道具' : ''}）: ${specialties.join('、')}` : '領内に目立った資源はない',
+      `部門ごとの生産を世界全体と比べた特化係数（1 = 世界平均）: ${lqs.filter((x) => x.v > 0).sort((x, y) => y.v - x.v).map((x) => `${INDUSTRY_LABEL[x.k].replace(/（.*）/, '')} ${formatValue(x.v, [LQ_SPECIAL])}`).join('・')}`,
+      industryKind === foodKind && topLq.v < LQ_SPECIAL
+        ? `→ どの部門も ${LQ_SPECIAL} 未満で、特に偏った産業はない。働き手の大半は食料の生産（${FOOD_LABEL[foodKind]}）にあたると考えられる（前近代の社会では人口の 7〜9 割が食料生産: 地球の経済史）`
+        : `→ ${INDUSTRY_LABEL[industryKind]}の特化係数が最大で ${LQ_SPECIAL} 以上。世界の平均より、この部門に偏っている`,
+      specialties.length ? `特産品（特産タブで理由を示す）: ${specialties.join('、')}` : '目立った特産品はない',
     ],
   };
 
@@ -240,8 +265,12 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
   };
 
-  // ---- 魔法の使われ方
-  const magicKind: MagicUse = w.crystalUse < 0.05 && w.crystalMilUse < 0.05 ? 'little' : w.crystalMilShare >= 0.45 ? 'military' : 'industry';
+  // ---- 魔法の使われ方: 実際に消費した魔石の量で判定する（不足時の配分方針ではない）
+  const indUsed = w.crystalUse * CRYSTAL_DEMAND * pop;
+  const milUsed = w.crystalMilUse * MIL_DEMAND * pop;
+  const milFrac = indUsed + milUsed > 0 ? milUsed / (indUsed + milUsed) : 0;
+  const milFirst = w.crystalMilUse > w.crystalUse + 0.1;
+  const magicKind: MagicUse = w.crystalUse < 0.05 && w.crystalMilUse < 0.05 ? 'little' : milFirst ? 'military' : 'industry';
   const sacred = relKind === 'spring' || relKind === 'arcane';
   const magic: NationTraits['magic'] = {
     kind: magicKind,
@@ -250,9 +279,11 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     dependency: w.magiShare,
     sacred,
     facts: [
-      fact('産業への魔石の配分の充足率', w.crystalUse, '< 0.05（軍事も）ならほとんど使わない'),
-      fact('軍事への魔石の配分の充足率', w.crystalMilUse),
-      fact('魔石が足りないときに軍事へ回す割合', w.crystalMilShare, '≥ 0.45 なら軍事中心', w.crystalMilShare >= 0.45),
+      fact('産業への魔石の配分の充足率', w.crystalUse, '< 0.05（軍事も）ならほとんど使わない', w.crystalUse < 0.05 && w.crystalMilUse < 0.05),
+      fact('軍事への魔石の配分の充足率', w.crystalMilUse, '< 0.05'),
+      fact('実際の充足率の差（軍事 − 産業）', w.crystalMilUse - w.crystalUse, '> 0.1 なら軍事中心（軍事の需要を産業より優先して満たしている）、それ以外は産業中心', magicKind !== 'little' ? milFirst : undefined),
+      fact('実際に消費した魔石のうち軍事の割合', milFrac),
+      fact('魔石が足りないときに軍事へ回す割合（配分の方針。分類には使わない）', w.crystalMilShare),
       fact('魔導産業の規模（魔導産業の富）', w.magi),
       fact('依存度（富のうち魔導産業の割合）', w.magiShare),
       fact('魔石による戦力の上乗せ', MIL_BONUS * w.crystalMilUse),
@@ -260,28 +291,33 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
     chain: [
       ...w.chain.slice(1, 3),
-      `→ 分類は「${MAGIC_LABEL[magicKind]}」（魔石が足りないときの配分の比による）${sacred ? `。国教は${RELIGION_KIND[relKind!]}` : ''}`,
+      magicKind === 'little'
+        ? '→ 分類は「ほとんど使わない」（産業・軍事への配分がどちらも需要の 5% 未満）'
+        : `→ 実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（使った魔石の ${pct(milFrac)} が軍事）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教は${RELIGION_KIND[relKind!]}` : ''}`,
     ],
   };
 
-  // ---- 保守的か革新的か: 交易量・政体・宗教の合計点（重みは仮置きで、facts に項ごとに残す）
-  const kindTerm = kind === 'merchant' || kind === 'arcane' ? 0.3 : kind === 'theocracy' ? -0.3 : 0;
-  const relTerm = relKind === 'arcane' ? 0.2 : relKind === 'spring' || relKind === 'war' ? -0.1 : 0;
-  const score = TR + kindTerm + relTerm;
-  const outlookKind: Outlook = score >= 0.5 ? 'innovative' : score <= 0.15 ? 'conservative' : 'middle';
+  // ---- 保守的か革新的か: 同時代の諸国と比べる（上位 4 分の 1 を革新的、下位 4 分の 1 を保守的）
+  const oc = me.outlook;
+  const score = oc.total;
+  const outlookKind: Outlook = score >= ws.outlookHi ? 'innovative' : score <= ws.outlookLo ? 'conservative' : 'middle';
   const outlook: NationTraits['outlook'] = {
     kind: outlookKind,
     label: OUTLOOK_LABEL[outlookKind],
     score,
     facts: [
-      fact('交易の通行量（人口加重、世界最大 = 1）', TR),
-      fact('政体の項（商業共和国・魔導国 +0.3 / 教国 −0.3）', kindTerm),
-      fact('宗教の項（魔導の学派 +0.2 / 泉の信仰・武神 −0.1）', relTerm),
-      fact('合計', score, '≥ 0.5 革新的 / ≤ 0.15 保守的', outlookKind !== 'middle'),
+      fact('交易の通行量（人口加重、世界最大 = 1）', oc.traffic),
+      fact('政体の項（商業共和国・魔導国 +0.3 / 教国 −0.3）', oc.kindTerm),
+      fact('宗教の項（魔導の学派 +0.2 / 泉の信仰・武神 −0.1）', oc.relTerm),
+      fact('領内の信仰の多様さ × 0.3（1 − 信仰ごとの人口割合の二乗和）', oc.diversity),
+      fact('王朝の古さの項（−0.2 × 建国からの年数 / 1000、上限 −0.2）', oc.age),
+      fact('同時代の諸国の上位 25% の値', ws.outlookHi),
+      fact('同時代の諸国の下位 25% の値', ws.outlookLo),
+      fact('合計', score, `≥ ${ws.outlookHi.toFixed(3)} 革新的 / ≤ ${ws.outlookLo.toFixed(3)} 保守的（同時代の諸国の上位・下位 25%）`, outlookKind !== 'middle'),
     ],
     chain: [
-      `交易の通行量 ${TR.toFixed(2)}、政体の項 ${kindTerm >= 0 ? '+' : ''}${kindTerm}、宗教の項 ${relTerm >= 0 ? '+' : ''}${relTerm} の合計 ${score.toFixed(2)}`,
-      `→ 分類は「${OUTLOOK_LABEL[outlookKind]}」。交易が多いほど外の技術や考えに触れやすい、という仮定による（重みは仮置き）`,
+      `交易 ${oc.traffic.toFixed(2)}、政体 ${oc.kindTerm >= 0 ? '+' : ''}${oc.kindTerm}、宗教 ${oc.relTerm >= 0 ? '+' : ''}${oc.relTerm}、信仰の多様さ +${oc.diversity.toFixed(2)}、王朝の古さ ${oc.age.toFixed(2)} の合計 ${formatValue(score, [ws.outlookHi, ws.outlookLo])}`,
+      `→ 同時代の ${ws.byPolity.size} か国のうち${outlookKind === 'innovative' ? '上位 25%' : outlookKind === 'conservative' ? '下位 25%' : '中ほど'}で、分類は「${OUTLOOK_LABEL[outlookKind]}」。外の人や考えに触れる機会が多く、制度が若いほど新しいものを受け入れやすい、という仮定による（重みは仮置き）`,
     ],
   };
 
@@ -294,9 +330,25 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     const oRel = s.capital[o] >= 0 ? s.religion[s.capital[o]] : -1;
     const sameFaith = capRel >= 0 && capRel === oRel;
     const tradeLinks = tr.edges.filter((e) => (s.owner[e.a] === id && s.owner[e.b] === o) || (s.owner[e.a] === o && s.owner[e.b] === id)).length;
-    const recent = Number.isFinite(lastWar) && year - lastWar <= RECENT_YEARS;
-    const tone: NeighborTone = recent && wars.length >= 2 ? 'hostile' : recent || wars.length >= 3 ? 'tense' : sameFaith || tradeLinks > 0 ? 'friendly' : 'distant';
-    return { id: o, tone, wars: wars.length, lastWar, sameFaith, tradeLinks };
+    const since = Number.isFinite(lastWar) ? year - lastWar : Infinity;
+    const recentWars = wars.filter((e) => year - e.year <= RECENT_YEARS).length;
+    // 領有の名目: 相手の領内に自国の支配民族の州がある、またはその逆
+    const myCul = s.culture[s.capital[id]], oCul = s.capital[o] >= 0 ? s.culture[s.capital[o]] : -1;
+    let claimN = 0;
+    for (let i = 0; i < s.owner.length; i++) {
+      if (s.owner[i] === o && myCul >= 0 && s.culture[i] === myCul && oCul !== myCul) claimN++;
+      if (s.owner[i] === id && oCul >= 0 && s.culture[i] === oCul && oCul !== myCul) claimN++;
+    }
+    const claim = claimN >= 2;
+    const oRelMil = oRel >= 0 && h.religions[oRel].militant != null;
+    const myRelMil = capRel >= 0 && h.religions[capRel].militant != null;
+    const holy = !sameFaith && (oRelMil || myRelMil);
+    const tone: NeighborTone =
+      since <= 100 || recentWars >= 2 ? 'hostile'
+      : since <= RECENT_YEARS || claim || holy ? 'tense'
+      : (sameFaith && tradeLinks >= 1) || tradeLinks >= 2 ? 'friendly'
+      : 'distant';
+    return { id: o, tone, wars: wars.length, lastWar, sameFaith, tradeLinks, claim, holy };
   });
   const counts: Record<NeighborTone, number> = { hostile: 0, tense: 0, friendly: 0, distant: 0 };
   for (const x of list) counts[x.tone]++;
@@ -307,9 +359,9 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     list,
     facts: [
       fact('隣国の数', list.length),
-      fact('敵対（直近 300 年に 2 回以上の戦争）', counts.hostile),
-      fact('緊張（直近 300 年に戦争、または通算 3 回以上）', counts.tense),
-      fact('友好（最近の戦争がなく、同じ国教か交易路でつながる）', counts.friendly),
+      fact('敵対（100 年以内に戦争、または直近 300 年に 2 回以上）', counts.hostile),
+      fact('緊張（300 年以内に戦争、民族の領有の名目（相手の支配民族の州 2 つ以上）、または聖戦を説く異教の国）', counts.tense),
+      fact('友好（300 年以上戦争がなく、同じ国教で交易路がある、または交易路 2 区間以上）', counts.friendly),
       fact('疎遠（そのどれでもない）', counts.distant),
     ],
     chain: list.length
@@ -325,11 +377,11 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     : '領内に魔石の鉱床はない';
   const tradeLine = `沿岸に人口の ${pct(geo.coastalShare)}、海に注ぐ大河の河口 ${geo.riverMouths} 州（交易の通行量は、これと交易路網での位置で決まる）`;
   food.chain.unshift(climateLine);
-  const metalCount = [...resCount.entries()].filter(([r]) => metals.includes(r)).sort((a, b) => b[1] - a[1]);
+  const topSp = sp.items.find((x) => x.category === 'mineral');
   const industryRoot =
     industryKind === 'magi' ? `マナ指数 ${f2(geo.manaIndex)}、${crystalLine}、魔導適性 ${f2(A)}（人口加重）`
     : industryKind === 'trade' ? tradeLine
-    : industryKind === 'mining' && metalCount.length ? `${RESOURCE_INFO[metalCount[0][0] as keyof typeof RESOURCE_INFO].name}の鉱床（${RESOURCE_INFO[metalCount[0][0] as keyof typeof RESOURCE_INFO].origin}）が ${metalCount[0][1]} 州`
+    : industryKind === 'mining' && topSp ? `${topSp.name}: ${topSp.reasons[0]?.text ?? ''}`
     : climateLine;
   industry.chain.unshift(industryRoot);
   monsters.chain.unshift(
@@ -338,28 +390,166 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   magic.chain.unshift(`マナ指数 ${f2(geo.manaIndex)}（地脈 ${pct(geo.ley)}）、${crystalLine}`);
   outlook.chain.unshift(tradeLine);
 
-  // ---- 説明文: 各材料の chain から 1 文ずつ。分類と地理の値は計算値、「〜やすい」「〜と考えられる」は解釈
-  const story: string[] = [
-    `${geo.climate}の土地に人口の ${pct(geo.climateShare)} が住む。人口収容力の ${pct(Math.max(shares.farming, shares.herding, shares.fishing))} が${FOOD_LABEL[foodKind]}によるので、食の基盤は${FOOD_LABEL[foodKind]}${foodKind === 'farming' ? `（気温と降水量の分類では、主食は${staple}）` : ''}。`,
-    industryKind === 'magi'
-      ? `富の ${pct(w.magiShare)} を魔導産業が生む（30% 以上で魔導産業に分類）。領内のマナ指数は ${f2(geo.manaIndex)}（陸の中央値 = 1）、魔導適性は ${f2(A)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州（主に${geo.crystalCause ?? '水辺'}で結晶化）` : '領内に魔石の鉱床はない'}。`
-      : industryKind === 'trade'
-        ? `${[geo.coastalShare >= 0.3 ? `人口の ${pct(geo.coastalShare)} が沿岸に住み` : '', geo.riverMouths > 0 ? `大河の河口が ${geo.riverMouths} 州あり` : ''].filter(Boolean).join('、')}${geo.coastalShare >= 0.3 || geo.riverMouths > 0 ? '、' : ''}100 万人あたりの交易の富は ${tradePerCap.toFixed(2)}（0.2 以上で交易に分類）。富の ${pct(1 - w.magiShare)} は通行税と関税による。`
-        : industryKind === 'mining'
-          ? `${industryRoot}。鉱業が主要産業になっていると考えられる（鉱床のある州の数による分類）。`
-          : `魔導産業も交易も目立たず、主要産業は${INDUSTRY_LABEL[industryKind]}と考えられる。`,
-    monsterKind === 'conflict'
-      ? `魔物の脅威は ${pct(T)}${T >= 0.3 ? ' と大きい' : ''}${kind === 'march' ? '。国は魔物と戦う辺境伯領として生まれた' : ''}。魔物とは対立していると考えられる。`
-      : monsterKind === 'indifferent'
-        ? `魔物の脅威は ${pct(T)} と小さく、暮らしにはほとんど関わらないと考えられる。`
-        : `魔物の脅威は ${pct(T)} と中程度で、${monsterKind === 'coexist' ? `${spiritualWhy}なので、魔物と折り合う余地がある` : 'マナを崇める・研究する国ではなく、魔物を警戒している'}と考えられる。`,
-    magicKind === 'little'
-      ? '魔石をほとんど使っていない（産業・軍事への配分がどちらも需要の 5% 未満）。'
-      : `魔石が足りないときに軍事へ回す割合は ${pct(w.crystalMilShare)}（45% 以上で軍事中心に分類）で、分類は「${MAGIC_LABEL[magicKind]}」。産業への配分は需要の ${pct(w.crystalUse)}、軍事への配分は ${pct(w.crystalMilUse)}${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}。`,
-    `交易の通行量・政体・宗教の合計点 ${score.toFixed(2)} では気風は「${OUTLOOK_LABEL[outlookKind]}」（重みは仮置き）。${list.length ? `隣国 ${list.length} か国のうち、敵対 ${counts.hostile}・緊張 ${counts.tense}・友好 ${counts.friendly}・疎遠 ${counts.distant}。` : '隣国はない。'}`,
-  ];
+  // ---- 統治の形: 政体（王国など）の中身を、地球の政治人類学の区分で見る（首長国・灌漑の集権王国・封建王国・官僚王国）
+  const capC = P[s.capital[id]].center;
+  let irrPop = 0, farPop = 0;
+  for (const i of mine) {
+    const c = P[i].center;
+    if (P[i].cells.some((x) => eco.irrigable[x] === 1)) irrPop += s.population[i];
+    const dot = g.vx[c] * g.vx[capC] + g.vy[c] * g.vy[capC] + g.vz[c] * g.vz[capC];
+    if (6371 * Math.acos(Math.max(-1, Math.min(1, dot))) > FAR_KM) farPop += s.population[i];
+  }
+  const irrShare = pw(irrPop), farShare = pw(farPop);
+  const form: RegimeForm =
+    mine.length <= 2 ? 'chiefdom'
+    : irrShare >= 0.4 ? 'hydraulic'
+    : mine.length >= 6 && farShare >= 0.3 ? 'feudal'
+    : mine.length >= 6 ? 'bureaucratic'
+    : 'petty';
+  const regime: NationTraits['regime'] = {
+    kind: form,
+    label: `${REGIME_LABEL[form]}（${KIND_NAME[kind]}）`,
+    facts: [
+      fact('州数', mine.length, '≤ 2 首長国 / ≥ 6 で封建・官僚の区別'),
+      fact('灌漑できる州に住む人口の割合', irrShare, '≥ 0.4 なら灌漑の集権王国', irrShare >= 0.4),
+      fact(`首都から ${FAR_KM} km 以上の州に住む人口の割合`, farShare, '≥ 0.3 なら封建王国（地方に統治を委ねる）', mine.length >= 6 ? farShare >= 0.3 : undefined),
+    ],
+    chain: [
+      form === 'chiefdom' ? `州は ${mine.length} つだけ。首長と親族が直接治める規模（首長制: 政治人類学の区分）`
+      : form === 'hydraulic' ? `人口の ${pct(irrShare)} が灌漑に頼る。用水の管理を握る王権に力が集まりやすい（ウィットフォーゲルの水力社会論。地球でも議論がある仮説）`
+      : form === 'feudal' ? `人口の ${pct(farShare)} が首都から ${FAR_KM} km 以上離れて住む。前近代の交通では、地方の有力者に統治を委ねる形になりやすい（封建制: 解釈）`
+      : form === 'bureaucratic' ? `${mine.length} 州の大半が首都から ${FAR_KM} km 以内にある。役人を派遣して直接治めやすい（官僚制: 解釈）`
+      : `${mine.length} 州の小さな国。王と貴族の合議で治める規模（解釈）`,
+    ],
+  };
 
-  return { geography: geo, story, industry, food, monsters, magic, outlook, neighbors };
+  // ---- 説明文: 文ごとに、計算値（fact）・モデルの仮定（model）・解釈（inference）・架空の要素（fiction）を分けて持つ
+  const C = (kind: ClaimKind, text: string): Claim => ({ kind, text });
+  const fm = (v: number, th: number[] = []) => formatValue(v, th);
+  const claims: Claim[][] = [
+    [
+      C('fact', `${geo.climate}の土地に人口の ${pct(geo.climateShare)} が住む。人口収容力の ${pct(Math.max(shares.farming, shares.herding, shares.fishing))} が${FOOD_LABEL[foodKind]}による`),
+      C('model', `ので、食の基盤は${FOOD_LABEL[foodKind]}${foodKind === 'farming' ? `（気温と降水量の分類では、主食は${staple}）` : ''}`),
+    ],
+    industryKind === foodKind && topLq.v < LQ_SPECIAL
+      ? [C('fact', `特化係数はどの部門も ${LQ_SPECIAL} 未満（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')} ${fm(topLq.v, [LQ_SPECIAL])}）`), C('inference', `。特に偏った産業はなく、働き手の大半は${FOOD_LABEL[foodKind]}にあたると考えられる`)]
+      : [
+          C('fact', `${INDUSTRY_LABEL[industryKind]}の特化係数は ${fm(topLq.v, [LQ_SPECIAL])}（${LQ_SPECIAL} 以上で最大の部門を主要産業に分類）`),
+          ...(industryKind === 'magi' ? [C('fiction', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`)] : []),
+          ...(industryKind === 'trade' ? [C('fact', `。100 万人あたりの交易の富は ${tradePerCap.toFixed(2)}、人口の ${pct(geo.coastalShare)} が沿岸に住む`)] : []),
+          ...(industryKind === 'mining' && topSp ? [C('model', `。主な鉱物は${topSp.name}（${topSp.reasons[0]?.text ?? ''}）`)] : []),
+        ],
+    monsterKind === 'conflict'
+      ? [C('fiction', `魔物の脅威は ${pct(T)}${kind === 'march' ? '。国は魔物と戦う辺境伯領として生まれた' : ''}`), C('inference', '。魔物とは対立していると考えられる')]
+      : monsterKind === 'indifferent'
+        ? [C('fiction', `魔物の脅威は ${pct(T)} と小さい`), C('inference', '。暮らしにはほとんど関わらないと考えられる')]
+        : [C('fiction', `魔物の脅威は ${pct(T)} と中程度`), C('inference', monsterKind === 'coexist' ? `。${spiritualWhy}なので、魔物と折り合う余地があると考えられる` : '。マナを崇める・研究する国ではなく、魔物を警戒していると考えられる')],
+    magicKind === 'little'
+      ? [C('fiction', '魔石をほとんど使っていない（産業・軍事への配分がどちらも需要の 5% 未満）')]
+      : [C('fiction', `魔石の実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（軍事が 10 ポイント以上上回れば軍事中心に分類）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}`)],
+    [
+      C('fact', `気風の合計点 ${fm(score, [ws.outlookHi, ws.outlookLo])} は同時代の${outlookKind === 'innovative' ? '上位' : outlookKind === 'conservative' ? '下位' : '中ほどの'}${outlookKind === 'middle' ? '' : ' 25%'}で、気風は「${OUTLOOK_LABEL[outlookKind]}」`),
+      C('model', '（交易・政体・宗教・信仰の多様さ・王朝の古さの重みは仮置き）'),
+      C('fact', list.length ? `。隣国 ${list.length} か国のうち、敵対 ${counts.hostile}・緊張 ${counts.tense}・友好 ${counts.friendly}・疎遠 ${counts.distant}` : '。隣国はない'),
+    ],
+  ];
+  const story = claims.map((cs) => `${cs.map((c) => c.text).join('')}。`);
+
+  return { geography: geo, story, claims, industry, food, monsters, magic, outlook, neighbors, regime, specialties: sp };
 }
 
 export const TONE_NAME = TONE_LABEL;
+
+// ---- 同時代の世界全体の集計（特化係数・気風の比較の基準）
+interface PolitySectors extends Record<Sector, number> {
+  pop: number;
+  outlook: { traffic: number; kindTerm: number; relTerm: number; diversity: number; age: number; total: number };
+}
+interface WorldSectors {
+  byPolity: Map<number, PolitySectors>;
+  total: Record<Sector | 'pop', number>;
+  outlookHi: number;
+  outlookLo: number;
+}
+const MINING_RES = ['copper', 'tin', 'iron', 'gold', 'coal', 'salt'] as const;
+const miningCache = new WeakMap<History, { mining: Float64Array; food: [number, number, number][] }>();
+/** 州の採掘の潜在量（豊度 − 0.3 の正の部分 × 面積）と、収容力の農耕・牧畜・漁労の割合 */
+function provinceStatics(h: History) {
+  let st = miningCache.get(h);
+  if (st) return st;
+  const g = getGrid();
+  const w = h.world;
+  const P = h.map.provinces;
+  const mining = new Float64Array(P.length);
+  const food: [number, number, number][] = [];
+  P.forEach((p, i) => {
+    let m = 0, a = 0, he = 0, f = 0;
+    for (const c of p.cells) {
+      for (const r of MINING_RES) m += Math.max(0, w.resources[r][c] - 0.3) * g.area[c];
+      a += w.ecology.agriculture[c] * g.area[c]; he += w.ecology.pastoral[c] * g.area[c]; f += w.ecology.fishing[c] * g.area[c];
+    }
+    mining[i] = m;
+    const t = Math.max(1e-9, a + he + f);
+    food.push([a / t, he / t, f / t]);
+  });
+  st = { mining, food };
+  miningCache.set(h, st);
+  return st;
+}
+const sectorCache = new WeakMap<History, Map<number, WorldSectors>>();
+function worldSectors(h: History, year: number): WorldSectors {
+  let m = sectorCache.get(h);
+  if (!m) { m = new Map(); sectorCache.set(h, m); }
+  const hit = m.get(year);
+  if (hit) return hit;
+  const s = snapshotAt(h, year);
+  const tr = tradeAt(h, year);
+  const st = provinceStatics(h);
+  const byPolity = new Map<number, PolitySectors>();
+  const relPop = new Map<number, Map<number, number>>();
+  const trafficPop = new Map<number, number>();
+  for (let i = 0; i < s.owner.length; i++) {
+    const o = s.owner[i];
+    if (o < 0 || s.capital[o] < 0) continue;
+    let x = byPolity.get(o);
+    if (!x) {
+      x = { pop: 0, magi: 0, trade: 0, mining: 0, farming: 0, herding: 0, fishing: 0, outlook: { traffic: 0, kindTerm: 0, relTerm: 0, diversity: 0, age: 0, total: 0 } };
+      byPolity.set(o, x);
+      relPop.set(o, new Map());
+    }
+    const p = s.population[i];
+    x.pop += p;
+    // 採掘には働き手が要る（州の人口が国家形成の規模に満たなければ、その割合だけ掘る）
+    x.mining += st.mining[i] * Math.min(1, p / STATE_POP);
+    const [fa, fh, ff] = st.food[i];
+    x.farming += p * fa; x.herding += p * fh; x.fishing += p * ff;
+    trafficPop.set(o, (trafficPop.get(o) ?? 0) + p * (tr.traffic[i] ?? 0));
+    const rm = relPop.get(o)!;
+    rm.set(s.religion[i], (rm.get(s.religion[i]) ?? 0) + p);
+  }
+  const scores: number[] = [];
+  for (const [o, x] of byPolity) {
+    x.trade = s.tradeWealth[o] ?? 0;
+    x.magi = s.magiWealth[o] ?? 0;
+    const k = h.polities[o].kind;
+    const capRel = s.religion[s.capital[o]];
+    const rk = capRel >= 0 ? h.religions[capRel].kind : null;
+    let hhi = 0;
+    for (const v of relPop.get(o)!.values()) hhi += (v / Math.max(1, x.pop)) ** 2;
+    const oc = x.outlook;
+    oc.traffic = (trafficPop.get(o) ?? 0) / Math.max(1, x.pop);
+    oc.kindTerm = k === 'merchant' || k === 'arcane' ? 0.3 : k === 'theocracy' ? -0.3 : 0;
+    oc.relTerm = rk === 'arcane' ? 0.2 : rk === 'spring' || rk === 'war' ? -0.1 : 0;
+    oc.diversity = 0.3 * (1 - hhi);
+    oc.age = -0.2 * Math.min(1, Math.max(0, year - h.polities[o].founded) / 1000);
+    oc.total = oc.traffic + oc.kindTerm + oc.relTerm + oc.diversity + oc.age;
+    scores.push(oc.total);
+  }
+  scores.sort((a, b) => a - b);
+  const q = (f: number) => (scores.length ? scores[Math.min(scores.length - 1, Math.floor(f * (scores.length - 1)))] : 0);
+  const total = { pop: 0, magi: 0, trade: 0, mining: 0, farming: 0, herding: 0, fishing: 0 };
+  for (const x of byPolity.values()) for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += x[k];
+  const ws: WorldSectors = { byPolity, total, outlookHi: q(0.75), outlookLo: q(0.25) };
+  m.set(year, ws);
+  return ws;
+}

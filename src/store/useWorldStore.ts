@@ -9,7 +9,7 @@ import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec
 import { HistorySession, parseSave, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
-export type PoliticalMode = 'nation' | 'culture' | 'religion';
+export type PoliticalMode = 'nation' | 'culture' | 'family' | 'religion';
 
 export interface Selection {
   gx: number;
