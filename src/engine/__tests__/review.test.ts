@@ -736,3 +736,90 @@ describe('第2ラウンド 9: 降水の計算の診断値を保存し、説明�
     for (const r of rain.reasons) if (!r.cause.startsWith('計算値')) expect(r.effect).toContain('推定');
   });
 });
+
+import { balanceSalt, saltCapacity, SALT_PER_CAPITA } from '../salt';
+import { SALT_SHORT } from '../history';
+
+describe('第2ラウンド 10: 塩の産地 → 消費 → 交易路での輸送 → 輸入後の不足量 → 外交の動機', () => {
+  it.each(['isekai', 'a', 'e'])('seed=%s: 塩の収支が閉じ、交易路で運んだ量は送り出した量と一致する', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    for (const ep of h.trade) {
+      const s = ep.salt;
+      let imp = 0, exp = 0;
+      for (let i = 0; i < s.prod.length; i++) {
+        imp += s.imported[i];
+        exp += s.exported[i];
+        // 不足量 = 需要 − 自給 − 輸入（≥ 0）
+        expect(s.deficit[i]).toBeCloseTo(Math.max(0, s.demand[i] - s.prod[i] - s.imported[i]), 6);
+        // 送り出せるのは余剰だけ
+        expect(s.exported[i]).toBeLessThanOrEqual(Math.max(0, s.prod[i] - s.demand[i]) + 1e-6);
+        if (s.imported[i] > 0) {
+          // 経路は産地から始まりこの州で終わる、隣接した州の列
+          const r = s.route.get(i)!;
+          expect(r[0]).toBe(s.source[i]);
+          expect(r[r.length - 1]).toBe(i);
+          for (let k = 1; k < r.length; k++) expect(h.map.provinces[r[k - 1]].links.some((l) => l.to === r[k])).toBe(true);
+        }
+      }
+      expect(Math.abs(imp - exp)).toBeLessThanOrEqual(1e-6 * Math.max(1, imp));
+    }
+  });
+
+  it('同じ地形と人口で交易路の有無だけを変えると、交易路がないほうが不足量が多い（純粋関数で比較）', () => {
+    const h = simulateHistory(reviewWorld('isekai'));
+    const cap = saltCapacity(h.world, h.map.provinces);
+    const snap = h.snapshots[h.snapshots.length - 1];
+    const pop = snap.population;
+    const on = balanceSalt(h.map.provinces, cap, pop, true);
+    const off = balanceSalt(h.map.provinces, cap, pop, false);
+    let dOn = 0, dOff = 0, flipped = 0;
+    for (let i = 0; i < pop.length; i++) {
+      expect(off.imported[i]).toBe(0);
+      expect(off.deficit[i]).toBeGreaterThanOrEqual(on.deficit[i] - 1e-9);
+      expect(on.prod[i]).toBe(off.prod[i]);
+      expect(on.demand[i]).toBeCloseTo(pop[i] * SALT_PER_CAPITA, 6);
+      dOn += on.deficit[i];
+      dOff += off.deficit[i];
+      const r = (b: typeof on) => (b.demand[i] > 0 ? b.deficit[i] / b.demand[i] : 0);
+      if (r(off) >= SALT_SHORT && r(on) < SALT_SHORT) flipped++;
+    }
+    expect(dOff).toBeGreaterThan(dOn * 1.5);
+    // 交易路で不足が解消され、動機の閾値を下回る州がある
+    expect(flipped).toBeGreaterThan(10);
+  });
+
+  it('歴史の中で交易路の有無だけを変えると、最初の交易の更新で不足量が変わり、塩を求める動機が増える', () => {
+    const w = reviewWorld('isekai');
+    const on = simulateHistory(w);
+    const off = simulateHistory(w, { saltTrade: false });
+    // 塩は動機を通してしか歴史に効かないので、最初の更新では人口と生産が同じで、不足量だけが違う
+    const a = on.trade[0].salt, b = off.trade[0].salt;
+    let dA = 0, dB = 0;
+    for (let i = 0; i < a.prod.length; i++) {
+      expect(b.prod[i]).toBe(a.prod[i]);
+      expect(b.demand[i]).toBe(a.demand[i]);
+      dA += a.deficit[i];
+      dB += b.deficit[i];
+    }
+    expect(dB).toBeGreaterThan(dA);
+    const saltWars = (h: typeof on) => h.events.filter((e) => e.kind === 'war' && e.evidence!.some((m) => m.facts.some((f) => f.label.startsWith('輸入後の不足率')))).length;
+    expect(saltWars(off)).toBeGreaterThan(saltWars(on) * 3);
+  });
+
+  it.each(['isekai', 'a', 'e'])('seed=%s: 塩を求める戦争の根拠は、その時点の塩の収支と所有から再計算できる', (seed) => {
+    const h = simulateHistory(reviewWorld(seed));
+    let n = 0;
+    for (const e of h.events.filter((x) => x.kind === 'war')) {
+      const m = e.evidence!.find((x) => x.facts.some((f) => f.label.startsWith('輸入後の不足率')));
+      if (!m) continue;
+      n++;
+      const val = (l: string) => m.facts.find((f) => f.label.startsWith(l))!.value;
+      expect(val('輸入後の不足率')).toBeGreaterThanOrEqual(SALT_SHORT);
+      // 不足率 = 州ごとの輸入後の不足量の合計 / 需要（余った州の塩は交易路を通らなければ使えない）
+      expect(val('輸入後の不足率')).toBeCloseTo(val('輸入後の不足量') / val('国の塩の需要'), 9);
+      expect(val('輸入後の不足量')).toBeGreaterThanOrEqual(val('国の塩の需要') - val('国内の生産') - val('交易路での輸入') - 1e-6);
+      expect(val('相手の州の塩の余剰')).toBeGreaterThan(0);
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+});

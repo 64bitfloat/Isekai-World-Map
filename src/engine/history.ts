@@ -7,6 +7,7 @@
 // 1 ターン = 10 年。農耕の起源（沖積平野）→ 伝播（東西方向に伝わりやすい）→ 人口増加 →
 // 国家形成 → 服属 → 戦争・同盟・分裂 を 3000 年分進める。
 import type { World } from '../types/world';
+import { balanceSalt, saltCapacity, type SaltBalance } from './salt';
 import { Koppen } from '../types/world';
 import { buildProvinces, STRATEGIC, type Province, type ProvinceMap } from './provinces';
 import { RESOURCE_INFO, type ResourceType } from './resources';
@@ -185,7 +186,17 @@ export interface TradeEpoch {
   /** 州 → 交易の通行量 0..1（世界最大 = 1） */
   traffic: Float32Array;
   edges: TradeEdge[];
+  /** 塩の収支（産地 → 消費 → 交易路での輸送 → 輸入後の不足量） */
+  salt: SaltBalance;
 }
+
+export interface HistoryOptions {
+  /** 交易路で塩を運ぶか（false = 自給だけ。比較実験用） */
+  saltTrade?: boolean;
+}
+
+/** 国の塩の不足率（輸入後の不足量 / 需要）がこれ以上なら、塩の産地を求める動機になる */
+export const SALT_SHORT = 0.25;
 
 export interface History {
   world: World;
@@ -306,15 +317,17 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 const cache = new WeakMap<World, History>();
 
-export function simulateHistory(world: World): History {
-  const hit = cache.get(world);
+export function simulateHistory(world: World, options: HistoryOptions = {}): History {
+  const plain = options.saltTrade === undefined || options.saltTrade;
+  const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
-  const h = runHistory(world);
-  cache.set(world, h);
+  const h = runHistory(world, options);
+  if (plain) cache.set(world, h);
   return h;
 }
 
-function runHistory(world: World): History {
+function runHistory(world: World, options: HistoryOptions = {}): History {
+  const saltTrade = options.saltTrade ?? true;
   const g = getGrid();
   const map = buildProvinces(world);
   const P = map.provinces;
@@ -341,6 +354,9 @@ function runHistory(world: World): History {
   // 1 人あたりの年間需要は世界によらない定数（マナ噴出量を変えると供給だけが変わり、枯渇の起きやすさが変わる）
   const demandPerPerson = CRYSTAL_DEMAND;
   const crystalAvail = (i: number) => strategic[i].includes('manaCrystal') && crystalStock[i] > crystalInitial[i] * DEPLETED;
+  // ---- 塩: 産地の生産能力（地理）。収支は交易の更新ごとに、その時の人口と交易路で計算する
+  const saltCap = saltCapacity(world, P);
+  let salt = null as SaltBalance | null;
   const regionName = (i: number) => {
     const p = P[i];
     const r = p.riverMouth ? '大河の河口' : irrigated[i] ? '河川沿いの平野' : p.coastal ? '沿岸' : p.nomadic ? '草原' : lat[i] > 0 ? '北方' : '南方';
@@ -606,7 +622,10 @@ function runHistory(world: World): History {
       .filter((e) => e.flow > 0.07)
       .sort((x, y) => y.flow - x.flow)
       .slice(0, 500);
-    trade.push({ year, traffic: traffic.slice(), edges });
+    // 塩の収支（その時の人口で、交易路を通って余剰のある州から足りない州へ）
+    const settled = Float64Array.from(pop, (v, i) => (farming(i) || P[i].nomadic ? v : 0));
+    salt = balanceSalt(P, saltCap, settled, saltTrade);
+    trade.push({ year, traffic: traffic.slice(), edges, salt });
   };
   const wealthOf = new Map<number, number>();
   /** 統治の到達範囲: 富があれば道路・駅伝・官僚制を維持でき、遠くまで支配できる */
@@ -887,6 +906,16 @@ function runHistory(world: World): History {
       const hasRes = new Set<ResourceType>();
       for (const i of myProv) for (const r of strategic[i]) if (r !== 'manaCrystal' || crystalAvail(i)) hasRes.add(r);
       const hasCoast = myProv.some((i) => P[i].coastal);
+      const saltShort = { demand: 0, prod: 0, imported: 0, deficit: 0, ratio: 0 };
+      if (salt) {
+        for (const i of myProv) {
+          saltShort.demand += salt.demand[i];
+          saltShort.prod += salt.prod[i];
+          saltShort.imported += salt.imported[i];
+          saltShort.deficit += salt.deficit[i];
+        }
+        saltShort.ratio = saltShort.demand > 0 ? saltShort.deficit / saltShort.demand : 0;
+      }
       const hasSanct = myProv.some((i) => P[i].sanctuary > 0.5);
       const capBasin = P[capital[a]].basin;
 
@@ -906,15 +935,31 @@ function runHistory(world: World): History {
             motives.push({ kind: 'nomad', weight: 0.6 + drought[i], facts: [fact('国境の州の干ばつ度', drought[i], '> 0.2', true), fact('相手の州は農耕地（遊牧適地でない）', 1, '= 1', true)], chain: ['干ばつで草原の牧草が枯れる', '→ 牧草が減り、遊牧民は移動を迫られる（家畜の被害は計算していない: 推測）', `→ 騎馬の機動力で農耕地帯の${regionName(t)}へ南下・略奪`] });
           }
           for (const r of strategic[t]) {
+            if (r === 'salt') continue; // 塩は輸入後の不足量で判定する（下）
             if (hasRes.has(r)) continue;
             if (r === 'manaCrystal' && !crystalAvail(t)) continue; // 掘り尽くされた鉱山は奪う価値がない
             // 時代によって必要な資源が変わる: 青銅器時代（〜1500年）は銅と錫、鉄器時代（1000年〜）は鉄
             if ((r === 'tin' || r === 'copper') && year >= BRONZE_END) continue;
             if (r === 'iron' && year < IRON_START) continue;
-            const w = r === 'manaCrystal' ? 0.6 : r === 'iron' || r === 'tin' ? 0.5 : r === 'salt' ? 0.4 : 0.3;
+            const w = r === 'manaCrystal' ? 0.6 : r === 'iron' || r === 'tin' ? 0.5 : 0.3;
             motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数${r === 'manaCrystal' ? '（枯渇したものを除く）' : ''}`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true),
-              ...(r === 'manaCrystal' ? [fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true)] : []), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'salt' ? '食料の保存と家畜に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
+              ...(r === 'manaCrystal' ? [fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true)] : []), fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : r === 'manaCrystal' ? '魔道具と魔術の触媒として戦力を左右する' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
+          }
+          // 塩: 交易路で輸入しても国全体の需要の SALT_SHORT 以上が足りず、相手の州が塩を余らせている産地
+          if (salt && saltShort.ratio >= SALT_SHORT && salt.prod[t] > salt.demand[t]) {
+            motives.push({ kind: 'resource', weight: 0.4 * Math.min(2, saltShort.ratio / SALT_SHORT), facts: [
+              fact('国の塩の需要（t/年）', saltShort.demand),
+              fact('国内の生産（t/年）', saltShort.prod),
+              fact('交易路での輸入（t/年）', saltShort.imported),
+              fact('輸入後の不足量（州ごとの合計、t/年）', saltShort.deficit),
+              fact('輸入後の不足率', saltShort.ratio, `≥ ${SALT_SHORT}`, true),
+              fact('相手の州の塩の余剰（t/年）', salt.prod[t] - salt.demand[t], '> 0', true),
+            ], chain: [
+              `${polities[a].name}は塩の需要の ${pct(saltShort.ratio)} を、交易で輸入しても賄えない`,
+              '→ 塩は食料の保存と家畜に不可欠',
+              `→ 塩を余らせている産地の${regionName(t)}を奪う`,
+            ] });
           }
           // 河口争奪: 相手の州に海への河口があり、自国のいずれかの州のどこかのセルの水が、その州を通ってその河口から海へ出る場合だけ
           // （州都の経路に限らず、州内の全セルの経路で判定する）
