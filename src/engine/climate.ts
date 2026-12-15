@@ -157,9 +157,18 @@ export function monthlyRain(p: number, summerFrac: number) {
   const winter = (p * (1 - summerFrac)) / 6;
   return {
     driest: 0.5 * Math.min(summer, winter),
-    driestSummer: 0.5 * summer,
-    wettestWinter: 1.5 * winter,
+    // 夏の最少月 / 夏半年の月平均: 夏が少し少ないだけの地域（夏半年 47% 以上）は 0.9、
+    // 夏の乾季がはっきりした地中海性（37% 以下）は 0.4。観測所の月降水（ロンドン・パリ 0.9 前後、
+    // ローマ・シアトル・アテネ 0.4 前後）に合わせた経験式
+    driestSummer: summer * summerDryShape(summerFrac),
+    // 冬の最多月 / 冬半年の月平均 ≈ 1.3（同じ観測所で 1.2〜1.4）
+    wettestWinter: 1.3 * winter,
   };
+}
+
+/** 夏の最少月 / 夏半年の月平均（夏半年の降水割合から。経験式） */
+export function summerDryShape(summerFrac: number): number {
+  return 0.4 + 0.5 * smoothstep(0.37, 0.47, summerFrac);
 }
 
 /**

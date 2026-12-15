@@ -609,3 +609,77 @@ describe('第2ラウンド 1: マナの流出割合は水文と同じ面積で�
     }
   });
 });
+
+import { summerDryShape } from '../climate';
+import { Koppen as K2 } from '../../types/world';
+
+/**
+ * 第2ラウンド 8: 季節降水の推定を、推定式と独立なデータで検証する。
+ * 観測所の月降水（平年値の概略）から、12 か月の値を使う Köppen–Geiger（Peel ら 2007）の参照分類器で正解を求め、
+ * 分類器に「年降水・夏半年の割合・気温」だけを渡した結果と比べる（このアプリの 10 区分にまとめて比較）。
+ */
+const STATIONS: { name: string; south?: boolean; t: number; tw: number; tc: number; rain: number[] }[] = [
+  { name: 'ロンドン', t: 11.3, tw: 18.7, tc: 5.2, rain: [55, 41, 42, 44, 49, 45, 45, 50, 49, 69, 59, 55] },
+  { name: 'パリ', t: 12.5, tw: 20.5, tc: 5.0, rain: [51, 41, 48, 52, 63, 50, 62, 53, 48, 62, 51, 58] },
+  { name: 'ローマ', t: 15.5, tw: 24.5, tc: 7.5, rain: [67, 73, 58, 81, 53, 34, 19, 37, 73, 113, 115, 81] },
+  { name: 'ロサンゼルス', t: 18.6, tw: 24.0, tc: 14.5, rain: [79, 97, 62, 23, 7, 2, 0.5, 2, 6, 15, 26, 59] },
+  { name: 'シアトル', t: 11.5, tw: 19.5, tc: 5.5, rain: [140, 89, 93, 68, 48, 39, 17, 22, 38, 88, 153, 138] },
+  { name: 'アテネ', t: 18.5, tw: 28.0, tc: 10.0, rain: [57, 47, 41, 30, 23, 10, 6, 7, 15, 53, 69, 71] },
+  { name: '東京', t: 15.8, tw: 27.0, tc: 5.4, rain: [52, 56, 118, 125, 138, 168, 154, 168, 210, 198, 93, 51] },
+  { name: 'シンガポール', t: 27.5, tw: 28.3, tc: 26.5, rain: [234, 114, 176, 154, 171, 162, 158, 176, 169, 194, 256, 288] },
+  { name: 'マイアミ', t: 25.0, tw: 29.0, tc: 20.0, rain: [47, 53, 63, 78, 154, 240, 148, 201, 224, 164, 72, 51] },
+  { name: 'ダーウィン', south: true, t: 27.6, tw: 30.0, tc: 25.0, rain: [427, 374, 317, 100, 21, 2, 1, 5, 15, 70, 142, 248] },
+  { name: 'カイロ', t: 22.5, tw: 28.5, tc: 14.0, rain: [5, 4, 4, 1, 0.5, 0, 0, 0, 0, 1, 3, 6] },
+  { name: 'モスクワ', t: 5.8, tw: 19.0, tc: -6.5, rain: [52, 41, 35, 37, 49, 80, 85, 82, 68, 71, 55, 52] },
+];
+
+function referenceKoppen(s: (typeof STATIONS)[number]): K2 {
+  const P = s.rain.reduce((a, b) => a + b, 0);
+  const summerIdx = s.south ? [9, 10, 11, 0, 1, 2] : [3, 4, 5, 6, 7, 8];
+  const S = summerIdx.map((i) => s.rain[i]);
+  const Wn = s.rain.filter((_, i) => !summerIdx.includes(i));
+  const sumS = S.reduce((a, b) => a + b, 0);
+  if (s.tw < 0) return K2.EF;
+  if (s.tw < 10) return K2.ET;
+  const pth = 20 * s.t + (sumS >= 0.7 * P ? 280 : P - sumS >= 0.7 * P ? 0 : 140);
+  if (P < pth) return P < pth / 2 ? K2.BW : K2.BS;
+  if (s.tc >= 18) return Math.min(...s.rain) >= 60 ? K2.Af : K2.Aw; // Am・As は Aw にまとめる
+  if (s.tc >= -3) {
+    if (Math.min(...S) < 40 && Math.min(...S) < Math.max(...Wn) / 3) return K2.Cs;
+    return s.tw >= 22 ? K2.Cfa : K2.Cfb; // Cw は Cf にまとめる
+  }
+  return K2.D;
+}
+
+describe('第2ラウンド 8: 季節降水の推定を、推定式と独立な観測所データで検証する', () => {
+  it.each(STATIONS.map((s) => [s.name, s] as const))('%s: 年降水と夏半年の割合だけから、12 か月の値による分類と同じ区分になる', (_n, s) => {
+    const P = s.rain.reduce((a, b) => a + b, 0);
+    const summerIdx = s.south ? [9, 10, 11, 0, 1, 2] : [3, 4, 5, 6, 7, 8];
+    const sf = summerIdx.reduce((a, i) => a + s.rain[i], 0) / P;
+    expect(classifyKoppen(s.t, s.tw, s.tc, P, sf, s.south ? -20 : 40, false)).toBe(referenceKoppen(s));
+  });
+
+  it('参照分類器は既知の区分を返す（データの確認）', () => {
+    const want: Record<string, K2> = { ロンドン: K2.Cfb, ローマ: K2.Cs, シアトル: K2.Cs, 東京: K2.Cfa, シンガポール: K2.Af, ダーウィン: K2.Aw, カイロ: K2.BW, モスクワ: K2.D };
+    for (const s of STATIONS) if (want[s.name] !== undefined) expect(referenceKoppen(s)).toBe(want[s.name]);
+  });
+
+  it('単調性と境界条件: 夏の割合が増えるほど夏の最少月は増え冬の最多月は減る。地中海性は夏の割合 0.47 未満でしか起きない', () => {
+    let prev = { dS: -1, wW: Infinity };
+    for (let sf = 0.08; sf <= 0.92; sf += 0.01) {
+      const m = monthlyRain(800, sf);
+      expect(m.driestSummer).toBeGreaterThan(prev.dS);
+      expect(m.wettestWinter).toBeLessThan(prev.wW);
+      expect(m.driest).toBeLessThanOrEqual(800 / 12);
+      prev = { dS: m.driestSummer, wW: m.wettestWinter };
+      // 年降水がいくら少なくても、夏の割合が 0.47 以上なら Cs にならない（乾燥気候にならない範囲で）
+      if (sf >= 0.47) expect(classifyKoppen(12, 20, 4, 20 * 12 + 300, sf, 40, false)).not.toBe(K2.Cs);
+    }
+    expect(summerDryShape(0.3)).toBeCloseTo(0.4, 6);
+    expect(summerDryShape(0.5)).toBeCloseTo(0.9, 6);
+    // 乾燥限界は気温に単調、季節配分で 280 / 140 / 0 の 3 段
+    expect(aridityThreshold(20, 0.8) - aridityThreshold(20, 0.5)).toBe(140);
+    expect(aridityThreshold(20, 0.5) - aridityThreshold(20, 0.2)).toBe(140);
+    expect(aridityThreshold(21, 0.5)).toBeGreaterThan(aridityThreshold(20, 0.5));
+  });
+});

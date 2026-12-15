@@ -252,7 +252,9 @@ export function explainCell(world: World, i: number): Explanation[] {
       const m = monthlyRain(c.precipitation[i], sf);
       reasons.push({ cause: `最寒月 ${fmt(tc, 1)}°C`, effect: tc >= 18 ? '一年中 18°C 以上 → 熱帯' : tc >= -3 ? '冬も −3°C 以上 → 温帯' : '冬は −3°C 未満 → 冷帯', sign: 'neutral' });
       if (k === Koppen.Af || k === Koppen.Aw) reasons.push({ cause: `最少月の降水 約 ${fmt(m.driest)} mm（推定）`, effect: k === Koppen.Af ? '60 mm 以上で乾季がない → 熱帯雨林' : '60 mm 未満の乾季がある → サバナ', sign: 'neutral' });
-      if (k === Koppen.Cs) reasons.push({ cause: `夏の最少月 約 ${fmt(m.driestSummer)} mm・冬の最多月 約 ${fmt(m.wettestWinter)} mm（推定）`, effect: '夏の最少月が 40 mm 未満かつ冬の最多月の 1/3 未満 → 夏は亜熱帯高圧帯に覆われ、冬に偏西風の雨が降る', sign: 'neutral' });
+      if (k === Koppen.Cs) reasons.push({ cause: `夏の最少月 約 ${fmt(m.driestSummer)} mm・冬の最多月 約 ${fmt(m.wettestWinter)} mm（推定）`, effect: '夏の最少月が 40 mm 未満かつ冬の最多月の 1/3 未満 → 地中海性（夏は亜熱帯高圧帯に覆われると考えられる）', sign: 'neutral' });
+      else if (k === Koppen.Cfa || k === Koppen.Cfb) reasons.push({ cause: `夏の最少月 約 ${fmt(m.driestSummer)} mm・冬の最多月 約 ${fmt(m.wettestWinter)} mm（推定）`, effect: '夏の最少月が 40 mm 以上か、冬の最多月の 1/3 以上 → 夏の乾季はない', sign: 'neutral' });
+      reasons.push({ cause: '月別の降水は計算していない', effect: '年降水と推定した夏半年の割合から、観測所に合わせた経験式で月の値を推定している', sign: 'neutral' });
     }
     out.push({ topic: '気候区分', result: `${KOPPEN_INFO[k].code} ${KOPPEN_INFO[k].name}`, reasons });
   }
