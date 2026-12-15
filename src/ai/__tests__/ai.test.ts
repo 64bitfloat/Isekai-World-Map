@@ -7,6 +7,9 @@ import { KOPPEN_INFO } from '../../engine/climate';
 import { buildPointContext, contextToText } from '../context';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../records';
 import { AiError, askClaude, checkProposals, systemPrompt } from '../claude';
+import { ERROR_TITLE, parseTurn, type AiErrorKind } from '../common';
+import { askGemini } from '../gemini';
+import { ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setProvider } from '../provider';
 
 const world = generateWorld({ seed: 'isekai' });
 const history = simulateHistory(world);
@@ -164,5 +167,107 @@ describe('API の往復（通信は差し替え）', () => {
   it('無効なキー・安全上の拒否はわかる言葉のエラーにする', async () => {
     await expect(askClaude('bad', 'claude-opus-5-5', ctx, [{ role: 'user', content: 'x' }], reply({ type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key' } }, 401))).rejects.toThrow(AiError);
     await expect(askClaude('k', 'claude-opus-5-5', ctx, [{ role: 'user', content: 'x' }], reply(message('', 'refusal')))).rejects.toThrow('安全上の理由');
+  });
+});
+
+describe('Gemini（既定のプロバイダ、通信は差し替え）', () => {
+  const ctx = buildPointContext(world, history, gx, gy, year);
+  const KEY = 'AIza-test-not-a-real-key';
+  const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const candidate = (text: string, finishReason = 'STOP', extra: object[] = []) => ({
+    candidates: [{ content: { role: 'model', parts: [...extra, { text }] }, finishReason }],
+  });
+
+  it('既定のプロバイダは Gemini で、キーとモデルはプロバイダごとに分けて保存する', () => {
+    const m = new Map<string, string>();
+    const st = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+    expect(getProvider(st)).toBe('gemini');
+    expect(getModel('gemini', st)).toBe('gemini-3.8-flash');
+    setApiKey('gemini', 'g-key', st);
+    setApiKey('anthropic', 'a-key', st);
+    expect(getApiKey('gemini', st)).toBe('g-key');
+    expect(getApiKey('anthropic', st)).toBe('a-key');
+    setApiKey('gemini', '', st);
+    expect(getApiKey('gemini', st)).toBe('');
+    expect(getApiKey('anthropic', st)).toBe('a-key');
+    setProvider('anthropic', st);
+    expect(getProvider(st)).toBe('anthropic');
+  });
+
+  it('応答をパースして同じ内部形式に正規化し、存在しない根拠 ID・説明のない提案は採用しない', async () => {
+    let sent: { url: string; headers: Headers; body: Record<string, any> } | null = null;
+    const f = (async (url: string, init: RequestInit) => {
+      sent = { url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) };
+      const text = JSON.stringify({
+        reply: '提案です',
+        proposals: [
+          { field: 'name', value: 'ミラ', why: 'E1 の位置から', evidence: ['E1'] },
+          { field: 'religion', value: '海神', why: '海が近い', evidence: ['E999'] },
+          { field: 'industry', value: '金鉱', why: ' ', evidence: ['E2'] },
+          { field: 'industry', value: '製塩', why: 'E2 から', evidence: 'E2' },
+        ],
+      });
+      // 思考の部分（thought: true）は回答に混ぜない
+      return json(candidate(text, 'STOP', [{ text: '考え中…', thought: true }]));
+    }) as unknown as typeof fetch;
+    const { turn, history: h } = await ask(KEY, 'gemini-3.8-flash', ctx, emptyHistory('gemini'), '都市を作るなら？', f);
+    expect(sent!.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
+    expect(sent!.url).not.toContain(KEY); // キーは URL に載せない
+    expect(sent!.headers.get('x-goog-api-key')).toBe(KEY);
+    expect(sent!.body.systemInstruction.parts[0].text).toContain('E1 緯度・経度');
+    expect(sent!.body.generationConfig.responseMimeType).toBe('application/json');
+    expect(sent!.body.generationConfig.responseJsonSchema.required).toEqual(['reply', 'proposals']);
+    expect(sent!.body.contents).toEqual([{ role: 'user', parts: [{ text: '都市を作るなら？' }] }]);
+    expect(turn.reply).toBe('提案です');
+    expect(turn.proposals.map((p) => p.rejected === null)).toEqual([true, false, false, false]);
+    expect(turn.proposals[1].rejected).toContain('E999');
+    expect(turn.proposals[2].rejected).toBe('理由の説明がない');
+    expect(turn.proposals[3].rejected).toBe('環境データの根拠が引用されていない');
+    expect(h.provider).toBe('gemini');
+    expect(h.items.map((c) => (c as { role: string }).role)).toEqual(['user', 'model']);
+  });
+
+  it('同じ提案は Gemini でも Claude でも同じ判定になる（プロバイダで検査を緩めない）', () => {
+    const ps = [
+      { field: 'name', value: 'ミラ', why: 'E1 から', evidence: ['E1'] },
+      { field: 'name', value: 'ミラ', why: 'E1 から', evidence: ['E1', 'E0'] },
+      { field: 'unknown', value: 'x', why: 'E1 から', evidence: ['E1'] },
+    ];
+    const t = parseTurn(ctx, JSON.stringify({ reply: '', proposals: ps }));
+    expect(t.proposals.map((p) => p.rejected === null)).toEqual([true, false, false]);
+    expect(checkProposals(ctx, ps as never).map((p) => p.rejected)).toEqual(t.proposals.map((p) => p.rejected));
+  });
+
+  it('429 は無料枠の上限として表示し、有料のプロバイダへ切り替えない', async () => {
+    const urls: string[] = [];
+    const f = (async (url: string) => {
+      urls.push(url);
+      return json({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } }, 429);
+    }) as unknown as typeof fetch;
+    const err = await ask(KEY, 'gemini-3.8-flash', ctx, emptyHistory('gemini'), 'x', f).catch((e) => e);
+    expect(err).toBeInstanceOf(AiError);
+    expect(err.kind).toBe('quota');
+    expect(ERROR_TITLE[err.kind as AiErrorKind]).toBe('【無料枠・利用上限】');
+    expect(err.message).toContain('無料枠の上限');
+    expect(err.message).toContain('自動で切り替えることはしません');
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain('generativelanguage.googleapis.com');
+  });
+
+  it('キー不正・モデル利用不可・その他を区別し、エラー表示にキーを出さない', async () => {
+    const once = (body: object, status: number) => (async () => json(body, status)) as unknown as typeof fetch;
+    // 実際の API が無効なキーに返す形（400 INVALID_ARGUMENT / API_KEY_INVALID）
+    const bad = await askGemini(KEY, 'gemini-3.8-flash', ctx, [], once({ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } }, 400)).catch((e) => e);
+    expect(bad.kind).toBe('auth');
+    const nf = await askGemini(KEY, 'gemini-3.8-flash', ctx, [], once({ error: { code: 404, message: 'models/x is not found', status: 'NOT_FOUND' } }, 404)).catch((e) => e);
+    expect(nf.kind).toBe('model');
+    expect(nf.message).toContain('gemini-3.8-flash');
+    const other = await askGemini(KEY, 'gemini-3.8-flash', ctx, [], once({ error: { code: 500, message: `internal ${KEY}`, status: 'INTERNAL' } }, 500)).catch((e) => e);
+    expect(other.kind).toBe('other');
+    for (const e of [bad, nf, other]) expect(e.message).not.toContain(KEY);
+    const blocked = await askGemini(KEY, 'gemini-3.8-flash', ctx, [], once({ promptFeedback: { blockReason: 'SAFETY' } }, 200)).catch((e) => e);
+    expect(blocked.kind).toBe('safety');
+    const cut = await askGemini(KEY, 'gemini-3.8-flash', ctx, [], once(candidate('{"reply":', 'MAX_TOKENS'), 200)).catch((e) => e);
+    expect(cut.message).toContain('途中で切れ');
   });
 });

@@ -4,7 +4,8 @@ import { useWorldStore } from '../store/useWorldStore';
 import { getGrid } from '../engine/sphere';
 import { buildPointContext, type PointContext } from '../ai/context';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, MODELS, askClaude, getApiKey, getModel, setApiKey, setModel, type ChatMessage, type CheckedProposal, type ModelId } from '../ai/claude';
+import { AiError, ERROR_TITLE, type AiErrorKind, type CheckedProposal } from '../ai/common';
+import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
 export function AiPanel() {
@@ -90,7 +91,8 @@ function EvidenceChips({ ids, ctx }: { ids: string[]; ctx: PointContext }) {
 }
 
 interface Entry {
-  role: 'user' | 'ai' | 'error';
+  role: 'user' | 'ai' | 'error' | 'info';
+  kind?: AiErrorKind;
   text: string;
   proposals?: CheckedProposal[];
 }
@@ -98,12 +100,13 @@ interface Entry {
 function Chat({ ctx }: { ctx: PointContext }) {
   const save = useWorldStore((s) => s.saveRecord);
   const ensureHistory = useWorldStore((s) => s.ensureHistory);
-  const [key, setKey] = useState(getApiKey());
-  const [model, setModelState] = useState<ModelId>(getModel());
-  const [editingKey, setEditingKey] = useState(!getApiKey());
+  const [provider, setProviderState] = useState<ProviderId>(getProvider());
+  const [key, setKey] = useState(getApiKey(provider));
+  const [model, setModelState] = useState(getModel(provider));
+  const [editingKey, setEditingKey] = useState(!getApiKey(provider));
   const [draftKey, setDraftKey] = useState('');
   const [log, setLog] = useState<Entry[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [hist, setHist] = useState<History>(emptyHistory(provider));
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [adopted, setAdopted] = useState<Set<string>>(new Set());
@@ -122,18 +125,31 @@ function Chat({ ctx }: { ctx: PointContext }) {
     setAdopted(new Set(adopted).add(id));
   };
 
+  /** プロバイダを切り替える。会話の形式が違うので履歴は捨てる（記録は残る） */
+  const switchProvider = (p: ProviderId) => {
+    setProvider(p);
+    setProviderState(p);
+    const k = getApiKey(p);
+    setKey(k);
+    setModelState(getModel(p));
+    setEditingKey(!k);
+    setDraftKey('');
+    setHist(emptyHistory(p));
+    setLog((l) => (l.length ? [...l, { role: 'info', text: `${PROVIDERS.find((x) => x.id === p)!.label} に切り替えました。会話は新しく始まります。` }] : l));
+  };
+
   async function send(text: string) {
     if (!text.trim() || sending || !key) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', content: text }];
     setLog((l) => [...l, { role: 'user', text }]);
     setInput('');
     setSending(true);
     try {
-      const { turn, assistant } = await askClaude(key, model, ctx, next);
-      setMessages([...next, assistant]);
-      setLog((l) => [...l, { role: 'ai', text: turn.reply, proposals: turn.proposals }]);
+      const r = await ask(key, model, ctx, hist, text);
+      setHist(r.history);
+      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals }]);
     } catch (err) {
-      setLog((l) => [...l, { role: 'error', text: err instanceof AiError ? err.message : `エラー: ${String(err)}` }]);
+      const e = err instanceof AiError ? err : null;
+      setLog((l) => [...l, { role: 'error', kind: e?.kind ?? 'other', text: e ? e.message : 'エラーが発生しました。もう一度お試しください。' }]);
     } finally {
       setSending(false);
     }
@@ -141,21 +157,35 @@ function Chat({ ctx }: { ctx: PointContext }) {
 
   const keyBox = (
     <div className="space-y-1.5 rounded border border-slate-700 p-2 text-[11px] text-slate-400">
-      <p>
-        AI 対話には Anthropic の API キーが必要です（利用者のキーを使います）。キーはこのブラウザにだけ保存され、リクエストはこのブラウザから Anthropic API へ直接送られます。
-      </p>
+      {provider === 'gemini' ? (
+        <>
+          <p>
+            AI 対話には Gemini API のキーが必要です（利用者のキーを使います）。
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-sky-400 underline">
+              Google AI Studio
+            </a>
+            で無料のキーを取得できます。キーはこのブラウザにだけ保存され、リクエストはこのブラウザから Gemini API へ直接送られます。
+          </p>
+          <GeminiDataNote />
+        </>
+      ) : (
+        <p>
+          Claude（Anthropic）は<strong className="text-amber-300">有料</strong>です。使った分だけ Anthropic の API キーに課金されます。キーはこのブラウザにだけ保存され、リクエストはこのブラウザから
+          Anthropic API へ直接送られます。
+        </p>
+      )}
       <input
         type="password"
         value={draftKey}
         onChange={(e) => setDraftKey(e.target.value)}
-        placeholder="sk-ant-..."
+        placeholder={provider === 'gemini' ? 'Gemini API キー' : 'sk-ant-...'}
         autoComplete="off"
         className="w-full rounded bg-slate-950 px-2 py-1 font-mono text-slate-200 outline-none ring-1 ring-slate-700 focus:ring-sky-600"
       />
       <div className="flex gap-2">
         <button
           onClick={() => {
-            setApiKey(draftKey.trim());
+            setApiKey(provider, draftKey.trim());
             setKey(draftKey.trim());
             setDraftKey('');
             setEditingKey(!draftKey.trim());
@@ -181,40 +211,54 @@ function Chat({ ctx }: { ctx: PointContext }) {
           <Sparkles className="h-3.5 w-3.5 text-sky-400" />
           AI 対話
         </h3>
-        {key && !editingKey && (
-          <div className="flex items-center gap-2 text-[11px]">
-            <select
-              value={model}
-              onChange={(e) => {
-                setModelState(e.target.value as ModelId);
-                setModel(e.target.value as ModelId);
-              }}
-              className="rounded bg-slate-950 px-1 py-0.5 text-slate-300 ring-1 ring-slate-700"
-            >
-              {MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
-            <button onClick={() => setEditingKey(true)} className="inline-flex items-center gap-0.5 text-slate-400 hover:text-slate-200" title="API キーの設定">
-              <KeyRound className="h-3 w-3" />
-              キー
-            </button>
-            <button
-              onClick={() => {
-                setApiKey('');
-                setKey('');
-                setEditingKey(true);
-              }}
-              className="text-slate-500 hover:text-rose-300"
-              title="保存したキーを削除"
-            >
-              削除
-            </button>
-          </div>
-        )}
+        <select
+          value={provider}
+          onChange={(e) => switchProvider(e.target.value as ProviderId)}
+          disabled={sending}
+          aria-label="AI のプロバイダ"
+          className="rounded bg-slate-950 px-1 py-0.5 text-[11px] text-slate-300 ring-1 ring-slate-700"
+        >
+          {PROVIDERS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
       </div>
+      {key && !editingKey && (
+        <div className="flex items-center justify-end gap-2 text-[11px]">
+          <select
+            value={model}
+            onChange={(e) => {
+              setModelState(e.target.value);
+              setModel(provider, e.target.value);
+            }}
+            aria-label="モデル"
+            className="rounded bg-slate-950 px-1 py-0.5 text-slate-300 ring-1 ring-slate-700"
+          >
+            {PROVIDER_MODELS[provider].map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => setEditingKey(true)} className="inline-flex items-center gap-0.5 text-slate-400 hover:text-slate-200" title="API キーの設定">
+            <KeyRound className="h-3 w-3" />
+            キー
+          </button>
+          <button
+            onClick={() => {
+              setApiKey(provider, '');
+              setKey('');
+              setEditingKey(true);
+            }}
+            className="text-slate-500 hover:text-rose-300"
+            title="保存したキーを削除"
+          >
+            削除
+          </button>
+        </div>
+      )}
       {editingKey || !key ? keyBox : null}
       {ctx.ocean ? (
         <p className="text-[11px] text-slate-500">海の上です。都市を置くには陸地をクリックしてください。</p>
@@ -232,9 +276,13 @@ function Chat({ ctx }: { ctx: PointContext }) {
                   {m.text}
                 </div>
               ) : m.role === 'error' ? (
-                <div key={k} className="rounded bg-rose-950/60 px-2 py-1 text-[11px] text-rose-200">
-                  {m.text}
+                <div key={k} role="alert" className={`rounded px-2 py-1 text-[11px] ${m.kind === 'quota' ? 'bg-amber-950/60 text-amber-200' : 'bg-rose-950/60 text-rose-200'}`}>
+                  <span className="font-semibold">{ERROR_TITLE[m.kind ?? 'other']}</span> {m.text}
                 </div>
+              ) : m.role === 'info' ? (
+                <p key={k} className="text-[10px] text-slate-500">
+                  {m.text}
+                </p>
               ) : (
                 <div key={k} className="space-y-1.5 rounded bg-slate-800/70 px-2 py-1.5 text-[11px] text-slate-200">
                   <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
@@ -283,6 +331,18 @@ function Chat({ ctx }: { ctx: PointContext }) {
         </>
       )}
     </div>
+  );
+}
+
+/** Gemini 無料枠のデータの扱い（Gemini API 追加利用規約、2026-12-15 に確認） */
+function GeminiDataNote() {
+  return (
+    <p className="rounded bg-slate-900/80 px-1.5 py-1 text-[10px] leading-snug text-slate-400">
+      注意: 無料枠（課金を有効にしていない Google Cloud プロジェクトのキー）では、送った内容と応答が Google の製品の改善に使われ、人のレビュアーが読むことがあります。個人情報や秘密は入力しないでください。送られるのはこの地点の環境データと相談の文章です。課金を有効にしたプロジェクトのキーは有料扱いになります。欧州経済領域・スイス・英国では扱いが異なります。
+      <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noreferrer" className="ml-1 text-sky-400 underline">
+        利用規約
+      </a>
+    </p>
   );
 }
 
