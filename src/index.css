@@ -1,5 +1,82 @@
 @import 'tailwindcss';
 
+/*
+ * 古地図の佇まい: 羊皮紙の地、セピアと茶色、明朝の見出し、丸ゴシックの本文（かわいさ）。
+ * 画面の部品は濃色テーマの色名（slate / sky / amber / rose / emerald）で書かれているので、
+ * 色名はそのままに、中身を羊皮紙の明るい配色へ置き換える（slate は明暗を反転: 950 = いちばん明るい紙）。
+ *   slate   紙とインク（950 地 → 50 濃いインク）
+ *   sky     主な操作の茶色（600〜700 はボタンの地で白文字、200〜400 は文字色、900〜950 は淡い地）
+ *   amber   黄土（強調・選択中）
+ *   rose    朱（戦争・警告・対象地域）
+ *   emerald 苔色（成功・増加）
+ */
+@theme {
+  --color-slate-50: #2b1d12;
+  --color-slate-100: #3a2817;
+  --color-slate-200: #47301d;
+  --color-slate-300: #573d27;
+  --color-slate-400: #6a4d34;
+  --color-slate-500: #7a5d43;
+  --color-slate-600: #a68b6a;
+  --color-slate-700: #c9b190;
+  --color-slate-800: #e0cfae;
+  --color-slate-900: #f1e6cd;
+  --color-slate-950: #f8f0dc;
+
+  --color-sky-100: #4a2a17;
+  --color-sky-200: #5e331c;
+  --color-sky-300: #6e3d22;
+  --color-sky-400: #7d4a2c;
+  --color-sky-500: #8a5634;
+  --color-sky-600: #6b3f26;
+  --color-sky-700: #5a331e;
+  --color-sky-800: #4a2a18;
+  --color-sky-900: #d9b993;
+  --color-sky-950: #ecdcc2;
+
+  --color-amber-100: #5e3a0f;
+  --color-amber-200: #6e4512;
+  --color-amber-300: #7d5016;
+  --color-amber-400: #a8742a;
+  --color-amber-500: #b8853a;
+  --color-amber-600: #8f5c1c;
+  --color-amber-700: #a06b26;
+  --color-amber-800: #e6c992;
+  --color-amber-900: #ecd3a6;
+  --color-amber-950: #f3e2c0;
+
+  --color-rose-100: #6e1f14;
+  --color-rose-200: #7d2418;
+  --color-rose-300: #8f2d1e;
+  --color-rose-400: #a53d2c;
+  --color-rose-500: #b5553f;
+  --color-rose-600: #9a3a2a;
+  --color-rose-700: #842f22;
+  --color-rose-800: #ecc3b3;
+  --color-rose-900: #f0cfc0;
+  --color-rose-950: #f6ddd0;
+
+  --color-emerald-100: #2f4519;
+  --color-emerald-200: #3a5420;
+  --color-emerald-300: #456428;
+  --color-emerald-400: #517430;
+  --color-emerald-500: #6b8f43;
+  --color-emerald-600: #4f6e2e;
+  --color-emerald-700: #435e26;
+  --color-emerald-800: #d6e0b8;
+  --color-emerald-900: #dfe6c4;
+  --color-emerald-950: #e9eed6;
+
+  --color-violet-200: #4e2f6a;
+  --color-violet-300: #5d3a7a;
+  --color-violet-400: #6e4a8c;
+  --color-violet-500: #8a6aa8;
+
+  --font-sans: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', 'Noto Sans JP', system-ui, sans-serif;
+  --font-serif: 'Shippori Mincho B1', 'Yu Mincho', 'Hiragino Mincho ProN', 'Noto Serif JP', serif;
+  --font-mono: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', system-ui, sans-serif;
+}
+
 html,
 body,
 #root {
@@ -8,5 +85,64 @@ body,
 
 body {
   margin: 0;
-  font-family: 'Inter', 'Hiragino Sans', 'Noto Sans JP', 'Yu Gothic UI', system-ui, sans-serif;
+  font-family: var(--font-sans);
+  color: var(--color-slate-200);
+  background: var(--color-slate-900);
+}
+
+/* 数字は桁をそろえる（mono は丸ゴシックの等幅数字） */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 見出しは明朝 */
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: var(--font-serif);
+  letter-spacing: 0.02em;
+}
+
+/* 羊皮紙の質感: 紙の地にごく淡い繊維のむら（SVG のノイズ）を重ねる */
+.paper {
+  background-color: var(--color-slate-900);
+  background-image:
+    radial-gradient(ellipse at 20% 0%, rgb(255 250 235 / 0.55), transparent 60%),
+    radial-gradient(ellipse at 100% 100%, rgb(150 110 60 / 0.12), transparent 55%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0.45 0 0 0 0 0.32 0 0 0 0 0.18 0 0 0 0.09 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* 地図の上に浮かぶ紙片: 平らな面に、淡い縁と柔らかい影（立体感は抑える） */
+.sheet {
+  border: 1px solid rgb(160 125 85 / 0.45);
+  box-shadow:
+    0 1px 0 rgb(255 252 240 / 0.7) inset,
+    0 6px 18px -8px rgb(70 45 20 / 0.45);
+}
+
+/* 押せるものは指の形に */
+button:not(:disabled),
+[role='button'],
+summary,
+label:has(input) {
+  cursor: pointer;
+}
+
+/* キーボード操作の目印 */
+:focus-visible {
+  outline: 2px solid var(--color-sky-500);
+  outline-offset: 2px;
+}
+
+input[type='range'] {
+  accent-color: var(--color-sky-600);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
 }

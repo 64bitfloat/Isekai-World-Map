@@ -6,6 +6,7 @@ import { KOPPEN_INFO } from '../engine/climate';
 import { getGrid } from '../engine/sphere';
 import { Koppen, type World } from '../types/world';
 import { useMemo } from 'react';
+import { SectionTitle } from './ui';
 
 interface SliderProps {
   label: string;
@@ -25,7 +26,7 @@ function Slider({ label, value, min, max, step, display, note, disabled, onChang
     <div className={`space-y-1 ${disabled ? 'opacity-50' : ''}`}>
       <div className="flex items-baseline justify-between text-xs">
         <span className="text-slate-300">{label}</span>
-        <span className="font-mono text-sky-300">{display}</span>
+        <span className="font-mono font-bold text-sky-300">{display}</span>
       </div>
       <input
         type="range"
@@ -37,7 +38,7 @@ function Slider({ label, value, min, max, step, display, note, disabled, onChang
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={onCommit}
         onKeyUp={onCommit}
-        className="w-full accent-sky-500"
+        className="w-full"
       />
       {note && <p className="text-[10px] leading-snug text-slate-500">{note}</p>}
     </div>
@@ -56,7 +57,8 @@ function Bar({ label, value, color }: { label: string; value: number; color: str
   );
 }
 
-export function LeftSidebar() {
+/** 惑星パラメータ（設定タブ）。フェーズ 2 では固定 */
+export function PlanetParams() {
   const params = useWorldStore((s) => s.params);
   const world = useWorldStore((s) => s.world);
   const busy = useWorldStore((s) => s.busy);
@@ -72,9 +74,8 @@ export function LeftSidebar() {
   };
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col gap-5 overflow-y-auto border-r border-slate-800 bg-slate-900/80 p-4 text-slate-200">
-      <section className="space-y-4">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">惑星パラメータ</h2>
+    <section className="space-y-4">
+        <SectionTitle>惑星パラメータ</SectionTitle>
         {locked && <p className="rounded bg-amber-900/30 px-2 py-1 text-[11px] text-amber-200">フェーズ 2（歴史）中は惑星と大陸図を固定しています。変えるにはフェーズ 1 に戻ってください。</p>}
         <Slider
           label="海面水準（海洋面積）"
@@ -137,10 +138,17 @@ export function LeftSidebar() {
           onCommit={commitIfChanged('plateCount', () => generate())}
         />
       </section>
+  );
+}
 
-      {world && (
+/** 惑星の統計（統計タブ）: 標高分布・気候区分・水文 */
+export function PlanetStats() {
+  const world = useWorldStore((s) => s.world);
+  if (!world) return null;
+  return (
+    <>
         <section className="space-y-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">ヒュプソメトリー</h2>
+          <SectionTitle>ヒュプソメトリー</SectionTitle>
           <Bar label="陸地比率" value={world.stats.landFraction} color="bg-emerald-500" />
           <div className="pt-1 text-[10px] text-slate-500">陸地の標高分布</div>
           <Bar label="0–200 m" value={world.stats.lowland} color="bg-lime-500" />
@@ -160,10 +168,8 @@ export function LeftSidebar() {
             </span>
           </div>
         </section>
-      )}
-
-      {world && <ClimateStats world={world} />}
-    </aside>
+      <ClimateStats world={world} />
+    </>
   );
 }
 
@@ -182,7 +188,7 @@ function ClimateStats({ world }: { world: World }) {
   const hyd = world.hydrology;
   return (
     <section className="space-y-1.5">
-      <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">気候区分（陸地比）</h2>
+      <SectionTitle>気候区分（陸地比）</SectionTitle>
       {Object.values(Koppen)
         .filter((k) => k !== Koppen.Ocean)
         .map((k) => (
@@ -192,7 +198,7 @@ function ClimateStats({ world }: { world: World }) {
             <span className="font-mono text-slate-300">{fmtPct(shares[k])}</span>
           </div>
         ))}
-      <h2 className="pt-3 text-xs font-semibold uppercase tracking-wider text-slate-400">水文</h2>
+      <div className="pt-3"><SectionTitle>水文</SectionTitle></div>
       <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-slate-400">
         <span>大河川水系</span>
         <span className="text-right text-slate-200">{hyd.systems.length}</span>

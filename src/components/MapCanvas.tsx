@@ -32,7 +32,8 @@ import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/histor
 import { politicalCanvas, polityLabels, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
 import { visiblePolities } from '../engine/mapStatus';
 import { polityTiers } from '../engine/mapStatus';
-import { Timeline } from './Timeline';
+import { ControlBar } from './Timeline';
+import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
 
 interface Hover {
@@ -239,7 +240,7 @@ export function MapCanvas() {
     if (!ctx) return;
     const { w, h, dpr } = sizeRef.current;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#070b14';
+    ctx.fillStyle = '#d9c7a4';
     ctx.fillRect(0, 0, w, h);
     const img = imgRef.current;
     const wld = worldRef.current;
@@ -545,7 +546,7 @@ export function MapCanvas() {
         const size = Math.min(mode === 'nation' ? (tier === 'major' ? 40 : 30) : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5 * (tier === 'major' ? 1.2 : tier === 'minor' ? 0.85 : 1));
         if (size < 10 || (L.provinces < 3 && size < 13) || (tier === 'minor' && k < 1.3)) continue;
         const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
-        ctx.font = `${tier === 'major' ? 800 : tier === 'minor' ? 400 : 600} ${size.toFixed(1)}px "Yu Mincho", "Hiragino Mincho ProN", serif`;
+        ctx.font = `${tier === 'major' ? 800 : tier === 'minor' ? 500 : 700} ${size.toFixed(1)}px "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif`;
         const tw2 = ctx.measureText(title).width;
         for (const x0 of tiles) {
           const sx = x0 + L.x * k;
@@ -588,7 +589,7 @@ export function MapCanvas() {
     if (recs.length) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.font = '600 12px "Yu Mincho", "Hiragino Mincho ProN", serif';
+      ctx.font = '600 12px "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif';
       for (const r of recs) {
         for (const x0 of tiles) {
           const sx = x0 + ((r.gx + 0.5) / grid.W) * tw;
@@ -699,8 +700,12 @@ export function MapCanvas() {
     const sc = viewScale(zoom, h, RENDER_H);
     const st = useWorldStore.getState();
     const cardsOpen = !!st.session?.pending && !st.cardsCollapsed;
-    const sx = cardsOpen ? (w * 0.54) / 2 : w / 2;
-    const sy = h * 0.32;
+    // 見えている範囲: 左に国の詳細、右に選択カードか引き出し、下に操作バー
+    const left = st.polity !== null && st.layer === 'political' ? Math.min(w * 0.35, 420) : 0;
+    const right = cardsOpen ? Math.min(480, w * 0.48) : st.drawer ? 352 : 0;
+    const barH = parseFloat(wrapRef.current?.style.getPropertyValue('--bar-h') || '0') || 0;
+    const sx = left + (w - left - right) / 2;
+    const sy = (h - barH - 16) / 2;
     camRef.current = { cx: focus.x + (w / 2 - sx) / sc, cy: focus.y + (h / 2 - sy) / sc, zoom };
     requestDraw();
   }, [focus, requestDraw]);
@@ -722,6 +727,11 @@ export function MapCanvas() {
     });
     ro.observe(el);
     return () => ro.disconnect();
+  }, [requestDraw]);
+
+  // 地名の明朝体（ウェブフォント）が読み込めたら描き直す
+  useEffect(() => {
+    document.fonts?.ready.then(() => requestDraw());
   }, [requestDraw]);
 
   // ホイールズーム（passive: false）
@@ -770,7 +780,7 @@ export function MapCanvas() {
   };
 
   return (
-    <div ref={wrapRef} className="relative min-w-0 flex-1 overflow-hidden bg-[#070b14]">
+    <div ref={wrapRef} className="relative min-w-0 flex-1 overflow-hidden bg-[#d9c7a4]">
       <canvas
         ref={canvasRef}
         className="block cursor-grab touch-none active:cursor-grabbing"
@@ -812,7 +822,15 @@ export function MapCanvas() {
             const prov = hist.map.cellProvince[cgy * grid.W + cgx];
             const o = prov >= 0 ? snapshotAt(hist, yearRef.current).owner[prov] : -1;
             selectPolity(o >= 0 ? o : null);
+            if (o >= 0) {
+              select({ gx: cgx, gy: cgy });
+              return;
+            }
           }
+          // 国の地図以外: 地点のデータを右の引き出しに出す（選択カードを出している間は、カードを優先して開かない）。国の地図で国以外を押すと、国の詳細を閉じるだけ
+          const st = useWorldStore.getState();
+          const onNations = layerRef.current === 'political' && !!hist && hist.world === worldRef.current;
+          if (!onNations && (!st.session?.pending || st.cardsCollapsed)) st.setDrawer('point');
           select({
             gx: cgx,
             gy: cgy,
@@ -822,7 +840,7 @@ export function MapCanvas() {
       />
 
       {hover && (
-        <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/80 px-3 py-1.5 font-mono text-[11px] text-slate-200 shadow">
+        <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-slate-200 shadow">
           {fmtLat(hover.lat)} {fmtLon(hover.lon)} · {fmtElevation(hover.elevation)} ·{' '}
           {hover.koppen === -1 ? '湖' : hover.elevation < 0 ? terrainClass(hover.elevation) : KOPPEN_INFO[hover.koppen].name} ·{' '}
           {hover.temperature.toFixed(1)}°C
@@ -830,7 +848,7 @@ export function MapCanvas() {
         </div>
       )}
       {layerRef.current === 'climate' && (
-        <div className="pointer-events-none absolute right-3 top-3 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+        <div className="pointer-events-none absolute right-3 top-3 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow">
           <div className="mb-1 font-semibold text-slate-300">ケッペン気候区分</div>
           {Object.values(Koppen)
             .filter((k) => k !== Koppen.Ocean)
@@ -844,7 +862,7 @@ export function MapCanvas() {
         </div>
       )}
       {layerRef.current === 'hydrology' && (
-        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow">
           <div className="font-semibold text-slate-300">水文・海流</div>
           <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-gradient-to-r from-[#5c4c38] to-[#1e6a7e]" />年降水量（乾燥 → 湿潤）</div>
           <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#a83c30]" />暖流（海面水温 +）</div>
@@ -853,13 +871,13 @@ export function MapCanvas() {
         </div>
       )}
       {detailBusy && !rendering && (
-        <div className="pointer-events-none absolute left-1/2 top-3 flex -translate-x-1/2 items-center gap-1.5 rounded bg-slate-950/75 px-2.5 py-1 text-[11px] text-slate-300 shadow">
+        <div className="pointer-events-none absolute left-1/2 top-11 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-slate-950/80 px-2.5 py-1 text-[11px] text-slate-300 shadow">
           <LoaderCircle className="h-3 w-3 animate-spin text-sky-400" />
           拡大部分を高精細化中…
         </div>
       )}
       {layerRef.current === 'arcane' && (
-        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded bg-slate-950/80 p-2 text-[10px] text-slate-200 shadow">
+        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow">
           <div className="font-semibold text-slate-300">マナ</div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2 w-10 rounded-sm" style={{ background: 'linear-gradient(90deg,#120c22,#462282,#963cc8,#dc6ee6,#96e6ff,#f5faff)' }} />
@@ -871,15 +889,16 @@ export function MapCanvas() {
           <div className="flex items-center gap-1.5"><span className="text-[#ffe68c]">◎</span>ホットスポット</div>
         </div>
       )}
-      {layerRef.current === 'political' && history && history.world === world && <Timeline />}
+      {world && <ControlBar />}
+      {layerRef.current === 'political' && <NationPopup />}
       {history && history.world === world && <DecisionCards />}
-      <div className="pointer-events-none absolute bottom-3 right-3 rounded bg-slate-950/60 px-2 py-1 text-[10px] text-slate-400">
-        ドラッグ: 東西無限スクロール / ホイール: ズーム / クリック: 地点選択
+      <div className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-slate-950/70 px-2.5 py-0.5 text-[10px] text-slate-400">
+        ドラッグで移動・ホイールで拡大・クリックで国や地点を選ぶ
       </div>
 
       {(busy || rendering || !world) && (
-        <div className="absolute inset-0 flex items-center justify-center bg-slate-950/40">
-          <div className="flex items-center gap-2 rounded bg-slate-900/90 px-4 py-2 text-sm text-slate-200 shadow-lg">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/30">
+          <div className="paper sheet flex items-center gap-2 rounded-full px-4 py-2 text-sm text-slate-200">
             <LoaderCircle className="h-4 w-4 animate-spin text-sky-400" />
             {busy ?? (rendering ? '高解像度レンダリング中…' : '準備中…')}
           </div>

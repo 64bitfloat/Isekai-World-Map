@@ -1,16 +1,17 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { NationTab } from './NationTab';
+import type { ReactNode } from 'react';
+import { HistoryTab, NationTab } from './NationTab';
 import { AiPanel } from './AiPanel';
-import { Flag, Landmark, MapPin } from 'lucide-react';
-import { useWorldStore } from '../store/useWorldStore';
+import { BarChart3, Flag, MapPin, ScrollText, Settings2, X, type LucideIcon } from 'lucide-react';
+import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
+import { HistorySettings, HistoryStats } from './Timeline';
+import { PlanetParams, PlanetStats } from './PlanetPanels';
+import { KeepScroll, SectionTitle } from './ui';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
 import { BoundaryType } from '../types/world';
 import { KOPPEN_INFO } from '../engine/climate';
 import { explainCell, type Effect } from '../engine/explain';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
-
-type Tab = 'point' | 'nation' | 'landmark';
 
 const BOUNDARY_LABEL: Record<number, string> = {
   [BoundaryType.None]: '—',
@@ -52,7 +53,7 @@ function PointTab() {
     <div className="space-y-4">
       <AiPanel />
       <div>
-        <h3 className="mb-1 text-xs font-semibold text-slate-300">地点</h3>
+        <SectionTitle>地点</SectionTitle>
         <Row k="緯度 / 経度" v={`${fmtLat(grid.latDeg(i))} ${fmtLon(grid.lonDeg(i))}`} />
         <Row k="グリッド" v={`(${sel.gx}, ${sel.gy})`} />
         <Row k="標高" v={fmtElevation(e)} />
@@ -61,7 +62,7 @@ function PointTab() {
         <Row k="大陸地殻率" v={world.crust[i].toFixed(2)} />
       </div>
       <div>
-        <h3 className="mb-1 text-xs font-semibold text-slate-300">プレート</h3>
+        <SectionTitle>プレート</SectionTitle>
         <Row
           k="ID"
           v={
@@ -79,7 +80,7 @@ function PointTab() {
         <Row k="面積比" v={`${(plate.area * 100).toFixed(1)}%`} />
       </div>
       <div>
-        <h3 className="mb-1 text-xs font-semibold text-slate-300">最寄りのプレート境界</h3>
+        <SectionTitle>最寄りのプレート境界</SectionTitle>
         <Row k="種別" v={BOUNDARY_LABEL[bType]} />
         <Row k="距離" v={`${Math.round(b.distanceKm[i]).toLocaleString()} km`} />
         {src >= 0 && <Row k="相対収束速度" v={b.convergence[src].toFixed(2)} />}
@@ -91,48 +92,71 @@ function PointTab() {
   );
 }
 
-function Placeholder({ phase, text }: { phase: number; text: string }) {
-  return (
-    <div className="rounded border border-dashed border-slate-700 p-3 text-[11px] leading-relaxed text-slate-500">
-      Phase {phase} で実装予定: {text}
-    </div>
-  );
-}
+const TABS: { id: DrawerTab; label: string; icon: LucideIcon; note: string }[] = [
+  { id: 'nation', label: '国家', icon: Flag, note: '国の一覧（選ぶと地図の上に詳細が開く）' },
+  { id: 'point', label: '地点', icon: MapPin, note: '地図で選んだ地点の物理データと AI 対話' },
+  { id: 'stats', label: '統計', icon: BarChart3, note: '国と土地・標高・気候・水文の集計' },
+  { id: 'history', label: '履歴', icon: ScrollText, note: '選択の履歴と最近の出来事' },
+  { id: 'settings', label: '設定', icon: Settings2, note: '保存・自動と手動・惑星パラメータ' },
+];
 
-export function RightSidebar() {
-  const [tab, setTab] = useState<Tab>('point');
-  const polity = useWorldStore((s) => s.polity);
-  useEffect(() => {
-    if (polity !== null) setTab('nation');
-  }, [polity]);
-  const tabs: { id: Tab; label: string; icon: typeof MapPin }[] = [
-    { id: 'point', label: '地点 & AI対話', icon: MapPin },
-    { id: 'nation', label: '国家', icon: Flag },
-    { id: 'landmark', label: '地名', icon: Landmark },
-  ];
+/**
+ * 右の引き出し: 細いタブの列を常に出し、選んだタブの中身だけを地図の上に重ねて開く。
+ * 中身は消さずに隠すので、タブを切り替えたり閉じたりしても、スクロール位置は保たれる
+ */
+export function SideDrawer() {
+  const tab = useWorldStore((s) => s.drawer);
+  const setTab = useWorldStore((s) => s.setDrawer);
+  const phase = useWorldStore((s) => s.phase);
+  const cur = TABS.find((t) => t.id === tab);
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/80 text-slate-200">
-      <div className="flex border-b border-slate-800">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          return (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`flex flex-1 items-center justify-center gap-1 px-2 py-2.5 text-xs ${
-                tab === t.id ? 'border-b-2 border-sky-500 text-sky-300' : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex-1 overflow-y-auto p-4">
-        {tab === 'point' && <PointTab />}
-        {tab === 'nation' && <NationTab />}
-        {tab === 'landmark' && <Placeholder phase={3} text="山脈・大河川・湖・砂漠の自動認識と、地名・伝承の記録、アトラス風ラベル描画。" />}
+    <aside className="paper relative z-30 flex w-14 shrink-0 flex-col items-center gap-1 border-l border-slate-700 py-2">
+      {TABS.map((t) => {
+        const Icon = t.icon;
+        const on = tab === t.id;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(on ? null : t.id)}
+            title={t.note}
+            aria-pressed={on}
+            className={`flex w-12 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] transition-colors ${on ? 'bg-sky-600 font-bold text-white' : 'text-slate-400 hover:bg-slate-800 hover:text-slate-200'}`}
+          >
+            <Icon className="h-4 w-4" />
+            {t.label}
+          </button>
+        );
+      })}
+      <div
+        className={`paper sheet absolute bottom-2 right-full top-2 mr-2 w-80 flex-col overflow-hidden rounded-2xl text-slate-200 ${tab ? 'flex' : 'hidden'}`}
+        role="region"
+        aria-label={cur?.label}
+      >
+        <div className="flex items-center gap-2 border-b border-slate-700/70 px-3 py-2">
+          <h2 className="text-sm font-bold text-slate-100">{cur?.label}</h2>
+          <span className="truncate text-[10px] text-slate-400">{cur?.note}</span>
+          <button type="button" onClick={() => setTab(null)} className="ml-auto rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200" aria-label="閉じる">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <KeepScroll show={tab === 'nation'} className="min-h-0 flex-1 overflow-y-auto p-3">
+          <NationTab />
+        </KeepScroll>
+        <KeepScroll show={tab === 'point'} className="min-h-0 flex-1 overflow-y-auto p-3">
+          <PointTab />
+        </KeepScroll>
+        <KeepScroll show={tab === 'stats'} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
+          {phase === 2 && <HistoryStats />}
+          <PlanetStats />
+        </KeepScroll>
+        <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 overflow-y-auto p-3">
+          <HistoryTab />
+        </KeepScroll>
+        <KeepScroll show={tab === 'settings'} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
+          {phase === 2 && <HistorySettings />}
+          <PlanetParams />
+        </KeepScroll>
       </div>
     </aside>
   );
@@ -163,7 +187,7 @@ function ClimateSection({ i }: { i: number }) {
   })();
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold text-slate-300">気候・水文</h3>
+      <SectionTitle>気候・水文</SectionTitle>
       <Row k="気候区分" v={ocean ? '海洋' : h.lake[i] ? '湖' : `${KOPPEN_INFO[c.koppen[i]].code} ${KOPPEN_INFO[c.koppen[i]].name}`} />
       <Row k="年平均気温" v={`${t.toFixed(1)} °C`} />
       {!ocean && <Row k="最暖月 / 最寒月" v={`${(t + a / 2).toFixed(1)} / ${(t - a / 2).toFixed(1)} °C`} />}
@@ -198,7 +222,7 @@ function ExplainSection({ i }: { i: number }) {
   const items = explainCell(world, i);
   return (
     <div>
-      <h3 className="mb-1 text-xs font-semibold text-slate-300">成り立ち（なぜこうなっているか）</h3>
+      <SectionTitle>成り立ち（なぜこうなっているか）</SectionTitle>
       <div className="space-y-2">
         {items.map((x) => (
           <details key={x.topic} className="rounded bg-slate-900/60 px-2 py-1.5" open={x.topic === '降水' || x.topic === '人口収容力'}>

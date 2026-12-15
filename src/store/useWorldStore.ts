@@ -16,6 +16,8 @@ export interface Selection {
   gy: number;
 }
 
+export type DrawerTab = 'nation' | 'point' | 'stats' | 'history' | 'settings';
+
 interface WorldState {
   params: WorldParams;
   world: World | null;
@@ -85,6 +87,12 @@ interface WorldState {
   /** 選択カードを畳む */
   cardsCollapsed: boolean;
   setCardsCollapsed: (v: boolean) => void;
+  /** 右の引き出し（タブ）。選択カードと同じ右側を使うので、開くとカードは畳む */
+  drawer: DrawerTab | null;
+  setDrawer: (t: DrawerTab | null) => void;
+  /** 下の操作バーの補助の段（表示・やり直す）を畳むか */
+  barCollapsed: boolean;
+  setBarCollapsed: (v: boolean) => void;
   /** 地点の記録（セル → 記録）。世界の seed ごとに localStorage へ保存 */
   records: Record<number, PointRecord>;
   saveRecord: (r: PointRecord) => void;
@@ -292,7 +300,11 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     set({ focus: { x, y, zoom, rev: (get().focus?.rev ?? 0) + 1 } });
   },
   cardsCollapsed: false,
-  setCardsCollapsed: (cardsCollapsed) => set({ cardsCollapsed }),
+  setCardsCollapsed: (cardsCollapsed) => set(cardsCollapsed ? { cardsCollapsed } : { cardsCollapsed, drawer: null }),
+  drawer: null,
+  setDrawer: (drawer) => set(drawer ? { drawer, cardsCollapsed: true } : { drawer }),
+  barCollapsed: true,
+  setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
 
   setYear: (year) => set({ year }),
   selectPolity: (polity) => set({ polity }),

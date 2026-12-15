@@ -62,6 +62,9 @@ export function overlayKeys(h: History, year: number, mode: OverlayMode): { key:
   return { key: snap.owner, color: (k) => h.polities[k].color };
 }
 
+/** 国塗りを寄せる紙の色 */
+const PAPER = [244, 230, 200] as const;
+
 /** その年の政治オーバーレイ（透明背景の 2048×1024 キャンバス） */
 /**
  * visible: 表示の絞り込み（国家表示だけ）。含まれない国は灰色で薄く塗り、国境も細くする。visKey はキャッシュの区別に使う
@@ -95,33 +98,32 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
       if (prov < 0) continue;
       const s = owner[prov];
       const r = y * W + ((x + 1) % W);
-      const l = y * W + ((x - 1 + W) % W);
-      const u = y > 0 ? p - W : p;
       const dn = y < H - 1 ? p + W : p;
-      let border = false, provBorder = false;
-      for (const q of [r, l, u, dn]) {
+      // 国境は細く（1 画素）: 右と下の隣だけを見て、境の片側にだけ線を引く。計算の区画の境は描かない
+      let border = false;
+      for (const q of [r, dn]) {
         const sq = stateAt(q);
         if (sq === -2) continue; // 海岸は古地図の輪郭線に任せる
         if (sq !== s) border = true;
-        else if (pp[q] !== prov) provBorder = true;
       }
       const o = p * 4;
       if (s >= 0 && visible && !visible.has(s)) {
         // 絞り込みで隠す国: 灰色で薄く（国の境だけ淡く残す）
         if (border) {
-          d[o] = 90; d[o + 1] = 80; d[o + 2] = 70; d[o + 3] = 110;
+          d[o] = 120; d[o + 1] = 105; d[o + 2] = 90; d[o + 3] = 90;
         } else {
-          d[o] = 150; d[o + 1] = 145; d[o + 2] = 135; d[o + 3] = 55;
+          d[o] = 170; d[o + 1] = 160; d[o + 2] = 145; d[o + 3] = 50;
         }
       } else if (s >= 0) {
+        // 古地図の淡い国塗り: 国の色を紙の色へ寄せ、境は同じ色を濃くした細い線
         const c = color(s);
         if (border) {
-          d[o] = c[0] * 0.35; d[o + 1] = c[1] * 0.3; d[o + 2] = c[2] * 0.3; d[o + 3] = 235;
+          d[o] = c[0] * 0.42 + 40; d[o + 1] = c[1] * 0.36 + 28; d[o + 2] = c[2] * 0.32 + 18; d[o + 3] = 175;
         } else {
-          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = provBorder ? 125 : 92;
+          d[o] = c[0] * 0.62 + PAPER[0] * 0.38; d[o + 1] = c[1] * 0.62 + PAPER[1] * 0.38; d[o + 2] = c[2] * 0.62 + PAPER[2] * 0.38; d[o + 3] = 118;
         }
       } else if (border) {
-        d[o] = 60; d[o + 1] = 45; d[o + 2] = 35; d[o + 3] = 120;
+        d[o] = 90; d[o + 1] = 65; d[o + 2] = 45; d[o + 3] = 110;
       } else if (blank) {
         const k = blank[prov];
         if (k && k !== 'empty') {

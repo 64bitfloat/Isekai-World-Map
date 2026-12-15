@@ -8,6 +8,7 @@ import { CAUSE_NAME } from '../engine/factors';
 import { polityTitle } from '../engine/history';
 import { Chain, Facts } from './NationTab';
 import { term } from './terms';
+import { BTN, BTN_DANGER, BTN_PRIMARY, KeepScroll } from './ui';
 
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
 
@@ -25,9 +26,14 @@ export function DecisionCards() {
   // 新しい分岐点が出たら、対象地域を地図の中央へ動かす（拡大はしない）
   const did = d?.id;
   useEffect(() => {
-    if (d) focusProvince(d.province);
+    if (d) {
+      focusProvince(d.province);
+      // 新しい分岐点はカードを優先して見せる（右の引き出しは閉じる）
+      useWorldStore.getState().setCardsCollapsed(false);
+    }
     setSel([]);
   }, [did]);
+  const drawer = useWorldStore((s) => s.drawer);
   if (!session || !d || !session.history) return null;
   const h = session.history;
   const done = (keys: string[]) => {
@@ -39,30 +45,25 @@ export function DecisionCards() {
   const flip = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
   const head = (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <span className="font-mono text-sm text-amber-200">{d.year} 年の分岐点</span>
-      <h3 className="text-sm font-semibold">{term(d.title)}</h3>
+      <span className="rounded-full bg-amber-900 px-2 py-0.5 font-mono text-[11px] font-bold text-amber-200">{d.year} 年の分岐点</span>
       <span className="ml-auto flex gap-1">
-        <button type="button" onClick={() => focusProvince(d.province, 4)} className="flex items-center gap-1 rounded border border-rose-500/70 px-1.5 py-0.5 text-[11px] text-rose-200 hover:bg-rose-900/40">
+        <button type="button" onClick={() => focusProvince(d.province, 4)} className={`${BTN_DANGER} flex items-center gap-1`}>
           <Crosshair className="h-3 w-3" /> 対象地域を見る
         </button>
-        <button type="button" onClick={() => setCollapsed(!collapsed)} className="flex items-center gap-1 rounded border border-slate-600 px-1.5 py-0.5 text-[11px] hover:bg-slate-800">
-          {collapsed ? <><ChevronDown className="h-3 w-3" /> カードを開く</> : <><ChevronUp className="h-3 w-3" /> 畳む</>}
+        <button type="button" onClick={() => setCollapsed(!collapsed)} className={`${BTN} flex items-center gap-1`} aria-expanded={!collapsed}>
+          {collapsed ? <><ChevronDown className="h-3 w-3" /> 開く</> : <><ChevronUp className="h-3 w-3" /> 畳む</>}
         </button>
       </span>
+      <h3 className="w-full text-[15px] font-bold leading-snug text-slate-100">{term(d.title)}</h3>
     </div>
   );
-  if (collapsed) {
-    return (
-      <div className="absolute right-2 top-2 z-20 w-[min(460px,46%)] rounded-lg border border-amber-700/60 bg-slate-950/95 p-2 text-slate-200 shadow-2xl">
-        {head}
-        <div className="mt-1 text-[11px] text-slate-400">起きる確率 {pct(d.p)}。カードを開いて選ぶまで、歴史は止まっています</div>
-      </div>
-    );
-  }
+  // 畳んでも同じ場所（右上）に見出しを残し、高さだけ変える。中身は消さずに隠すので、スクロール位置も保つ。
+  // 右の引き出しを開いている間は隠す（下のバーの「分岐点で停止中」から開き直せる）
   return (
-    <div className="absolute bottom-2 right-2 top-2 z-20 flex w-[min(460px,46%)] flex-col rounded-lg border border-amber-700/60 bg-slate-950/95 text-slate-200 shadow-2xl">
-      <div className="border-b border-slate-800 p-2">
+    <div className={`paper sheet absolute right-2 top-2 z-20 w-[min(460px,46%)] flex-col overflow-hidden rounded-2xl text-slate-200 ${collapsed ? '' : 'bottom-2'} ${drawer ? 'hidden' : 'flex'}`}>
+      <div className={`p-2.5 ${collapsed ? '' : 'border-b border-slate-700/70'}`}>
         {head}
+        {collapsed && <div className="mt-1 text-[11px] text-slate-400">起きる確率 {pct(d.p)}。カードを開いて選ぶまで、歴史は止まっています</div>}
         <div className="mt-0.5 text-[11px] text-slate-400">
           起きる確率 {pct(d.p)} ・ 重要度 {pct(d.importance)}（関係する国の区画の割合）・ {d.polities.map((id) => polityTitle(h, id, d.year)).join(' / ')}
         </div>
@@ -76,7 +77,7 @@ export function DecisionCards() {
           <span className="text-rose-300">地図の赤い輪郭と ◎ が対象地域</span>
         </div>
       </div>
-      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2">
+      <KeepScroll show={!collapsed} className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-slate-900/60 p-2.5">
         <details className="text-[11px]">
           <summary className="cursor-pointer text-sky-300">分岐点の計算値（確率の根拠）</summary>
           <Facts facts={d.facts} />
@@ -86,7 +87,7 @@ export function DecisionCards() {
             <summary className="cursor-pointer text-sky-300">立場ごとの見方（攻撃側・防衛側・土地の利点）</summary>
             <div className="mt-1 space-y-1.5">
               {d.views.map((v) => (
-                <div key={v.title} className="rounded border border-slate-700/70 bg-slate-900/50 p-2">
+                <div key={v.title} className="rounded-xl border border-slate-700/70 bg-slate-950/70 p-2">
                   <div className="mb-0.5 text-xs font-semibold text-sky-200">{term(v.title)}</div>
                   <div className="text-[10px] text-slate-500">思惑（計算値を言葉にした解釈）</div>
                   <Chain chain={v.chain} />
@@ -109,7 +110,7 @@ export function DecisionCards() {
               tabIndex={0}
               onClick={() => flip(o.key)}
               onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && flip(o.key)}
-              className={`flex cursor-pointer flex-col gap-1 rounded border p-2 text-left text-[11px] ${on ? 'border-amber-400 bg-amber-900/30' : 'border-slate-700 bg-slate-900/70 hover:border-slate-500'}`}
+              className={`flex cursor-pointer flex-col gap-1 rounded-xl border p-2.5 text-left text-[11px] transition-colors ${on ? 'border-amber-500 bg-amber-950 ring-2 ring-amber-500/40' : 'border-slate-700 bg-slate-950/80 hover:border-slate-500'}`}
             >
               <div className="flex items-center gap-1">
                 <input type="checkbox" readOnly checked={on} className="pointer-events-none accent-amber-400" />
@@ -140,18 +141,18 @@ export function DecisionCards() {
             </div>
           );
         })}
-      </div>
-      <div className="space-y-1 border-t border-slate-800 p-2 text-xs">
+      </KeepScroll>
+      <div className={`space-y-1 border-t border-slate-700/70 p-2.5 text-xs ${collapsed ? 'hidden' : ''}`}>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
             disabled={sel.length === 0}
             onClick={() => done(sel)}
-            className="rounded bg-amber-600 px-3 py-1 font-semibold text-slate-950 hover:bg-amber-500 disabled:opacity-40"
+            className={BTN_PRIMARY}
           >
             {sel.length <= 1 ? '選んだカードで決める' : `選んだ ${sel.length} 枚のどれかにする（確率の比で）`}
           </button>
-          <button type="button" onClick={() => done([])} className="flex items-center gap-1 rounded border border-slate-600 px-3 py-1 hover:bg-slate-800">
+          <button type="button" onClick={() => done([])} className={`${BTN} flex items-center gap-1`}>
             <Dices className="h-3.5 w-3.5" /> ランダムに任せる
           </button>
         </div>

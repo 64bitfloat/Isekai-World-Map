@@ -1,8 +1,7 @@
 import { useEffect } from 'react';
 import { Header } from './components/Header';
-import { LeftSidebar } from './components/LeftSidebar';
 import { MapCanvas } from './components/MapCanvas';
-import { RightSidebar } from './components/RightSidebar';
+import { SideDrawer } from './components/SideDrawer';
 import { useWorldStore } from './store/useWorldStore';
 
 export default function App() {
@@ -12,12 +11,12 @@ export default function App() {
   }, [generate]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-950 font-sans">
+    <div className="paper flex h-screen flex-col overflow-hidden font-sans text-slate-200">
       <Header />
+      {/* 地図が主役。操作は下のバーと右の引き出しに寄せる */}
       <div className="flex min-h-0 flex-1">
-        <LeftSidebar />
         <MapCanvas />
-        <RightSidebar />
+        <SideDrawer />
       </div>
     </div>
   );
