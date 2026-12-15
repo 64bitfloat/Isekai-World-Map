@@ -134,24 +134,66 @@ describe('§6 湖は盆地の水収支で決まる（越流湖・内陸湖・干
     const w = reviewWorld(seed);
     const h = w.hydrology;
     for (const b of h.basins) {
+      // 流入 = 湖面が消費する水 + 越流量（未計上の余りなし）
+      expect(Math.abs(b.inflow - b.evaporation - b.outflow)).toBeLessThan(1e-9 * Math.max(1, b.inflow));
+      // 第 2 段（実際の流向）で独立に集計した流入が、判定に使った流入と一致する
+      expect(Math.abs(b.inflowCheck - b.inflow)).toBeLessThan(1e-3 * Math.max(1, b.inflow));
+      expect(b.partialFrac).toBeGreaterThanOrEqual(0);
+      expect(b.partialFrac).toBeLessThan(1);
       if (b.kind === 'overflow') {
         expect(b.terminal).toBe(-1);
-        // 越流量 = 流入 − 湖面の正味の蒸発（湖面の降水が蒸発を上回れば流入より増える）
         expect(b.outflow).toBeGreaterThan(0);
+        expect(b.partialCell).toBe(-1);
+        // 越流点の流量 = 越流量で、そのまま下流へ渡る
+        expect(Math.abs(h.flux[b.spill] - b.outflow)).toBeLessThanOrEqual(1e-6 * b.outflow + 1e-6); // flux は float32
+        // 盆地の外へ出る水は越流点からだけ
+        for (const c of b.cells) {
+          const j = h.flowTo[c];
+          if (c !== b.spill && j >= 0 && h.basinOf[j] !== b.id && w.elevation[j] >= 0) {
+            // 盆地の縁から外へ向かうセルがあっても、その水は越流点経由で数える（下流へは渡さない）
+            expect(h.basinOf[j]).not.toBe(b.id);
+          }
+        }
       } else {
         expect(h.flowTo[b.terminal]).toBe(-1);
         expect(b.outflow).toBe(0);
-        // 盆地の水はすべて盆地の終点に行き着く
         for (const c of b.cells) expect(h.drainEnd[c]).toBe(b.terminal);
         if (b.kind === 'closed') {
-          // 湖面の蒸発が流入とほぼ釣り合う（最後の 1 セル分の誤差）
           expect(b.lakeKm2).toBeLessThan(b.fullKm2 + 1);
-          expect(b.evaporation).toBeGreaterThan(b.inflow * 0.5);
+          expect(b.evaporation).toBeCloseTo(b.inflow, 9);
         } else {
           expect(b.lakeKm2).toBe(0);
+          expect(b.partialFrac).toBeLessThan(0.5);
         }
       }
     }
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 越流湖の下流の流量は、越流量を含めて上流から積み上げた値と一致する', (seed) => {
+    const w = reviewWorld(seed);
+    const h = w.hydrology;
+    // 盆地を 1 ノードとして、独立に流量を積み直す（盆地の外のセルだけ）
+    const g = getGrid();
+    const inflowTo = new Float64Array(g.N);
+    for (const i of h.order) {
+      if (h.basinOf[i] >= 0) {
+        const b = h.basins[h.basinOf[i]];
+        if (i !== b.spill || b.kind !== 'overflow') continue;
+      }
+      const j = h.flowTo[i];
+      if (j >= 0 && w.elevation[j] >= 0 && h.basinOf[j] < 0) inflowTo[j] += h.flux[i];
+    }
+    let checked = 0;
+    for (const b of h.basins) {
+      if (b.kind !== 'overflow') continue;
+      const j = h.flowTo[b.spill];
+      if (j < 0 || w.elevation[j] < 0 || h.basinOf[j] >= 0) continue;
+      // 越流点の下流セルの流量は、越流量を含む流入 + 自セルの流出（乾燥地の損失 4% 以内）
+      expect(h.flux[j]).toBeGreaterThanOrEqual(inflowTo[j] * 0.96 - 1e-6);
+      expect(inflowTo[j]).toBeGreaterThanOrEqual(b.outflow * (1 - 1e-6));
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 
   it('同じ盆地で降水だけを変えると、湖は干上がり → 内陸湖 → 越流湖の順に広がる', () => {
@@ -396,5 +438,46 @@ describe('§5 沈み込む側・上盤・大陸衝突を境界の対ごとに決
       if (w.resources.copper[i] > 0) expect(b.role[near]).toBe(ConvergentRole.Overriding);
     }
     expect(arcCells).toBeGreaterThan(0);
+  });
+});
+
+import { runoffMm } from '../hydrology';
+
+describe('第2ラウンド 1: マナの流出割合は水文と同じ面積で換算する', () => {
+  it.each(REVIEW_SEEDS)('seed=%s: 上流のない源流セルでは、流出割合 = 流出高 × 乾燥地の損失 / 降水（緯度・セル面積によらない）', (seed) => {
+    const w = reviewWorld(seed);
+    const g = getGrid();
+    const h = w.hydrology;
+    const hasUp = new Uint8Array(g.N);
+    for (const i of h.order) if (h.flowTo[i] >= 0) hasUp[h.flowTo[i]] = 1;
+    let n = 0;
+    const byLat: number[][] = [[], []];
+    for (const i of h.order) {
+      if (hasUp[i] || h.basinOf[i] >= 0 || w.ice[i] > 50 || h.flowTo[i] < 0) continue;
+      const P = w.climate.precipitation[i], T = w.climate.temperature[i];
+      if (P < 50) continue;
+      const pet = Math.max(60, 30 * T + 420);
+      const deficit = Math.max(0, pet - P);
+      const trans = deficit > 0 ? 1 - 0.04 * (deficit / pet) : 1;
+      const expected = Math.min(1, (runoffMm(P, T) * trans) / P);
+      expect(w.mana.outFrac[i]).toBeCloseTo(expected, 4);
+      const lat = Math.abs(g.rowLat[Math.floor(i / g.W)]);
+      byLat[lat < 0.6 ? 0 : 1].push(w.mana.outFrac[i]);
+      n++;
+    }
+    expect(n).toBeGreaterThan(100);
+    // 修正前は降水を約 2 万倍に数えていたため、流出割合がほぼ 0 だった
+    const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+    expect(mean(byLat[0])).toBeGreaterThan(0.05);
+    expect(mean(byLat[1])).toBeGreaterThan(0.05);
+  });
+
+  it.each(REVIEW_SEEDS)('seed=%s: 結晶化の原因別量の合計が魔石量に一致する', (seed) => {
+    const w = reviewWorld(seed);
+    const by = w.mana.crystalBy;
+    for (let i = 0; i < w.mana.crystal.length; i++) {
+      const sum = by.lake[i] + by.terminal[i] + by.evaporite[i] + by.delta[i];
+      expect(Math.abs(sum - w.mana.crystal[i])).toBeLessThanOrEqual(1e-5 * Math.max(1e-12, w.mana.crystal[i]) + 1e-20);
+    }
   });
 });

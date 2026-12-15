@@ -248,7 +248,7 @@ export function computeHydrology(world: World): HydrologyField {
       for (const x of c.cells) if (filled[x] < filled[spill]) spill = x;
       basins.push({
         id, kind: 'overflow', cells: c.cells, spill, spillLevel: filled[spill], level: filled[spill], terminal: -1,
-        inflow: 0, evaporation: 0, outflow: 0, lakeKm2: 0, fullKm2: c.deepKm2, maxDepth: c.maxDepth,
+        inflow: 0, evaporation: 0, outflow: 0, lakeKm2: 0, partialCell: -1, partialFrac: 0, inflowCheck: 0, fullKm2: c.deepKm2, maxDepth: c.maxDepth,
       });
       for (const x of c.cells) basinOf[x] = id;
     }
@@ -285,9 +285,7 @@ export function computeHydrology(world: World): HydrologyField {
       // 盆地の全セルを集め終えた: 水収支を解く
       const B = basins[b];
       B.inflow = pool[b];
-      const lake = growLake(B);
-      // 内陸湖の余り（最後の 1 セルに満たない分）は格子の離散化によるもので、流れ出さない
-      B.outflow = B.kind === 'overflow' ? Math.max(0, lake.balance) : 0;
+      growLake(B);
       const j = flowToTopo[B.spill];
       if (B.kind === 'overflow' && j >= 0 && elev[j] >= 0) {
         if (basinOf[j] >= 0) pool[basinOf[j]] += B.outflow;
@@ -296,8 +294,13 @@ export function computeHydrology(world: World): HydrologyField {
     }
   }
 
-  /** 盆地 B の湖を最も低いセルから広げ、種別・湖面・湖のセルを決める */
-  function growLake(B: LakeBasin): { balance: number } {
+  /**
+   * 盆地 B の湖を最も低いセルから広げ、種別・湖面・湖のセルを決める。
+   * 湖面のセルは陸の流出 runoff の代わりに湖面の「降水 − 蒸発」lakeNet を寄与する（lakeNet ≤ runoff）。
+   * 次のセルを満たしきれないときは、そのセルの一部（partialFrac）だけが水面になり、残りの水はそこで蒸発する。
+   * これで常に「流入 = 湖面が消費する水 + 越流量」が成り立つ（未計上の余りを残さない）。
+   */
+  function growLake(B: LakeBasin): void {
     const inB = (c: number) => basinOf[c] === B.id;
     const heap = new MinHeap();
     let lowest = B.cells[0];
@@ -306,17 +309,26 @@ export function computeHydrology(world: World): HydrologyField {
     const inHeap = new Set<number>([lowest]);
     heap.push(elev[lowest], lowest);
     let balance = B.inflow;
+    let consumed = 0;
     let level = elev[lowest];
-    let evap = 0;
+    let partialCell = -1;
+    let partialFrac = 0;
     // 越流の判定は「深さ LAKE_MIN_DEPTH 超の部分が満水」で行う（浅い縁は湿地・沖積平野）
     const deep = B.cells.filter((c) => filled[c] - elev[c] > LAKE_MIN_DEPTH).length;
     let deepAdded = 0;
     while (heap.size > 0) {
       const c = heap.pop();
-      const delta = lakeNet[c] - runoff[c];
-      if (balance + delta <= 0 && added.length > 0) break;
+      const delta = lakeNet[c] - runoff[c]; // ≤ 0（湖面は陸より多く蒸発する。氷床では 0）
+      if (balance + delta < 0) {
+        // このセルは満たしきれない: 残りの水で覆える割合だけ水面になる
+        partialCell = c;
+        partialFrac = balance / -delta;
+        consumed += balance;
+        balance = 0;
+        break;
+      }
       balance += delta;
-      evap += Math.max(0, -lakeNet[c]);
+      consumed -= delta;
       added.push(c);
       level = Math.max(level, elev[c]);
       if (filled[c] - elev[c] > LAKE_MIN_DEPTH) deepAdded++;
@@ -329,29 +341,34 @@ export function computeHydrology(world: World): HydrologyField {
           heap.push(elev[j], j);
         }
       }
-      if (balance <= 0) break;
     }
-    const firstLoss = Math.max(1e-9, -(lakeNet[lowest] - runoff[lowest]));
-    if (deepAdded >= deep && balance > 0) {
-      B.kind = 'overflow';
-    } else if (B.inflow < 0.5 * firstLoss) {
+    if (B.inflow <= 0) {
+      // 水が来ない盆地（氷床の下など: 流出も湖面の蒸発も 0）。湖はできず、流れ出すものもない
       B.kind = 'dry';
       added.length = 0;
-      evap = 0;
-      level = elev[lowest];
+      partialCell = -1;
+      partialFrac = 0;
+    } else if (partialCell < 0) {
+      B.kind = 'overflow';
+    } else if (added.length === 0 && partialFrac < 0.5) {
+      // 最も低いセルの半分も覆えない: 干上がった盆地（塩原・プラヤ）
+      B.kind = 'dry';
     } else {
       B.kind = 'closed';
     }
+    B.partialCell = partialCell;
+    B.partialFrac = partialFrac;
+    B.outflow = B.kind === 'overflow' ? balance : 0;
+    B.evaporation = consumed;
     B.terminal = B.kind === 'overflow' ? -1 : lowest;
-    B.level = B.kind === 'overflow' ? B.spillLevel : level;
-    B.evaporation = evap;
+    B.level = B.kind === 'overflow' ? B.spillLevel : B.kind === 'dry' ? elev[lowest] : level;
     B.lakeKm2 = 0;
     if (B.kind === 'overflow') {
       for (const c of B.cells) if (filled[c] - elev[c] > LAKE_MIN_DEPTH) { lakeSet[c] = 1; B.lakeKm2 += cellKm2(c); }
-    } else {
+    } else if (B.kind === 'closed') {
       for (const c of added) { lakeSet[c] = 1; B.lakeKm2 += cellKm2(c); }
+      B.lakeKm2 += partialFrac * cellKm2(partialCell);
     }
-    return { balance };
   }
 
   /** 乾燥地の河道の伝達損失（盆地の外の陸だけ） */
@@ -389,18 +406,31 @@ export function computeHydrology(world: World): HydrologyField {
   const order = topologicalOrder(flowTo, elev);
   // 累積流量 [m³/s]。湖面は「降水 − 蒸発」を寄与する（負なら流入を蒸発で失う）。
   // 湖の中では途中で 0 に切り詰めず、湖全体の収支がそのまま越流量になるようにする。
+  // 盆地は 1 つの水収支ノードとして扱う: 盆地から外へ出る水は越流点からの越流量 B.outflow だけ。
+  // 盆地の中の流量はセルごとに流して表示に使うが、盆地の外へは渡さない（第 1 段の収支と必ず一致させる）。
+  // 盆地への流入は第 2 段でも独立に集計し（inflowCheck）、第 1 段の判定に使った流入と照合できるようにする。
   const acc = new Float64Array(N);
   const flux = new Float32Array(N);
+  const inflowCheck = new Float64Array(basins.length);
+  for (let i = 0; i < N; i++) if (basinOf[i] >= 0 && elev[i] >= 0) inflowCheck[basinOf[i]] += runoff[i];
   for (const i of order) {
     const b = basinOf[i];
     let q = acc[i] + (lakeSet[i] ? lakeNet[i] : runoff[i]);
     if (b < 0) q *= transmission(i);
-    flux[i] = Math.max(0, q);
     const j = flowTo[i];
+    if (b >= 0 && basins[b].kind === 'overflow' && i === basins[b].spill) q = basins[b].outflow;
+    flux[i] = Math.max(0, q);
     if (j < 0 || elev[j] < 0) continue;
+    const bj = basinOf[j];
+    if (b >= 0 && bj !== b) {
+      // 盆地の外へ: 越流点からの越流量だけ
+      if (i !== basins[b].spill || basins[b].kind !== 'overflow') continue;
+    }
+    if (bj >= 0 && bj !== b) inflowCheck[bj] += Math.max(0, q);
     // 湖の中だけは負の値も受け渡す
-    acc[j] += lakeSet[i] && lakeSet[j] && basinOf[i] === basinOf[j] ? q : Math.max(0, q);
+    acc[j] += lakeSet[i] && lakeSet[j] && b === bj ? q : Math.max(0, q);
   }
+  for (const B of basins) B.inflowCheck = inflowCheck[B.id];
   const lake = lakeSet;
 
   // 河川閾値: 陸地セル流量の上位 RIVER_TOP_FRACTION

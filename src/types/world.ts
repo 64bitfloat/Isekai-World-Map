@@ -234,11 +234,21 @@ export interface LakeBasin {
   terminal: number;
   /** 盆地への流入（上流と盆地内の陸の流出の合計）[m³/s] */
   inflow: number;
-  /** 湖面の正味の蒸発（蒸発 − 降水）[m³/s] */
+  /**
+   * 湖面が消費する水 [m³/s]: 湖にしたセルで、陸の流出の代わりに湖面の蒸発が差し引く量（部分セルを含む）。
+   * 常に inflow = evaporation + outflow（未計上の余りはない）
+   */
   evaporation: number;
-  /** 越流量 [m³/s] */
+  /** 越流量 [m³/s]（内陸湖・塩原は 0） */
   outflow: number;
+  /** 水面の面積 [km²]（内陸湖は満たしきれない最後のセルの一部を含む） */
   lakeKm2: number;
+  /** 満たしきれずに一部だけ水面になったセル（-1 = なし。越流湖はなし、塩原では湿った湖底） */
+  partialCell: number;
+  /** そのセルのうち水面の割合 0..1 */
+  partialFrac: number;
+  /** 第 2 段（実際の流向）で独立に集計した盆地への流入 [m³/s]。inflow と一致するはず */
+  inflowCheck: number;
   /** 深さ LAKE_MIN_DEPTH 超の部分が満水のときの面積 [km²] */
   fullKm2: number;
   maxDepth: number;

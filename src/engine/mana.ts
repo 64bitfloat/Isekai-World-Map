@@ -64,6 +64,10 @@ export interface ManaField {
   index: Float32Array;
   /** 水が下流へ運んだマナ（面積あたり）。流れ出る水がなければ 0 */
   transported: Float32Array;
+  /** セルに入る水（上流からの流量 + 降水）のうち下流へ流れ出る割合 0..1。マナはこの割合だけ運ばれる */
+  outFrac: Float32Array;
+  /** 結晶化の原因別の量（面積あたり）: 湖・内陸の終点・乾燥地の蒸発岩・河口の三角州。合計が crystal */
+  crystalBy: { lake: Float32Array; terminal: Float32Array; evaporite: Float32Array; delta: Float32Array };
   hotspots: Hotspot[];
   budget: ManaBudget;
 }
@@ -142,7 +146,8 @@ export function emptyMana(N: number): ManaField {
   const f = () => new Float32Array(N);
   return {
     source: f(), ley: f(), underground: f(), emission: f(), ambient: f(), deposition: f(), soil: f(), crystal: f(),
-    uptake: f(), index: f(), transported: f(), hotspots: [],
+    uptake: f(), index: f(), transported: f(), outFrac: f(),
+    crystalBy: { lake: f(), terminal: f(), evaporite: f(), delta: f() }, hotspots: [],
     budget: { source: 0, crustDecay: 0, airDecay: 0, uptake: 0, oceanLoss: 0, soil: 0, crystal: 0 },
   };
 }
@@ -247,6 +252,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
   const uptake = new Float32Array(N);
   const soil = new Float32Array(N);
   const crystal = new Float32Array(N);
+  const byLake = new Float32Array(N), byTerminal = new Float32Array(N), byEvaporite = new Float32Array(N), byDelta = new Float32Array(N);
   const budget: ManaBudget = { source: 0, crustDecay: 0, airDecay: 0, uptake: 0, oceanLoss: 0, soil: 0, crystal: 0 };
   const carry = new Float64Array(N);
   /** 下流へ運ばれたマナ（診断用） */
@@ -273,7 +279,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
   const outFrac = new Float32Array(N);
   for (const i of hyd.order) {
     if (hyd.flowTo[i] < 0) continue; // 内陸湖・塩原の終点: 流れ出さない
-    const rain = (c.precipitation[i] * area[i] * planetAreaKm2) / 31536;
+    // 降水量も水文と同じ面積（g.area は全球に対する割合）で m³/s に換算する
+    const rain = (c.precipitation[i] * g.area[i] * planetAreaKm2) / 31536;
     outFrac[i] = Math.min(1, hyd.flux[i] / Math.max(1e-9, waterIn[i] + rain));
   }
   // 実際の流向で上流 → 下流の順に処理
@@ -285,6 +292,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     if (isLake) {
       const cr = m * (arid ? M.lakeCrystalArid : M.lakeCrystalWet);
       crystal[i] += cr / area[i];
+      byLake[i] += cr / area[i];
       budget.crystal += cr;
       m -= cr;
     }
@@ -300,6 +308,9 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
       // 残りは土壌に貯まる
       const cr = isLake || hyd.flowTo[i] < 0 ? stay : arid ? stay * M.evaporiteCrystal : 0;
       crystal[i] += cr / area[i];
+      if (isLake) byLake[i] += cr / area[i];
+      else if (hyd.flowTo[i] < 0) byTerminal[i] += cr / area[i];
+      else byEvaporite[i] += cr / area[i];
       budget.crystal += cr;
       soil[i] += (stay - cr) / area[i];
       budget.soil += stay - cr;
@@ -311,6 +322,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
       // 河口: 三角州で一部が結晶化し、残りは海へ
       const cr = moved * M.deltaCrystal;
       crystal[i] += cr / area[i];
+      byDelta[i] += cr / area[i];
       budget.crystal += cr;
       budget.oceanLoss += moved - cr;
     } else {
@@ -337,6 +349,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     source: scale(source), ley, underground: scale(Float32Array.from(U)), emission: scale(emission), ambient: scale(Float32Array.from(A)),
     deposition: scale(deposition), soil: scale(soil), crystal: scale(crystal), uptake: scale(uptake), index: scale(index), hotspots, budget,
     transported: scale(Float32Array.from(transported, (v, i) => v / area[i])),
+    outFrac,
+    crystalBy: { lake: scale(byLake), terminal: scale(byTerminal), evaporite: scale(byEvaporite), delta: scale(byDelta) },
   };
 }
 
