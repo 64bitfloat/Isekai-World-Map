@@ -3,9 +3,11 @@
 //     （FAO EcoCrop の考え方: 絶対下限・適域下限・適域上限・絶対上限の台形。値は代表的な範囲の概数で仮置き）
 //  2. 利用可能性: 作物・家畜はどこかで栽培化され、農耕とともに伝わる（地球の新石器の拡散は約 1 km/年）。
 //     絹・陶磁器・鉄器は技術が要る（発明の年と、技術の伝わる速さ）。技術が届かない土地には、環境が合っても生えない
-//  3. 生産・交易の実績: 利用できる州で、適性 × 働き手（人口）× 交易路（遠くへ運ぶ産物）で生産を測り、
-//     世界の生産に対する特化係数で特産を決める
-// 鉱物は、成因の場（地質）がある「可能な成因」と、豊度が鉱床の閾値を超えた「確認された成因」を分ける。
+//  3. 生産代理指数: 利用できる州で、適性 × 働き手（人口）× 交易路（遠くへ運ぶ産物）。実際の生産量・交易量は計算していないので、
+//     代理の指数として扱い、世界の代理指数に対する特化係数で特産を決める
+// 鉱物は「成因候補」（地質の場がある）と「モデル上の豊度」（資源モデルの豊度が鉱床の閾値以上）を分ける。どちらもモデルの値で、
+// 実際の鉱床の存在や成因は確かめていない。
+// 利用可能性は参照年までの情報だけで決める（栽培化・発明の地は、その年までに住んでいた州から選ぶ。将来の情報を使わない）。
 // マナ由来の産物は分けて持つ。名前は id と分けて持ち、後から変えられる（setSpecialtyNames）。
 import { Koppen } from '../types/world';
 import { Soil, SOIL_INFO } from './ecology';
@@ -107,7 +109,7 @@ const season = (e: ProvinceEnv, th: 5 | 10 | 15 | 20, a: number, b: number, what
 const frost = (e: ProvinceEnv, max: number, what: string): Factor => ({ v: band(e.frostMonths, -1, -0.5, max, max + 2), why: `0°C 未満の月 ${e.frostMonths} か月（${what}は ${max} か月まで）` });
 const summerRain = (e: ProvinceEnv, c: number, d: number, what: string): Factor => ({ v: band(e.Psummer, -1, 0, c, d), why: `夏半年の降水 ${Math.round(e.Psummer)} mm（${what}: ${c} mm 以下が適す）` });
 const sea = (e: ProvinceEnv): Factor => ({ v: e.hasSea ? 1 : 0, why: e.hasSea ? '海に面する' : '海に面していない' });
-const ore = (e: ProvinceEnv, r: ResourceType): Factor => ({ v: Math.min(1, Math.max(0, (e.res[r] - 0.3) / 0.4)), why: `${RESOURCE_INFO[r].name}の豊度 ${e.res[r].toFixed(2)}` });
+const ore = (e: ProvinceEnv, r: ResourceType): Factor => ({ v: Math.min(1, Math.max(0, (e.res[r] - 0.3) / 0.4)), why: `${RESOURCE_INFO[r].name}のモデル上の豊度 ${e.res[r].toFixed(2)}` });
 
 /** 成因の場の説明 */
 const SETTING_TEXT: Record<'arc' | 'volcanicFront' | 'collision' | 'oldOrogen' | 'craton' | 'sedBasin', string> = {
@@ -119,21 +121,21 @@ const SETTING_TEXT: Record<'arc' | 'volcanicFront' | 'collision' | 'oldOrogen' |
   sedBasin: '大陸内部の沈降盆地（境界から離れた低地）',
 };
 type SettingKey = keyof typeof SETTING_TEXT;
-/** 可能な成因（場の強さ）と確認された成因（豊度が鉱床の閾値以上）。res を省くと「鉱床は計算していない」 */
+/** 成因候補（地質の場の強さ）とモデル上の豊度（資源モデルの豊度が鉱床の閾値以上か）。res を省くと「豊度は計算していない」 */
 const genesis = (keys: SettingKey[], res?: ResourceType) => (e: ProvinceEnv): Claim[] => {
   const out: Claim[] = [];
   const g = e.geo;
   const on = keys.filter((k) => g[k] >= 0.2);
   out.push(on.length
-    ? claim('model', 'earth', `可能な成因: ${on.map((k) => `${SETTING_TEXT[k]} 強さ ${g[k].toFixed(2)}`).join('・')}（最寄りの境界まで ${Math.round(g.distanceKm)} km）`)
-    : claim('model', 'earth', `可能な成因の場は弱い（${keys.map((k) => `${SETTING_TEXT[k].replace(/（.*）/, '')} ${g[k].toFixed(2)}`).join('・')}）`));
+    ? claim('model', 'earth', `成因候補（モデル上の地質の場）: ${on.map((k) => `${SETTING_TEXT[k]} 強さ ${g[k].toFixed(2)}`).join('・')}（最寄りの境界まで ${Math.round(g.distanceKm)} km）`)
+    : claim('model', 'earth', `成因候補の地質の場は弱い（${keys.map((k) => `${SETTING_TEXT[k].replace(/（.*）/, '')} ${g[k].toFixed(2)}`).join('・')}）`));
   if (res) {
     const v = e.res[res];
     out.push(v >= DEPOSIT_THRESHOLD
-      ? claim('computed', 'earth', `確認された成因: ${RESOURCE_INFO[res].name}の豊度 ${v.toFixed(2)} ≥ ${DEPOSIT_THRESHOLD}（${RESOURCE_INFO[res].origin}。この場で濃集した鉱床が計算上ある）`, { id: `res:${res}`, target: 'province', formula: `豊度 ≥ ${DEPOSIT_THRESHOLD}` })
-      : claim('computed', 'earth', `鉱床としての濃集は計算上ない（${RESOURCE_INFO[res].name}の豊度 ${v.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`));
+      ? claim('computed', 'earth', `モデル上の豊度: ${RESOURCE_INFO[res].name} ${v.toFixed(2)} ≥ 鉱床の閾値 ${DEPOSIT_THRESHOLD}（資源モデルの値。実際の鉱床や成因は確かめていない）`, { id: `res:${res}`, target: 'province', formula: `豊度 ≥ ${DEPOSIT_THRESHOLD}` })
+      : claim('computed', 'earth', `モデル上の豊度は鉱床の閾値未満（${RESOURCE_INFO[res].name} ${v.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`));
   } else {
-    out.push(claim('model', 'earth', 'この鉱物の鉱床は計算していない（可能な成因のみ）'));
+    out.push(claim('model', 'earth', 'この鉱物の豊度は計算していない（成因候補の地質の場だけ）'));
   }
   return out;
 };
@@ -254,28 +256,28 @@ const DEFS: SpecialtyDef[] = [
     sea(e), { v: band(e.P, -1, 0, 600, 1300), why: `年降水量 ${Math.round(e.P)} mm（少ないほど塩田が乾く）` }, { v: band(e.Psummer, -1, 0, 250, 600), why: `夏半年の降水 ${Math.round(e.Psummer)} mm（塩田を干す季節の雨）` }, tw(e, 16, 22, 40, 46, '塩田の蒸発'),
   ] },
   // ---- 鉱物（成因の場 × 鉱床の豊度。採掘の技術の時代から）
-  { id: 'copper', name: '銅', category: 'mineral', basis: 'earth', access: WILD, summary: RESOURCE_INFO.copper.origin, factors: (e) => [ore(e, 'copper')], genesis: genesis(['arc'], 'copper') },
-  { id: 'gold', name: '金', category: 'mineral', basis: 'earth', access: WILD, summary: RESOURCE_INFO.gold.origin, factors: (e) => [ore(e, 'gold')], genesis: genesis(['arc', 'collision', 'oldOrogen'], 'gold') },
-  { id: 'silver', name: '銀', category: 'mineral', basis: 'earth', access: WILD, summary: '火山弧の浅い熱水鉱床で、金・銅とともに沈殿する（浅熱水性鉱床・斑岩鉱床の随伴）', factors: (e) => [
+  { id: 'copper', name: '銅', category: 'mineral', basis: 'earth', access: WILD, summary: `地球での典型的な成因: ${RESOURCE_INFO.copper.origin}`, factors: (e) => [ore(e, 'copper')], genesis: genesis(['arc'], 'copper') },
+  { id: 'gold', name: '金', category: 'mineral', basis: 'earth', access: WILD, summary: `地球での典型的な成因: ${RESOURCE_INFO.gold.origin}`, factors: (e) => [ore(e, 'gold')], genesis: genesis(['arc', 'collision', 'oldOrogen'], 'gold') },
+  { id: 'silver', name: '銀', category: 'mineral', basis: 'earth', access: WILD, summary: '地球での典型的な成因: 火山弧の浅い熱水鉱床で、金・銅とともに沈殿する（浅熱水性鉱床・斑岩鉱床の随伴）', factors: (e) => [
     setting(e, ['arc'], '火山弧'),
     { v: Math.min(1, Math.max(0, (Math.max(e.res.copper * 0.8, e.res.gold) - 0.3) / 0.4)), why: `随伴する鉱床（銅 ${e.res.copper.toFixed(2)}・金 ${e.res.gold.toFixed(2)}。銀そのものの豊度は計算していない）` },
   ], genesis: (e) => [...genesis(['arc'])(e).slice(0, 1), e.res.copper >= DEPOSIT_THRESHOLD || e.res.gold >= DEPOSIT_THRESHOLD
-    ? claim('computed', 'earth', `確認された成因: 随伴する銅・金の鉱床が計算上ある（銅 ${e.res.copper.toFixed(2)}・金 ${e.res.gold.toFixed(2)}、閾値 ${DEPOSIT_THRESHOLD}）。銀の量そのものは計算していない`)
-    : claim('computed', 'earth', `随伴する銅・金の鉱床は計算上ない（銅 ${e.res.copper.toFixed(2)}・金 ${e.res.gold.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`)] },
-  { id: 'iron', name: '鉄', category: 'mineral', basis: 'earth', access: { type: 'tech', from: IRON_START, why: '製鉄の技術（鉄器時代）' }, summary: RESOURCE_INFO.iron.origin, factors: (e) => [ore(e, 'iron')], genesis: genesis(['craton'], 'iron') },
-  { id: 'tin', name: '錫', category: 'mineral', basis: 'earth', access: WILD, summary: RESOURCE_INFO.tin.origin, factors: (e) => [ore(e, 'tin')], genesis: genesis(['collision', 'oldOrogen'], 'tin') },
-  { id: 'coal', name: '石炭', category: 'mineral', basis: 'earth', access: { type: 'tech', from: 1800, why: '石炭を燃料に使う技術（地球では中世の中国・イングランドから。仮置き）' }, summary: RESOURCE_INFO.coal.origin, factors: (e) => [ore(e, 'coal')], genesis: genesis(['sedBasin'], 'coal') },
-  { id: 'rocksalt', name: '岩塩', category: 'mineral', basis: 'earth', access: WILD, summary: RESOURCE_INFO.salt.origin, factors: (e) => [ore(e, 'salt')], genesis: (e) => [
-    claim('model', 'earth', `可能な成因: 乾燥気候（${e.koppen === Koppen.BW ? '砂漠' : e.koppen === Koppen.BS ? 'ステップ' : '乾燥気候ではない'}）の閉じた湖盆・低地${e.lake ? '（湖がある）' : ''}`),
-    e.res.salt >= DEPOSIT_THRESHOLD ? claim('computed', 'earth', `確認された成因: 塩の豊度 ${e.res.salt.toFixed(2)} ≥ ${DEPOSIT_THRESHOLD}（蒸発岩）`) : claim('computed', 'earth', `蒸発岩の濃集は計算上ない（塩の豊度 ${e.res.salt.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`),
+    ? claim('computed', 'earth', `モデル上の手がかり: 随伴する銅・金のモデル上の豊度が閾値以上（銅 ${e.res.copper.toFixed(2)}・金 ${e.res.gold.toFixed(2)}、閾値 ${DEPOSIT_THRESHOLD}）。銀の量は計算していない`)
+    : claim('computed', 'earth', `随伴する銅・金のモデル上の豊度は閾値未満（銅 ${e.res.copper.toFixed(2)}・金 ${e.res.gold.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`)] },
+  { id: 'iron', name: '鉄', category: 'mineral', basis: 'earth', access: { type: 'tech', from: IRON_START, why: '製鉄の技術（鉄器時代）' }, summary: `地球での典型的な成因: ${RESOURCE_INFO.iron.origin}`, factors: (e) => [ore(e, 'iron')], genesis: genesis(['craton'], 'iron') },
+  { id: 'tin', name: '錫', category: 'mineral', basis: 'earth', access: WILD, summary: `地球での典型的な成因: ${RESOURCE_INFO.tin.origin}`, factors: (e) => [ore(e, 'tin')], genesis: genesis(['collision', 'oldOrogen'], 'tin') },
+  { id: 'coal', name: '石炭', category: 'mineral', basis: 'earth', access: { type: 'tech', from: 1800, why: '石炭を燃料に使う技術（地球では中世の中国・イングランドから。仮置き）' }, summary: `地球での典型的な成因: ${RESOURCE_INFO.coal.origin}`, factors: (e) => [ore(e, 'coal')], genesis: genesis(['sedBasin'], 'coal') },
+  { id: 'rocksalt', name: '岩塩', category: 'mineral', basis: 'earth', access: WILD, summary: `地球での典型的な成因: ${RESOURCE_INFO.salt.origin}`, factors: (e) => [ore(e, 'salt')], genesis: (e) => [
+    claim('model', 'earth', `成因候補: 乾燥気候（${e.koppen === Koppen.BW ? '砂漠' : e.koppen === Koppen.BS ? 'ステップ' : '乾燥気候ではない'}）の閉じた湖盆・低地${e.lake ? '（湖がある）' : ''}`),
+    e.res.salt >= DEPOSIT_THRESHOLD ? claim('computed', 'earth', `モデル上の豊度: 塩 ${e.res.salt.toFixed(2)} ≥ 鉱床の閾値 ${DEPOSIT_THRESHOLD}（蒸発岩の候補。実際の鉱床は確かめていない）`) : claim('computed', 'earth', `モデル上の塩の豊度は閾値未満（${e.res.salt.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`),
   ] },
-  { id: 'sulfur', name: '硫黄と黒曜石', category: 'mineral', basis: 'earth', access: WILD, summary: '沈み込み帯の活火山の噴気孔に硫黄が、溶岩の急冷で黒曜石ができる', factors: (e) => [
+  { id: 'sulfur', name: '硫黄と黒曜石', category: 'mineral', basis: 'earth', access: WILD, summary: '地球での典型的な成因: 沈み込み帯の活火山の噴気孔に硫黄が、溶岩の急冷で黒曜石ができる', factors: (e) => [
     setting(e, ['volcanicFront'], '活火山の前線'),
     { v: 0.4 + 0.6 * Math.min(1, good(e, Soil.Andosol) * 2), why: `火山灰土 ${Math.round(good(e, Soil.Andosol) * 100)}%（火山の噴出物が積もった土）` },
   ], genesis: (e) => [...genesis(['volcanicFront'])(e).slice(0, 1), good(e, Soil.Andosol) >= 0.2
-    ? claim('computed', 'earth', `確認された手がかり: 火山灰土が州の ${Math.round(good(e, Soil.Andosol) * 100)}%（火山の噴出物が計算上ある）。硫黄の量そのものは計算していない`)
+    ? claim('computed', 'earth', `モデル上の手がかり: 土壌モデルで火山灰土が州の ${Math.round(good(e, Soil.Andosol) * 100)}%。硫黄の量は計算していない`)
     : claim('computed', 'earth', `火山灰土は州の ${Math.round(good(e, Soil.Andosol) * 100)}% で、火山の噴出物の手がかりは弱い`)] },
-  { id: 'marble', name: '大理石', category: 'mineral', basis: 'earth', access: WILD, summary: '大陸の衝突で石灰岩が熱と圧力を受けて変わる（衝突帯・古い造山帯）', factors: (e) => [
+  { id: 'marble', name: '大理石', category: 'mineral', basis: 'earth', access: WILD, summary: '地球での典型的な成因: 大陸の衝突で石灰岩が熱と圧力を受けて変わる（衝突帯・古い造山帯）', factors: (e) => [
     setting(e, ['collision', 'oldOrogen'], '造山帯'),
     { v: band(e.slope, 5, 20, 400, 800), why: `平均勾配 ${f1(e.slope)} m/km（山地で岩が露出する）` },
   ], genesis: genesis(['collision', 'oldOrogen']) },
@@ -322,10 +324,12 @@ interface Static {
   worldMean: number[];
   /** 定義ごと・州ごとに、利用できるようになる年（Infinity = この歴史では届かない） */
   availFrom: Float64Array[];
-  /** 定義ごとの、栽培化・発明の地と年（wild・tech は -1） */
+  /** 定義ごとの、栽培化・発明の地と年（wild・tech は -1）。最も早いもの */
   hearth: { province: number; year: number }[];
-  /** 定義ごとの、独立に栽培化・発明された地の数 */
+  /** 定義ごとの、独立に栽培化・発明された地の数（歴史全体） */
   hearthCount: number[];
+  /** 定義ごとの、すべての栽培化・発明の地と年（参照年までのものだけを示すのに使う） */
+  hearths: { province: number; year: number }[][];
   /** 州ごとに、農耕・牧畜の民が住み始めた年（Infinity = 住まない） */
   settled: Float64Array;
 }
@@ -448,6 +452,17 @@ function dijkstra(h: History, d: Float64Array): Float64Array {
   return d;
 }
 
+/** 参照年に利用できる州から、領内の最寄りの州までの伝播距離（陸路、海は SEA_FACTOR 倍） */
+function nearestAvailable(h: History, st: Static, k: number, year: number, mine: number[]): number {
+  const n = h.map.provinces.length;
+  const d = new Float64Array(n).fill(Infinity);
+  let any = false;
+  for (let i = 0; i < n; i++) if (st.availFrom[k][i] <= year) { d[i] = 0; any = true; }
+  if (!any) return Infinity;
+  const dist = dijkstra(h, d);
+  return Math.min(...mine.map((i) => dist[i]));
+}
+
 function staticOf(h: History): Static {
   let st = staticCache.get(h);
   if (st) return st;
@@ -465,10 +480,12 @@ function staticOf(h: History): Static {
   const availFrom: Float64Array[] = [];
   const hearth: Static['hearth'] = [];
   const hearthCount: number[] = [];
+  const hearths: Static['hearths'] = [];
   DEFS.forEach((d, k) => {
     const a = d.access;
     const out = new Float64Array(P.length).fill(Infinity);
     let hz = { province: -1, year: -1 };
+    const hl: { province: number; year: number }[] = [];
     if (a.type === 'wild') for (let i = 0; i < P.length; i++) out[i] = settled[i];
     else if (a.type === 'tech') for (let i = 0; i < P.length; i++) out[i] = Math.max(a.from, settled[i]);
     else if (a.type === 'domesticated') {
@@ -484,21 +501,26 @@ function staticOf(h: History): Static {
       const hs = [...byFam.values()];
       for (const hp of hs) {
         const y0 = settled[hp] + DOMESTICATION_LAG;
+        hl.push({ province: hp, year: y0 });
         if (hz.province < 0 || y0 < hz.year) hz = { province: hp, year: y0 };
         const dist = spreadKm(h, hp);
         for (let i = 0; i < P.length; i++) out[i] = Math.min(out[i], Math.max(settled[i], arrival(y0, dist[i], DIFFUSION_KM_PER_YEAR, TRADE_DIFFUSION_KM_PER_YEAR)));
       }
       hearthCount.push(hs.length);
     } else {
-      // 発明: 環境の合う州のうち最も適した州で、ある年以降に生まれ、ゆっくり伝わる（秘伝の技術）
+      // 発明: ある年（after）以降、その年までに人が住んでいた環境の合う州のうち最も適した州で生まれ、ゆっくり伝わる（秘伝の技術）。
+      // 発明の年までに住んでいなかった州は候補にしない（以前は歴史全体で最も適した州を選び、後の時代の定住を先取りしていた）
+      let first = Infinity;
+      for (let i = 0; i < P.length; i++) if (score[k][i] >= HEARTH_MIN && settled[i] < first) first = settled[i];
+      const year = Math.max(a.after, first);
       let best = -1;
       for (let i = 0; i < P.length; i++) {
-        if (score[k][i] < HEARTH_MIN || settled[i] === Infinity) continue;
+        if (score[k][i] < HEARTH_MIN || settled[i] > year) continue;
         if (best < 0 || score[k][i] > score[k][best]) best = i;
       }
       if (best >= 0) {
-        const year = Math.max(a.after, settled[best]);
         hz = { province: best, year };
+        hl.push(hz);
         const dist = spreadKm(h, best);
         for (let i = 0; i < P.length; i++) out[i] = Math.max(settled[i], year + dist[i] / a.kmPerYear);
       }
@@ -507,8 +529,9 @@ function staticOf(h: History): Static {
     if (a.type === 'wild' || a.type === 'tech') hearthCount.push(0);
     availFrom.push(out);
     hearth.push(hz);
+    hearths.push(hl);
   });
-  st = { env, score, worldMean, availFrom, hearth, hearthCount, settled };
+  st = { env, score, worldMean, availFrom, hearth, hearthCount, hearths, settled };
   staticCache.set(h, st);
   return st;
 }
@@ -524,9 +547,9 @@ export interface SpecialtyItem {
   advantage: number;
   /** 利用できる州の数・利用できるようになった年（領内で最も早い） */
   available: { provinces: number; since: number };
-  /** 生産の実績: 世界の生産に占める割合と、特化係数（生産の割合 / 人口の割合） */
+  /** 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）: 世界の代理指数に占める割合と、特化係数（代理指数の割合 / 人口の割合） */
   production: { share: number; lq: number };
-  /** 生産の多い州（上位 3） */
+  /** 生産代理指数の大きい州（上位 3） */
   provinces: number[];
   /** 産地として成り立つ条件の要約 */
   summary: string;
@@ -622,20 +645,29 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
     const env: Claim[] = d.factors(e).map((f) => claim('model', subj, `${f.why} → 適性 ${Math.max(0, Math.min(1, f.v)).toFixed(2)}`, ref(`${d.id}/env`)));
     env.push(claim('computed', subj, `環境適性: 代表の州 ${st.score[k][bestEnv].toFixed(2)}（各要因の積）、領内の平均 ${suit.toFixed(3)}、世界の陸の平均の ${advantage.toFixed(1)} 倍`, ref(`${d.id}/env`, '各要因の台形の値の積')));
     if (d.genesis) env.push(...d.genesis(e));
-    const hz = st.hearth[k];
-    const hc = st.hearthCount[k];
-    const hearthText = hz.province >= 0 ? `${d.access.type === 'domesticated' ? `栽培化・家畜化の地は世界に ${hc} か所、最も早いのは` : '発明の地は'}${P[hz.province].riverMouth ? '河口' : P[hz.province].coastal ? '沿岸' : '内陸'}の州（${Math.round(hz.year)} 年）` : '';
+    // 参照年までに起きた栽培化・発明だけを示す（将来の情報を使わない）
+    const seen = st.hearths[k].filter((x) => x.year <= s.year);
+    const hz = seen.reduce((m, x) => (m.province < 0 || x.year < m.year ? x : m), { province: -1, year: -1 });
+    const hc = seen.length;
+    const hearthText = hz.province >= 0 ? `${s.year} 年までに${d.access.type === 'domesticated' ? `栽培化・家畜化された地は世界に ${hc} か所、最も早いのは` : '発明された地は'}${P[hz.province].riverMouth ? '河口' : P[hz.province].coastal ? '沿岸' : '内陸'}の州（${Math.round(hz.year)} 年）` : '';
     if (!avail.length) {
       if (advantage < 1.2) return;
-      const first = Math.min(...mine.map((i) => st.availFrom[k][i]));
+      // まだ届いていない産物: 参照年に利用できる州から領内までの伝播距離と、伝わる速さからの見込み（将来の歴史は使わない）
+      const near = nearestAvailable(h, st, k, s.year, mine);
+      const speed = d.access.type === 'invention' ? d.access.kmPerYear : s.year >= TRADE_ERA ? TRADE_DIFFUSION_KM_PER_YEAR : DIFFUSION_KM_PER_YEAR;
+      const settledMine = mine.filter((i) => st.settled[i] <= s.year).length;
       potential.push({
         id: d.id, name: specialtyName(d.id), category: d.category, suitability: suit, advantage,
         why: [
           claim('computed', subj, `環境適性は世界の陸の平均の ${advantage.toFixed(1)} 倍あるが、${s.year} 年の時点では利用できない`),
           claim('model', 'earth', ACCESS_TEXT(d)),
           claim('computed', 'earth', d.access.type === 'domesticated' || d.access.type === 'invention'
-            ? (hz.province < 0 ? `環境の合う土地（適性 ${HEARTH_MIN} 以上）に農耕民が住まず、${d.access.type === 'domesticated' ? '栽培化されていない' : '発明されていない'}` : `${hearthText}。領内に届くのは ${Number.isFinite(first) ? `${Math.round(first)} 年` : 'この歴史の間には届かない'}`)
-            : Number.isFinite(first) ? `領内で利用できるのは ${Math.round(first)} 年から` : '領内に農耕・牧畜の民が住んでいない'),
+            ? (hz.province < 0
+              ? `${s.year} 年までに、環境の合う土地（適性 ${HEARTH_MIN} 以上）で${d.access.type === 'domesticated' ? '栽培化されていない' : d.access.after > s.year ? `発明されていない（${d.access.after} 年より前は発明されない）` : '発明されていない'}`
+              : `${hearthText}。${s.year} 年に利用できる最寄りの州から領内まで ${Number.isFinite(near) ? `約 ${Math.round(near)} km` : '伝わる経路がない'}`)
+            : d.access.type === 'tech' && s.year < d.access.from ? `${d.access.from} 年より前は使えない`
+            : settledMine ? `${s.year} 年の時点では利用できない` : '領内に農耕・牧畜の民が住んでいない'),
+          ...(hz.province >= 0 && Number.isFinite(near) && settledMine ? [claim('model', 'earth', `今の伝わる速さ（約 ${speed} km/年）が続けば、約 ${Math.max(10, Math.round(near / speed / 10) * 10)} 年で届く見込み（参照年までの情報からの外挿。この先の歴史は見ていない）`)] : []),
         ],
       });
       return;
@@ -650,9 +682,12 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
     const lq = share / Math.max(1e-9, popShare);
     const top = [...avail].sort((a, b) => pr.prod[k][b] - pr.prod[k][a]).slice(0, 3).filter((i) => pr.prod[k][i] > 0);
     const output: Claim[] = [
-      claim('computed', subj, `生産（環境適性 × 人口${d.market ? ' × 交易路' : ''}）は世界の ${(share * 100).toFixed(1)}%、人口は世界の ${(popShare * 100).toFixed(1)}% → 特化係数 ${lq.toFixed(2)}（${SPECIALTY_LQ} 以上で特産）`, ref(`${d.id}/output`, `特化係数 = 生産の割合 / 人口の割合 ≥ ${SPECIALTY_LQ}`)),
+      claim('computed', subj, `生産代理指数（環境適性 × 人口${d.market ? ' × 交易路' : ''}。実際の生産量ではない）は世界の ${(share * 100).toFixed(1)}%、人口は世界の ${(popShare * 100).toFixed(1)}% → 特化係数 ${lq.toFixed(2)}（${SPECIALTY_LQ} 以上で特産）`, ref(`${d.id}/output`, `特化係数 = 代理指数の割合 / 人口の割合 ≥ ${SPECIALTY_LQ}`)),
     ];
-    if (d.market && top.length) output.push(claim('computed', 'earth', `主な産地の交易の通行量 ${(tr.traffic[top[0]] ?? 0).toFixed(2)}（世界最大 = 1。遠くへ運んで売る産物は交易路が多いほど成り立つ）→ 係数 ${marketFactor(tr.traffic[top[0]] ?? 0).toFixed(2)}`));
+    if (d.market && top.length) {
+      output.push(claim('computed', 'earth', `代理指数の最も大きい州の交易の通行量 ${(tr.traffic[top[0]] ?? 0).toFixed(2)}（世界最大 = 1）→ 係数 ${marketFactor(tr.traffic[top[0]] ?? 0).toFixed(2)}`));
+      output.push(claim('model', 'earth', '遠くへ運んで売る産物は、交易路が多いほど産地として成り立つ（係数 = 0.35 + 0.65 × 通行量 / 0.3、上限 1。仮置き）'));
+    }
     all.push({
       id: d.id, name: specialtyName(d.id), category: d.category, basis: d.basis, suitability: suit, advantage,
       available: { provinces: avail.length, since }, production: { share, lq }, provinces: top, summary: d.summary,
@@ -680,3 +715,7 @@ export function provinceAvailableFrom(h: History, defId: string): Float64Array {
 }
 export const specialtyHearth = (h: History, defId: string) => staticOf(h).hearth[DEFS.findIndex((d) => d.id === defId)];
 export const provinceEnv = (h: History, i: number) => staticOf(h).env[i];
+/** すべての栽培化・発明の地と年（テスト用） */
+export const specialtyHearths = (h: History, defId: string) => staticOf(h).hearths[DEFS.findIndex((d) => d.id === defId)];
+/** 州に農耕・牧畜の民が住み始めた年（テスト用） */
+export const provinceSettled = (h: History) => staticOf(h).settled;

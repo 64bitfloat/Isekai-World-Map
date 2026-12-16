@@ -55,15 +55,15 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
         <button type="button" onClick={(e) => { e.preventDefault(); setEdit(true); }} className="text-slate-500 hover:text-slate-200" aria-label={`${x.name}の名前を変える`} title="名前を変える（この世界での呼び名）">
           <Pencil className="h-3 w-3" />
         </button>
-        <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400" title="生産の特化係数（生産の世界シェア / 人口の世界シェア）と、領内の環境適性（0〜1）">
+        <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400" title="生産代理指数の特化係数（代理指数の世界シェア / 人口の世界シェア）と、領内の環境適性（0〜1）">
           特化 {x.production.lq.toFixed(1)}・適性 {x.suitability.toFixed(2)}
         </span>
       </summary>
       <p className="mt-1 text-[11px] leading-relaxed text-slate-200">{x.summary}。</p>
       <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
       <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />
-      <Layer title="3. 生産・交易の実績" claims={x.output} />
-      <p className="mt-1 text-[10px] text-slate-400">主な産地: {x.provinces.map((i) => {
+      <Layer title="3. 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）" claims={x.output} />
+      <p className="mt-1 text-[10px] text-slate-400">代理指数の大きい州: {x.provinces.map((i) => {
         const lat = (getGrid().rowLat[Math.floor(P[i].center / getGrid().W)] * 180) / Math.PI;
         return `${P[i].riverMouth ? '河口' : P[i].coastal ? '沿岸' : '内陸'}の州（${Math.abs(Math.round(lat))}°${lat >= 0 ? 'N' : 'S'}）`;
       }).join('・')}</p>
@@ -87,11 +87,11 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
       <div>
         <SectionTitle>特産物（地球の知見で計算）</SectionTitle>
         <p className="mb-1 text-[10px] leading-snug text-slate-400">
-          3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と鉱床の成因（地球の代表値の概数で仮置き）。
-          2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る。3. 生産の実績: 利用できる州で 適性 × 人口（× 交易路）を測り、
-          世界の生産に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
+          3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と、鉱物のモデル上の豊度・成因候補（地球の代表値の概数で仮置き。実際の鉱床は確かめていない）。
+          2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる州で 適性 × 人口（× 交易路）。
+          実際の生産量・交易量ではない。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
         </p>
-        {sp.items.length === 0 && <p className="text-[11px] text-slate-500">世界の平均より生産が偏っている産物はない。</p>}
+        {sp.items.length === 0 && <p className="text-[11px] text-slate-500">世界の平均より生産代理指数が偏っている産物はない。</p>}
         <div className="space-y-1">
           {sp.items.map((x) => <Item key={x.id} x={x} h={h} onRename={rename} />)}
         </div>

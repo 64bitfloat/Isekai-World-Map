@@ -70,7 +70,11 @@ describe('2. 分類の是正', () => {
     for (const t of all) {
       const d = t.magic.facts.find((f) => f.label.startsWith('実際の充足率の差'))!;
       if (t.magic.kind === 'military') expect(d.value).toBeGreaterThan(0.1);
-      if (t.magic.kind === 'industry') expect(d.value).toBeLessThanOrEqual(0.1);
+      if (t.magic.kind === 'industry') expect(d.value).toBeLessThan(-0.1);
+      if (t.magic.kind === 'balanced') expect(Math.abs(d.value)).toBeLessThanOrEqual(0.1);
+      // 不等号は実際の充足率の大小と一致する（軍事が高いのに「産業 > 軍事」と書かない）
+      if (t.magic.label.includes('産業 > 軍事')) expect(d.value).toBeLessThan(0);
+      if (t.magic.label.includes('軍事 > 産業')) expect(d.value).toBeGreaterThan(0);
     }
   });
   it('分類の偏りが小さい（気風・隣国関係）', () => {

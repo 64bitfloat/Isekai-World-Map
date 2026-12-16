@@ -101,13 +101,16 @@ describe('2. 主張の 2 軸と根拠 ID', () => {
       expect(c.ref!.year).toBe(2000);
     }
   });
-  it('年代記の主張: 計算値は facts（式つき）、連鎖は解釈かモデル。ID は出来事ごとに一意で、年と対象を持つ', () => {
+  it('年代記の主張: 計算値は facts（式つき）、連鎖の段は生成時に型を決めた主張。ID は出来事ごとに一意で、年と対象を持つ', () => {
     const ids = new Set<string>();
     for (let k = 0; k < h.events.length; k += 7) {
       const e = h.events[k];
       const { chain, facts } = eventClaims(h, k);
       expect(chain).toHaveLength(e.chain.length);
-      for (const c of chain) expect(['inference', 'model']).toContain(c.nature);
+      // 型は生成時に決めたもの（HistEvent.claims）をそのまま使う
+      expect(e.claims).toHaveLength(e.chain.length);
+      chain.forEach((c, j) => { expect(c.nature).toBe(e.claims![j].nature); expect(c.subject).toBe(e.claims![j].subject); expect(c.text).toBe(e.chain[j]); });
+      for (const c of chain) expect(['computed', 'inference', 'model']).toContain(c.nature);
       for (const f of facts) {
         expect(f.nature).toBe('computed');
         expect(f.ref!.formula).toBe(f.fact.test);
@@ -183,13 +186,14 @@ describe('4. 特産: 環境適性・利用可能性・生産の実績を分け�
       if (it.id === 'onion' || it.id === 'grape' || it.id === 'olive') expect(it.env.some((c) => c.text.includes('夏半年の降水'))).toBe(true);
     }
   });
-  it('鉱物は可能な成因と確認された成因を分け、確認は豊度が鉱床の閾値以上のときだけ', () => {
+  it('鉱物は成因候補とモデル上の豊度を分け、豊度の主張は閾値以上のときだけ。実際の鉱床があるとは断定しない', () => {
     let n = 0;
     for (const y of [1500, 3000]) for (const p of politiesAt(h, y)) for (const it of specialtiesOf(h, p.id, y).items.filter((x) => x.category === 'mineral')) {
       const t = it.env.map((c) => c.text).join('\n');
-      expect(t).toMatch(/可能な成因/);
-      expect(t).toMatch(/確認された|濃集は計算上ない|計算していない|手がかり|随伴する銅・金の鉱床は計算上ない/);
-      const m = /確認された成因: \S+?の豊度 ([\d.]+) ≥/.exec(t);
+      expect(t).toMatch(/成因候補/);
+      expect(t).toMatch(/モデル上の豊度|計算していない|手がかり/);
+      expect(t).not.toMatch(/確認された|計算上ある|可能な成因/);
+      const m = /モデル上の豊度: \S+? ([\d.]+) ≥/.exec(t);
       if (m) { n++; expect(Number(m[1])).toBeGreaterThanOrEqual(DEPOSIT_THRESHOLD); }
     }
     expect(n).toBeGreaterThan(0);

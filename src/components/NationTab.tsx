@@ -6,7 +6,53 @@ import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
 import { eventClaims, NATURE_DESC, NATURE_LABEL, SUBJECT_DESC, SUBJECT_LABEL, type Claim, type ClaimNature, type ClaimSubject } from '../engine/claims';
-import { CONTACT_LABEL, speciesName } from '../engine/demons';
+import { CONTACT_LABEL, REGISTER_LABEL, SPECIES_BASE, demonSettings, setDemonSettings, speciesName, type DemonSettings, type SpeciesId } from '../engine/demons';
+import { useState } from 'react';
+
+// 魔族の形態の設定（ブラウザに保存する。言語の接触の計算に使い、歴史の計算には影響しない）
+const DEMON_KEY = 'isekai-demon-settings';
+function loadDemonSettings(): DemonSettings {
+  try {
+    const o = JSON.parse(localStorage.getItem(DEMON_KEY) ?? '{}') as Partial<DemonSettings>;
+    return { forms: o.forms ?? {}, disabled: Array.isArray(o.disabled) ? o.disabled : [] };
+  } catch {
+    return { forms: {}, disabled: [] };
+  }
+}
+if (typeof localStorage !== 'undefined') setDemonSettings(loadDemonSettings());
+
+/** 魔族の形態を選ぶ（設定）。どの音を出せないかは形態で決まる */
+export function DemonSettingsPanel({ onChange }: { onChange: () => void }) {
+  const cur = demonSettings();
+  const save = (next: DemonSettings) => {
+    localStorage.setItem(DEMON_KEY, JSON.stringify(next));
+    setDemonSettings(next);
+    onChange();
+  };
+  return (
+    <details className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[10px]">
+      <summary className="cursor-pointer text-sky-300">魔族の形態（設定。言語の接触の計算に使う）</summary>
+      <div className="mt-0.5 space-y-0.5">
+        {SPECIES_BASE.map((b) => {
+          const off = cur.disabled.includes(b.id);
+          return (
+            <div key={b.id} className="flex flex-wrap items-center gap-1">
+              <label className="flex items-center gap-0.5 text-slate-300">
+                <input type="checkbox" checked={!off} onChange={(e) => save({ ...cur, disabled: e.target.checked ? cur.disabled.filter((x) => x !== b.id) : [...cur.disabled, b.id as SpeciesId] })} />
+                {speciesName(b.id)}
+              </label>
+              {b.forms.length > 1 && (
+                <select className="rounded bg-slate-800 px-0.5 text-slate-200" disabled={off} value={cur.forms[b.id] ?? b.forms[0].id} onChange={(e) => save({ ...cur, forms: { ...cur.forms, [b.id]: e.target.value } })}>
+                  {b.forms.map((f) => <option key={f.id} value={f.id}>{f.form}{f.voiced ? '' : '（声で話せない）'}</option>)}
+                </select>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
 import { loadSessionSave } from '../store/useWorldStore';
 import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, type PolityTier } from '../engine/mapStatus';
 import { CELL_NOTE, term } from './terms';
@@ -99,8 +145,8 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       </summary>
       {e.motives && (
         <div className="mt-1 flex flex-wrap gap-1">
-          {e.motives.map((m) => (
-            <span key={m} className="rounded bg-rose-950/60 px-1.5 text-[10px] text-rose-200">{MOTIVE_INFO[m].name}</span>
+          {e.motives.map((m, k) => (
+            <span key={`${m}-${k}`} className="rounded bg-rose-950/60 px-1.5 text-[10px] text-rose-200">{MOTIVE_INFO[m].name}</span>
           ))}
         </div>
       )}
@@ -188,6 +234,7 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
 
 /** 言語: 語族・系譜・音韻 */
 export function LanguageDetails({ h, culture }: { h: History; culture: number }) {
+  const [, setRev] = useState(0);
   const L = languageOf(h, culture);
   if (!L) return null;
   const ph = L.phonology;
@@ -200,9 +247,10 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
         <div className="text-slate-300">
           <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族
           {ph.contact.partners.length > 0 && <>（主体: {ph.contact.partners.map(speciesName).join('・')}）</>}
-          {ph.manaSense && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">共通語は第六感の言語</span>}
+          {ph.contact.register !== 'none' && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">共通の言葉は{REGISTER_LABEL[ph.contact.register]}</span>}
         </div>
       )}
+      <DemonSettingsPanel onChange={() => setRev((r) => r + 1)} />
       <div className="text-slate-300"><span className="text-slate-400">系譜</span> {L.lineage.map((c) => languageName(h, c)).join(' → ')}</div>
       <details className="rounded bg-slate-950/50 px-1.5 py-0.5">
         <summary className="cursor-pointer text-[10px] text-sky-300">音韻（子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}）</summary>

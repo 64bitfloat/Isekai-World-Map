@@ -1,7 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
-import { contextToText, type Evidence, type EvidenceGroup, type PointContext } from './context';
+import { contextToText, SCOPE_LABEL, type Evidence, type EvidenceGroup, type PointContext } from './context';
 
 export interface Proposal {
   field: RecordField;
@@ -101,8 +101,27 @@ export function relevant(field: RecordField, e: Evidence): boolean {
   return true;
 }
 
+/**
+ * 根拠の対象範囲・時点がこの地点・参照年と合うか。
+ *  - 時点: 参照年より後の値（将来の情報）は使えない。今の状態を表す根拠（州・国・民族・宗教の値）は参照年の値に限る。
+ *    過去の出来事・成り立ち（因果）は参照年以前ならよい
+ *  - 対象: 地点はこの地点、州・国・民族・宗教は参照年にこの地点を含むもの
+ */
+export function scopeMatches(ctx: PointContext, e: Evidence): string | null {
+  const s = e.scope;
+  if (s.year != null) {
+    if (ctx.year == null) return `参照年がないのに ${s.year} 年の値`;
+    if (s.year > ctx.year) return `参照年 ${ctx.year} 年より後（${s.year} 年）の値`;
+    if (e.group !== '因果' && s.level !== 'cell' && s.year !== ctx.year) return `${s.year} 年の値で、参照年 ${ctx.year} 年の状態ではない`;
+  }
+  const want = s.level === 'cell' ? ctx.cell : ctx.anchor[s.level];
+  if (want == null || s.target !== want) return `${SCOPE_LABEL[s.level]} #${s.target} はこの地点を含まない`;
+  return null;
+}
+
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
- *  実在する ID でも、項目に関係しない根拠だけ・解釈だけを引いた提案は採用しない */
+ *  実在する ID でも、項目に関係しない根拠だけ・対象範囲や時点の合わない根拠だけ・解釈だけを引いた提案は採用しない。
+ *  解釈（計算していない仮説）は、計算値・モデルの根拠を補う説明としてだけ引ける（それだけでは根拠にならない） */
 export function checkProposals(ctx: PointContext, proposals: Proposal[]): CheckedProposal[] {
   const ids = new Set(ctx.evidence.map((e) => e.id));
   const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
@@ -118,8 +137,10 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
       else {
         const cited = p.evidence.map((id) => byId.get(id)!);
         const rel = cited.filter((e) => relevant(p.field, e));
+        const inScope = rel.filter((e) => !scopeMatches(ctx, e));
         if (!rel.length) rejected = `引用した根拠が項目「${RECORD_FIELD_LABEL[p.field]}」に関係しない: ${cited.map((e) => `${e.id}（${e.group}: ${e.label}）`).join(', ')}`;
-        else if (rel.every((e) => e.nature === 'inference')) rejected = `解釈だけを根拠にしている: ${rel.map((e) => e.id).join(', ')}（計算値かモデルの根拠を引用する）`;
+        else if (!inScope.length) rejected = `引用した根拠の対象範囲・時点がこの地点・参照年と合わない: ${rel.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}`;
+        else if (inScope.every((e) => e.nature === 'inference')) rejected = `解釈だけを根拠にしている: ${inScope.map((e) => e.id).join(', ')}（解釈は計算値の根拠にならない。計算値かモデルの根拠を引用する）`;
       }
     }
     return { ...p, rejected };

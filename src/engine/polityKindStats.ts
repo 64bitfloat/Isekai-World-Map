@@ -7,7 +7,7 @@
  * を数える。再実行: `KIND_STATS=1 npx vitest run polityKindStats`（4 つの世界。KIND_STATS_OUT=ファイル で結果を書き出す）
  */
 import type { World } from '../types/world';
-import { politiesAt, type History, type KindCandidate, type PolityKind } from './history';
+import { politiesAt, snapshotAt, type History, type KindCandidate, type PolityKind } from './history';
 import { nationTraits } from './nationTraits';
 import { buildProvinces } from './provinces';
 
@@ -28,6 +28,9 @@ export interface KindStats {
   withAlternatives: number;
   meanPKingdom: number;
   meanPKingdomGeoOnly: number;
+  /** 他の候補があったときの王国の確率の平均: 地理 + 近隣の制度だけ / 地理 + 継承だけ（重みの項の分解） */
+  meanPKingdomGeoDiffusion: number;
+  meanPKingdomGeoInherit: number;
   /** 分離・独立で王国を継承の重みつきで選んだ回数 */
   inheritedKingdom: number;
   /** 各政体の候補が条件を満たした回数 */
@@ -40,6 +43,9 @@ export interface KindStats {
   aliveNationYears: number;
   aliveKingdom: number;
   aliveKinds: Record<string, number>;
+  /** 存続している国の人口（年ごとの合計）による政体の割合の分子 */
+  alivePopKinds: Record<string, number>;
+  alivePop: number;
   kingdomRegime: Record<string, number>;
 }
 
@@ -47,17 +53,13 @@ const inc = (m: Record<string, number>, k: string, v = 1) => { m[k] = (m[k] ?? 0
 const factOf = (c: KindCandidate | undefined, label: string) => c?.facts.find((f) => f.label === label);
 const isKingdom = (k: string) => k === 'kingdom' || k === 'irrigation';
 
-/** 重みの内訳（facts の「選ばれる重み」の式）から地理の重みを読む */
-function geoWeight(c: KindCandidate): number {
-  const t = factOf(c, '選ばれる重み')?.test ?? '';
-  const m = /地理 ([\d.]+)/.exec(t);
-  return m ? Number(m[1]) * (/草原 0\.15/.test(t) ? 0.15 : 1) : 0;
-}
+/** 地理の重み（草原の係数を掛けたもの）。重みの内訳は候補に数値で記録してある */
+const geoWeight = (c: KindCandidate) => (c.weights ? c.weights.geo * c.weights.steppe : 0);
 
 export function emptyKindStats(): KindStats {
   return {
     creations: 0, founded: 0, split: 0, chosen: {}, kingdom: 0, onlyKingdom: 0, kingdomDespiteAlternatives: 0,
-    withAlternatives: 0, meanPKingdom: 0, meanPKingdomGeoOnly: 0, inheritedKingdom: 0, met: {}, failedBy: {},
+    withAlternatives: 0, meanPKingdom: 0, meanPKingdomGeoOnly: 0, meanPKingdomGeoDiffusion: 0, meanPKingdomGeoInherit: 0, alivePopKinds: {}, alivePop: 0, inheritedKingdom: 0, met: {}, failedBy: {},
     onlyKingdomProfile: {}, aliveNationYears: 0, aliveKingdom: 0, aliveKinds: {}, kingdomRegime: {},
   };
 }
@@ -84,7 +86,7 @@ export function addKindStats(s: KindStats, world: World, h: History, years = [10
     if (king) {
       s.kingdom++;
       if (!alts.length) s.onlyKingdom++; else s.kingdomDespiteAlternatives++;
-      if (pol.parent >= 0 && /分離元の継承 1/.test(factOf(c.find((x) => x.kind === 'kingdom'), '選ばれる重み')?.test ?? '')) s.inheritedKingdom++;
+      if (pol.parent >= 0 && (c.find((x) => x.kind === 'kingdom')?.weights?.inherit ?? 0) > 0) s.inheritedKingdom++;
     }
     if (alts.length) {
       s.withAlternatives++;
@@ -92,6 +94,11 @@ export function addKindStats(s: KindStats, world: World, h: History, years = [10
       s.meanPKingdom += kk.reduce((a, x) => a + (x.p ?? 0), 0);
       const tg = c.filter((x) => x.met).reduce((a, x) => a + geoWeight(x), 0);
       s.meanPKingdomGeoOnly += kk.reduce((a, x) => a + geoWeight(x), 0) / Math.max(1e-9, tg);
+      // 重みの項を 1 つずつ足したときの王国の確率（項の分解）
+      const part = (x: KindCandidate, d: boolean, inh: boolean) => (x.weights ? (x.weights.geo + (d ? x.weights.diffusion : 0) + (inh ? x.weights.inherit : 0)) * x.weights.steppe : 0);
+      const pk = (d: boolean, inh: boolean) => kk.reduce((a, x) => a + part(x, d, inh), 0) / Math.max(1e-9, c.filter((x) => x.met).reduce((a, x) => a + part(x, d, inh), 0));
+      s.meanPKingdomGeoDiffusion += pk(true, false);
+      s.meanPKingdomGeoInherit += pk(false, true);
     }
     // 王国だけが候補だった州の地理: どの政体の条件に近かったか
     if (!alts.length) {
@@ -124,6 +131,11 @@ export function addKindStats(s: KindStats, world: World, h: History, years = [10
     s.aliveNationYears++;
     const k = h.polities[p.id].kind as PolityKind;
     inc(s.aliveKinds, k);
+    const snap = snapshotAt(h, y);
+    let pp = 0;
+    for (let i = 0; i < snap.owner.length; i++) if (snap.owner[i] === p.id) pp += snap.population[i];
+    inc(s.alivePopKinds, k, pp);
+    s.alivePop += pp;
     if (k !== 'kingdom') continue;
     s.aliveKingdom++;
     if (regime) { const t = nationTraits(h, p.id, y); if (t) inc(s.kingdomRegime, t.regime.kind); }
@@ -131,7 +143,8 @@ export function addKindStats(s: KindStats, world: World, h: History, years = [10
 }
 
 export function finalizeKindStats(s: KindStats): KindStats {
-  return { ...s, meanPKingdom: s.meanPKingdom / Math.max(1, s.withAlternatives), meanPKingdomGeoOnly: s.meanPKingdomGeoOnly / Math.max(1, s.withAlternatives) };
+  const d = Math.max(1, s.withAlternatives);
+  return { ...s, meanPKingdom: s.meanPKingdom / d, meanPKingdomGeoOnly: s.meanPKingdomGeoOnly / d, meanPKingdomGeoDiffusion: s.meanPKingdomGeoDiffusion / d, meanPKingdomGeoInherit: s.meanPKingdomGeoInherit / d };
 }
 
 const pct = (v: number, d: number) => `${((100 * v) / Math.max(1, d)).toFixed(1)}%`;
@@ -144,7 +157,7 @@ export function formatKindStats(s: KindStats): string {
     `政体を選んだ回数 ${N}（建国 ${s.founded}・分離と独立 ${s.split}）。王国 ${s.kingdom}（${pct(s.kingdom, N)}）`,
     `王国しか条件を満たさなかった: ${s.onlyKingdom}（全体の ${pct(s.onlyKingdom, N)}）`,
     `他の候補も満たしたのに王国が選ばれた: ${s.kingdomDespiteAlternatives}（${pct(s.kingdomDespiteAlternatives, N)}）`,
-    `他の候補があった ${s.withAlternatives}（${pct(s.withAlternatives, N)}）: 王国の確率の平均 ${s.meanPKingdom.toFixed(3)}、地理の重みだけなら ${s.meanPKingdomGeoOnly.toFixed(3)}`,
+    `他の候補があった ${s.withAlternatives}（${pct(s.withAlternatives, N)}）: 王国の確率の平均 ${s.meanPKingdom.toFixed(3)}（地理だけ ${s.meanPKingdomGeoOnly.toFixed(3)}・地理 + 近隣の制度 ${s.meanPKingdomGeoDiffusion.toFixed(3)}・地理 + 分離元の継承 ${s.meanPKingdomGeoInherit.toFixed(3)}）`,
     `分離・独立で継承の重みつきの王国 ${s.inheritedKingdom}`,
     `条件を満たした割合: ${list(Object.fromEntries(Object.entries(s.met).filter(([k]) => k !== 'kingdom')), N)}`,
     `選ばれた政体: ${list(s.chosen, N)}`,
@@ -152,6 +165,7 @@ export function formatKindStats(s: KindStats): string {
     ...Object.entries(s.failedBy).map(([k, m]) => `  ${k}: ${list(m, N)}`),
     `王国だけが候補だった州（${s.onlyKingdomProfile['合計'] ?? 0}）の地理: ${list(Object.fromEntries(Object.entries(s.onlyKingdomProfile).filter(([k]) => k !== '合計')), s.onlyKingdomProfile['合計'] ?? 1)}`,
     `存続している国（年ごと）${s.aliveNationYears}: ${list(s.aliveKinds, s.aliveNationYears)}`,
+    `存続している国の人口による割合: ${list(s.alivePopKinds, s.alivePop)}`,
     s.aliveKingdom && Object.keys(s.kingdomRegime).length ? `王国の統治の形: ${list(s.kingdomRegime, s.aliveKingdom)}` : '',
   ];
   return lines.filter(Boolean).join('\n');

@@ -14,7 +14,7 @@ import { regionalTraits } from '../engine/character';
 import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
 import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
-import { NATURE_LABEL, subjectOf, type ClaimNature, type ClaimSubject } from '../engine/claims';
+import { NATURE_LABEL, type ClaimNature, type ClaimSubject } from '../engine/claims';
 
 export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '国の特色' | '因果';
 
@@ -55,6 +55,8 @@ export interface PointContext {
   /** 歴史の参照年（歴史が未計算なら null） */
   year: number | null;
   ocean: boolean;
+  /** この地点を含む州・国・民族・宗教（参照年の時点。歴史が未計算・海なら null）。根拠の対象範囲の照合に使う */
+  anchor: { province: number | null; polity: number | null; culture: number | null; religion: number | null };
   evidence: Evidence[];
 }
 
@@ -93,11 +95,13 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const i = gy * g.W + gx;
   const ev: Evidence[] = [];
   let scopeNow: EvidenceScope = { level: 'cell', target: i, year: null };
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope } = {}) =>
+  const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
+  // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
-      subject: group === 'マナ・魔物' || subjectOf(label) === 'fictional' ? 'fictional' : 'earth',
+      subject: opts.subject ?? (group === 'マナ・魔物' ? 'fictional' : 'earth'),
       ...(opts.ref ? { ref: opts.ref } : {}),
     });
   const e = world.elevation[i];
@@ -163,10 +167,14 @@ export function buildPointContext(world: World, history: History | null, gx: num
       const snap = snapshotAt(history, year);
       const P_ = { level: 'province' as const, target: p, year };
       scopeNow = P_;
+      anchor.province = p;
       add('資源', '州の資源', prov.resources.length ? prov.resources.map((r) => RESOURCE_INFO[r].name).join('、') : 'なし');
       add('人の営み', '州の人口', `${pop(snap.population[p])}（${year}年）`);
       const owner = snap.owner[p];
       const PO = { level: 'polity' as const, target: owner, year };
+      anchor.polity = owner >= 0 ? owner : null;
+      anchor.culture = snap.culture[p] >= 0 ? snap.culture[p] : null;
+      anchor.religion = snap.religion[p] >= 0 ? snap.religion[p] : null;
       add('人の営み', '支配する国', owner >= 0 ? polityTitle(history, owner, year) : '無主地（国家の支配外）', { scope: PO });
       const cu = snap.culture[p];
       const CU = { level: 'culture' as const, target: cu, year };
@@ -175,7 +183,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
       const re = snap.religion[p];
       const RE = { level: 'religion' as const, target: re, year };
       add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰', { scope: RE });
-      add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし');
+      add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし', { subject: 'fictional' });
       const tr = tradeAt(history, year);
       const s = tr.salt;
       const st = s.demand[p] > 0 ? `生産 ${f0(s.prod[p])} t/年・需要 ${f0(s.demand[p])} t/年・輸入 ${f0(s.imported[p])} t/年・輸出 ${f0(s.exported[p])} t/年・輸入後の不足 ${f0(s.deficit[p])} t/年` : '人口がなく需要もない';
@@ -183,22 +191,27 @@ export function buildPointContext(world: World, history: History | null, gx: num
       const edges = tr.edges.filter((x) => x.a === p || x.b === p);
       add('交易', '交易路', edges.length ? `通行量 ${pct(tr.traffic[p])}（世界最大 = 100%）、${edges.length} 区間が接続（${edges.some((x) => x.sea) ? '海路を含む' : '陸路のみ'}）` : '交易路が通っていない');
       const magiNow = snap.magi[p] ?? 0;
-      add('交易', '魔導産業（州）', owner >= 0 ? `稼働度 ${magiNow.toFixed(2)}（魔導適性 ${prov.arcane.toFixed(2)} × 国の魔石の充足率 ${pct(snap.crystalUse[owner] ?? 0)}）` : '国家の支配外のため魔導産業はない');
+      add('交易', '魔導産業（州）', owner >= 0 ? `稼働度 ${magiNow.toFixed(2)}（魔導適性 ${prov.arcane.toFixed(2)} × 国の魔石の充足率 ${pct(snap.crystalUse[owner] ?? 0)}）` : '国家の支配外のため魔導産業はない', { subject: 'fictional' });
       if (owner >= 0) {
         scopeNow = PO;
         const w = explainWealth(history, owner, year);
         const nt = nationTraits(history, owner, year);
         if (nt) {
           const facts = (fs: { label: string; value: number; unit?: string }[]) => fs.map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
-          add('国の特色', '国の特色の説明（解釈）', `${nt.story.join('')}（地理の計算値: ${facts(nt.geography.facts)}）`, { nature: 'inference', ref: `trait:${owner}@${year}` });
+          add('国の特色', '国の特色の説明（解釈）', nt.story.join(''), { nature: 'inference', ref: `trait:${owner}@${year}` });
+          add('国の特色', '国の地理の計算値', facts(nt.geography.facts));
           add('国の特色', '国の特化部門（世界平均と比べた偏り）', `${nt.industry.label}。特産品の候補: ${nt.industry.specialties.join('、') || 'なし'}（計算値: ${facts(nt.industry.facts)}）`);
           add('国の特色', '国の食の基盤', `${nt.food.label}（計算値: ${facts(nt.food.facts)}）`);
-          add('国の特色', '国と魔物の関係', `${nt.monsters.label}（計算値: ${facts(nt.monsters.facts)}）`);
-          add('国の特色', '国の魔法の使われ方', `${nt.magic.label}（計算値: ${facts(nt.magic.facts)}）`);
+          add('国の特色', '国と魔物の関係', `${nt.monsters.label}（計算値: ${facts(nt.monsters.facts)}）`, { subject: 'fictional' });
+          add('国の特色', '国の魔法の使われ方', `${nt.magic.label}（計算値: ${facts(nt.magic.facts)}）`, { subject: 'fictional' });
           add('国の特色', '国の気風（保守的・革新的）', `${nt.outlook.label}（計算値: ${facts(nt.outlook.facts)}）`);
           add('国の特色', '近隣との関係', `${nt.neighbors.label}（計算値: ${facts(nt.neighbors.facts)}）`);
         }
-        if (w) add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）。${chainText(w.chain)}`);
+        // 計算値と解釈は別の根拠にする（解釈が計算値の根拠として通らないように）
+        if (w) {
+          add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）`);
+          add('交易', '国の豊かさの説明（解釈）', chainText(w.chain), { nature: 'inference' });
+        }
       }
       scopeNow = P_;
       add('交易', '州の立地', [prov.coastal ? '海岸' : '内陸', prov.riverMouth ? '大河の河口' : '', prov.lakeCells.length ? '湖岸' : ''].filter(Boolean).join('・'));
@@ -208,9 +221,13 @@ export function buildPointContext(world: World, history: History | null, gx: num
       if (cu >= 0 && history.cultures[cu].chain.length) add('因果', `民族の成り立ち: ${history.cultures[cu].name}`, chainText(history.cultures[cu].chain), { nature: 'inference', scope: { ...CU, year: history.cultures[cu].founded } });
       if (re >= 0 && history.religions[re].chain.length) add('因果', `宗教の成り立ち: ${history.religions[re].name}`, chainText(history.religions[re].chain), { nature: 'inference', scope: { ...RE, year: history.religions[re].founded } });
       const events = history.events.filter((x) => x.province === p && x.year <= year).slice(-EVENTS_PER_POINT);
+      // 出来事の連鎖（解釈）と計算値（facts）は別の根拠にする。連鎖の段の型は年代記の生成時に決めたもの
       for (const x of events) {
+        const k = history.events.indexOf(x);
+        const subj = x.subject ?? 'earth';
+        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj });
         const facts = (x.facts ?? []).slice(0, 4).map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
-        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain) + (facts ? `（計算値: ${facts}）` : ''), { nature: facts ? 'computed' : 'inference', ref: `ev:${history.events.indexOf(x)}`, scope: { ...P_, year: x.year } });
+        if (facts) add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title}`, facts, { nature: 'computed', ref: `ev:${k}/f`, scope: { ...P_, year: x.year }, subject: (x.facts ?? []).some((f) => (f.subject ?? subj) === 'fictional') ? 'fictional' : 'earth' });
       }
     }
   }
@@ -230,7 +247,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
     .map((x, k) => ({ x, k }))
     .sort((a, b) => GROUP_ORDER.indexOf(a.x.group) - GROUP_ORDER.indexOf(b.x.group) || a.k - b.k)
     .map(({ x }, k) => ({ ...x, id: `E${k + 1}` }));
-  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, evidence: sorted };
+  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, anchor, evidence: sorted };
 }
 
 export const scopeText = (s: EvidenceScope) => `${SCOPE_LABEL[s.level]}${s.level === 'cell' ? '' : ` #${s.target}`}${s.year != null ? `・${s.year}年` : ''}`;

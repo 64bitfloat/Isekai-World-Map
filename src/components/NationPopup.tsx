@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { politiesAt, polityTitle, snapshotAt } from '../engine/history';
+import { BASIS_LABEL, politiesAt, polityTitle, snapshotAt } from '../engine/history';
 import { nationTraits, TONE_NAME } from '../engine/nationTraits';
 import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
@@ -136,9 +136,12 @@ export function NationPopup() {
         <div>
           <SectionTitle>建国の経緯</SectionTitle>
           <Chain chain={p.origin} />
+          {p.basis && p.basis.length > 0 && (
+            <p className="mt-0.5 text-[10px] text-slate-400">成立理由（政体の制度の効果と説明に使う）: {p.basis.map((b) => BASIS_LABEL[b]).join('・')}</p>
+          )}
           {p.kindCandidates.length > 0 && (
             <details className="mt-1 rounded-lg bg-slate-950/70 px-2 py-1">
-              <summary className="text-[10px] text-sky-300">政体の選び方（条件を満たす候補から、地理・近隣の制度・分離元の継承の重みで選ぶ）</summary>
+              <summary className="text-[10px] text-sky-300">政体の選び方（1. 地理の成立条件を満たす候補 → 2. 地理・近隣の制度・分離元の継承の重みに比例して選ぶ）</summary>
               {p.kindCandidates.map((c, k) => {
                 // 古い保存は優先順の判定（最初に条件を満たした候補を採用）
                 const chosen = c.chosen ?? (p.kindCandidates.every((x) => x.chosen === undefined) && k === p.kindCandidates.findIndex((x) => x.met));
@@ -147,6 +150,11 @@ export function NationPopup() {
                     <div className={`text-[10px] ${chosen ? 'font-bold text-amber-200' : 'text-slate-400'}`}>
                       {c.label} {c.p !== undefined ? `（確率 ${(c.p * 100).toFixed(1)}%）` : ''} {chosen ? '← 採用' : c.met ? '' : '（条件を満たさない）'}
                     </div>
+                    {c.weights && (
+                      <div className="text-[10px] text-slate-500">
+                        重みの内訳: 地理 {c.weights.geo.toFixed(2)} + 近隣の制度 {c.weights.diffusion.toFixed(2)} + 分離元の継承 {c.weights.inherit.toFixed(1)}{c.weights.steppe < 1 ? ` × 草原 ${c.weights.steppe}` : ''}
+                      </div>
+                    )}
                     <Facts facts={c.facts} />
                   </div>
                 );

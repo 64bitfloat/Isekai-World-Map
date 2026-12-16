@@ -140,7 +140,11 @@ describe('§5 国家の特色の説明文（地理まで遡る）', () => {
     const ctx = buildPointContext(h1.world, h1, cell % g.W, Math.floor(cell / g.W), HISTORY_YEARS);
     const e = ctx.evidence.find((x) => x.label === '国の特色の説明（解釈）');
     expect(e?.group).toBe('国の特色');
-    expect(e?.value ?? '').toContain('地理の計算値');
+    // 解釈と計算値は別の根拠（解釈が計算値の根拠として通らないように）
+    expect(e?.nature).toBe('inference');
+    const g2 = ctx.evidence.find((x) => x.label === '国の地理の計算値');
+    expect(g2?.nature).toBe('computed');
+    expect(g2?.value ?? '').toContain('人口');
   });
 });
 

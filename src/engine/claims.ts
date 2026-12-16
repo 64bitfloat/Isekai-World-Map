@@ -42,25 +42,18 @@ export const SUBJECT_DESC: Record<ClaimSubject, string> = {
 
 export const claim = (nature: ClaimNature, subject: ClaimSubject, text: string, ref?: ClaimRef): Claim => (ref ? { nature, subject, text, ref } : { nature, subject, text });
 
-/** 架空の対象を指す語（マナ・魔石・魔物・魔族・地脈・聖地・魔導） */
-const FICTIONAL = /マナ|魔石|魔物|魔族|魔性|魔獣|魔導|地脈|聖地|霊草|泉の信仰/;
-export const subjectOf = (text: string): ClaimSubject => (FICTIONAL.test(text) ? 'fictional' : 'earth');
-
-/** 出来事の主張: 計算値（facts）は計算値、連鎖（chain）は解釈（地理から立てた仮説）。
- *  連鎖のうち「仮置き」「モデル」を含む段はモデルの仮定、「推測」を含む段は解釈とする。
- *  連鎖は文字列なので、性質の判定は文中の印による（facts は構造のまま） */
+/** 出来事の主張: 連鎖の各段は生成時に型を決めた主張（HistEvent.claims）、計算値（facts）は計算値。
+ *  対象の由来は facts の subject（なければ出来事の既定）。文章を検索して型を決めない */
 export function eventClaims(h: History, index: number): { chain: Claim[]; facts: (Claim & { fact: Fact })[] } {
   const e: HistEvent = h.events[index];
   const target = e.polities.length ? e.polities.map((p) => `polity:${p}`).join(',') : `province:${e.province}`;
-  const chain = e.chain.map((t, k) => claim(
-    /仮置き|モデル/.test(t) ? 'model' : 'inference',
-    subjectOf(t),
-    t,
-    { id: `ev:${index}/c${k}`, target, year: e.year },
-  ));
+  const subject = e.subject ?? 'earth';
+  // 型のない出来事（古い保存）は、連鎖をすべて解釈とする
+  const typed = e.claims && e.claims.length === e.chain.length ? e.claims : e.chain.map((t) => claim('inference', subject, t));
+  const chain = typed.map((c, k) => claim(c.nature, c.subject, c.text, { id: `ev:${index}/c${k}`, target, year: e.year }));
   const all = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
   const facts = all.map((f, k) => ({
-    ...claim('computed', subjectOf(f.label), f.label, { id: `ev:${index}/f${k}`, target, year: e.year, formula: f.test }),
+    ...claim('computed', f.subject ?? subject, f.label, { id: `ev:${index}/f${k}`, target, year: e.year, formula: f.test }),
     fact: f,
   }));
   return { chain, facts };

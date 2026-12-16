@@ -8,7 +8,7 @@
 import type { History } from './history';
 import { Rng } from './random';
 import { claim, type Claim } from './claims';
-import { demonContactAt, MERGE_SHARE, speciesDef, speciesName, type DemonContact, type SpeciesId } from './demons';
+import { demonContactAt, demonSettingsVersion, MERGE_SHARE, speciesDef, speciesName, type DemonContact, type SpeciesId } from './demons';
 
 /** 子音: 記号・出現頻度（地球の言語のうち持つ割合の概数）・唇を使うか */
 const CONSONANTS: { s: string; f: number; labial?: boolean; back?: boolean }[] = [
@@ -81,7 +81,8 @@ export function lineageOf(h: History, culture: number): number[] {
   return out;
 }
 
-const cache = new WeakMap<History, Map<number, Phonology>>();
+/** 言語のキャッシュ（魔族の設定を変えたら作り直す） */
+const cache = new WeakMap<History, { v: number; m: Map<number, Phonology> }>();
 
 function proto(seed: string, family: number): Phonology {
   const r = new Rng(`${seed}|lang|${family}`);
@@ -144,8 +145,9 @@ export function applyContact(ph: Phonology, dc: DemonContact): Phonology {
 }
 
 export function phonologyOf(h: History, culture: number): Phonology {
-  let m = cache.get(h);
-  if (!m) { m = new Map(); cache.set(h, m); }
+  let cc = cache.get(h);
+  if (!cc || cc.v !== demonSettingsVersion) { cc = { v: demonSettingsVersion, m: new Map() }; cache.set(h, cc); }
+  const m = cc.m;
   const hit = m.get(culture);
   if (hit) return hit;
   const c = h.cultures[culture];
