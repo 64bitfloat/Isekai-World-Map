@@ -21,13 +21,20 @@ export interface Proposal {
   /** 説明が主張する過去・現在の所属（なければ空か省略） */
   affiliations?: AffiliationClaim[];
 }
-/** 所属の主張の検査結果: verified = 構造化した所属をすべて照合した / unverified = 説明に所属の文があるが構造化していない（自動では保証しない） */
+/**
+ * 所属の主張の検査結果（ループ 6: 照合した範囲と自由文を分けて持つ）。
+ *  - verified = 構造化した所属（affiliations）の各項目を、その年のスナップショットと照合した。照合したのは項目の年・対象だけで、
+ *    説明の自由文（なぜここで・内容）の所属・期間の主張は照合していない（freeText に必ず書く）
+ *  - unverified = 構造化した所属がなく、説明に所属らしい言い回しを検出した（自動では保証しない）
+ */
 export interface AffiliationCheck {
   status: 'verified' | 'unverified';
-  /** 照合済みの所属の文（verified）か、人が確認するための注意（unverified） */
+  /** 照合済みの所属の文（verified: 構造化した項目ごとに 1 文）か、人が確認するための注意（unverified） */
   text: string[];
   /** 人が確認するための、所属の根拠（今と過去の支配国など）の ID */
   evidence: string[];
+  /** 自由文の扱い（verified でも必ず付く）: 自由文の所属・期間は未照合であること、構造化していない年・期間の言い回しを検出したらその一覧 */
+  freeText: { note: string; unmatched: string[] };
 }
 export interface CheckedProposal extends Proposal {
   /** 採用できない理由（null = 採用可） */
@@ -42,11 +49,23 @@ export interface NarrativeSentence {
   text: string;
   evidence: string[];
 }
-/** 物語の文の検査結果: ok = 根拠つきで通った / story = 数値を含まない語り（計算値の主張ではない）/ rejected = 根拠が不足・不適切 */
+/**
+ * 物語の文の検査結果（ループ 6: 検査した範囲を正確に持つ）:
+ *  - ok = 引用 ID が実在し、対象範囲・時点が合い、認識できた単位つきの数値が引用した計算値・モデルの値と一致した。
+ *    文の出来事・因果・目的・所属が根拠どおりかは検査していない（unverified に必ず書く）
+ *  - story = 根拠を引かず、単位つきの数値も含まない語り（計算値の主張ではない。出来事・因果は未検証）
+ *  - rejected = 根拠が不足・不適切、または計算していない種類の出来事（疫病など）を書いた
+ */
 export interface CheckedSentence extends NarrativeSentence {
   status: 'ok' | 'story' | 'rejected';
   /** rejected の理由、または注意（所属が未照合など） */
   note: string | null;
+  /** 検査した範囲: 照合した引用 ID の数と、照合できた数値の数 */
+  checked: { ids: number; quantities: number };
+  /** 検査していないこと（通った文にも必ず付く） */
+  unverified: string;
+  /** 引用した根拠のうち計算値の出来事・値（構造化した記録の文。物語の文と見比べるため） */
+  sources: string[];
 }
 export interface AiTurn {
   reply: string;
@@ -146,7 +165,7 @@ export function systemPrompt(ctx: PointContext): string {
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
     '- 都市名は、その土地の民族・言語の響き（データの民族名・国名の音）に合わせる。',
     '- reply は簡潔な日本語で。提案の中身は proposals に入れ、reply で繰り返さない。',
-    '- 「この国の歴史を物語として語って」のように物語を求められたら、narrative に 1 文ずつ入れる（reply には前置きだけ）。物語でも、年・数値・出来事を書く文は根拠 ID（【この国の年代記】の計算値・出来事など）を evidence に入れる。数値の根拠には計算値を引き、解釈（因果の連鎖）だけを数値の根拠にしない。根拠のない文は数値・年を含まない語りだけにする。',
+    '- 「この国の歴史を物語として語って」のように物語を求められたら、narrative に 1 文ずつ入れる（reply には前置きだけ）。物語でも、年・数値・出来事を書く文は根拠 ID（【この国の年代記】の計算値・出来事など）を evidence に入れる。数値の根拠には計算値を引き、解釈（因果の連鎖）だけを数値の根拠にしない。根拠のない文は数値・年を含まない語りだけにする。疫病・地震・噴火などの災害はこの世界で計算していないので書かない。出来事・因果は引用した記録にあるものだけを語る（記録にない出来事や目的を足さない）。',
     '',
     '# この地点の環境データ',
     contextToText(ctx),
@@ -242,13 +261,19 @@ const QUANTITY_IN_TEXT = /(?:#\s*)?-?\d[\d,]*(?:\.\d+)?\s*(?:百万人|万人|�
 export const CHECK_SCOPE_NOTE =
   '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点（過去の所属はその年にこの地点を含んでいた対象だけ。今の国・民族・宗教の成り立ちは「今の対象の成り立ち」として別扱い）・解釈だけでないか・説明の単位つきの数値が、引用した根拠の同じ単位の値（閾値・番号を除く）に表示の丸めの範囲で一致するかを機械的に確かめるだけ。' +
   '「今の対象の成り立ち」は今の国・民族・宗教の由来を示す根拠として引けるが、説明の文がある年にこの地点がどこに属したかを主張していても、その文を判定できない（引用の対象と時点は照合するが、文の中の所属の主張は照合しない。他の適切な根拠と一緒に引けば、誤った所属の文が通りうる）。所属の根拠には「過去にこの地点を支配した国」を引く。' +
-  '所属は、提案が年・種類・対象 ID を構造化して渡したもの（affiliations）だけを当時のスナップショットと照合し、違えば採用しない。照合した所属は「照合済み」として別に表示する。構造化せずに説明の文で所属を書いた提案は「所属は未照合」と表示し、人が確かめるための所属の根拠（今と過去の支配国）を添える（自動では保証しない）。' +
+  '所属は、提案が年・種類・対象 ID を構造化して渡したもの（affiliations）だけを当時のスナップショットと照合し、違えば採用しない。照合した所属は「照合済み」として項目ごとに別に表示するが、照合したのはその年・その対象だけで、説明の自由文の所属・期間（「建国以来ずっと」など）は照合していない（構造化した所属があっても、自由文は常に「未照合」と併記する）。構造化せずに説明の文で所属を書いた提案は「所属は未照合」と表示し、人が確かめるための所属の根拠（今と過去の支配国）を添える（自動では保証しない）。' +
+  '自由文の所属の検出は限られた言い回しの照合（正規表現）で、検出できない書き方もある。所属の注意が出ないことは、所属の主張がない・正しいことを意味しない。' +
   '数値の意味は、数値の直前に書かれた量の名前（年降水量・最暖月など）と、根拠に付けた意味が両方あるときだけ照合する（どちらかになければ単位と値だけ）。' +
   '根拠の文字列から取り出しただけの数（役割未確認）は、その文字列に閾値・条件の印があれば根拠にしない。末尾の 0 を丸めとして読むのは「約」と書いた数だけ。' +
   '大小関係（高い / 低いの逆転など）・因果の正しさは検査しないので、数値・単位・量の名前が一致すれば意味が逆でも通りうる。';
 
-/** 説明の文に所属の主張がありそうか（「〜に属していた」「〜の領土」「〜の支配下」など）。自由文の所属は照合せず、未照合として表示するのに使う */
-export const AFFILIATION_IN_TEXT = /に属|の領(?:土|内|地|域)|の支配(?:下|を受け)|が支配|に支配され|の版図|の一部だった|の国だった/;
+/**
+ * 説明の文に所属の主張がありそうか（「〜に属していた」「〜の領土」「〜の支配下」「〜の一州だった」など）。
+ * 自由文の所属は照合せず、未照合として表示するのに使う。限られた言い回しの検出で、検出できない書き方もある（CHECK_SCOPE_NOTE）
+ */
+export const AFFILIATION_IN_TEXT = /に属|の領(?:土|内|地|域|国)|の支配(?:下|を受け)|が支配|に支配され|の版図|の一部(?:だった|であった|となった|になった)|の国だった|の(?:一)?州(?:だった|であった|となった|になった)|に(?:組み込|併合|編入)|の傘下|の配下|が治め|の治める|の(?:土地|地)(?:だった|であった)|の首都(?:だった|であった|となった|になった)/;
+/** 自由文の期間の主張（「建国以来ずっと」など）。構造化した所属は個別の年の照合なので、期間は照合できない */
+const PERIOD_IN_TEXT = /ずっと|以来|一貫して|代々|途切れず|変わらず|長らく|から\s*\d+\s*年(?:まで|ごろまで)|建国(?:のころ|の時|当初)から/;
 /** 所属の根拠（人が確認するためのもの）: 今の支配国・過去にこの地点を支配した国・民族・宗教 */
 const AFFILIATION_EVIDENCE = /^(支配する国|過去にこの地点を支配した国|民族|宗教)/;
 const LEVEL_LABEL: Record<AffiliationClaim['level'], string> = { polity: '国', culture: '民族', religion: '宗教' };
@@ -259,12 +284,21 @@ const LEVEL_LABEL: Record<AffiliationClaim['level'], string> = { polity: '国', 
  *    1 件でも違えば・照合できなければ、その理由を返す（採用しない）。すべて一致すれば照合済みの文を作る（文は照合した値から作る）
  *  - 構造化していないが説明の文に所属の主張がありそうなら、未照合として所属の根拠の ID を添える（自動では保証しない）
  */
-export function checkAffiliations(ctx: PointContext, p: Pick<Proposal, 'why' | 'affiliations'>): { error: string | null; check?: AffiliationCheck } {
+export function checkAffiliations(ctx: PointContext, p: Pick<Proposal, 'why' | 'affiliations'> & { value?: string }): { error: string | null; check?: AffiliationCheck } {
   const list = p.affiliations ?? [];
   const evidence = ctx.evidence.filter((e) => AFFILIATION_EVIDENCE.test(e.label)).map((e) => e.id);
+  // 自由文（内容と説明）の所属・期間の言い回し。構造化した年に対応しないものを一覧にする（照合ではなく、未照合の箇所の明示）
+  const free = [p.value ?? '', p.why].join('。');
+  const nameOfL = (level: AffiliationClaim['level'], id: number): string => ctx.names?.[level]?.[id] ?? '';
+  const byYear = new Map<number, string[]>();
+  for (const a of list) byYear.set(a.year, [...(byYear.get(a.year) ?? []), nameOfL(a.level, a.target)].filter(Boolean));
+  const unmatched = freeTextAffiliations(free, byYear);
   if (!list.length) {
-    if (!AFFILIATION_IN_TEXT.test(p.why)) return { error: null };
-    return { error: null, check: { status: 'unverified', evidence, text: ['説明に所属の主張があるが、年・対象を構造化していないので自動では照合していない。下の所属の根拠で確かめること'] } };
+    if (!unmatched.length) return { error: null };
+    return { error: null, check: {
+      status: 'unverified', evidence, text: ['説明に所属の主張があるが、年・対象を構造化していないので自動では照合していない。下の所属の根拠で確かめること'],
+      freeText: { note: FREE_TEXT_NOTE, unmatched },
+    } };
   }
   const text: string[] = [];
   const nameOf = (level: AffiliationClaim['level'], id: number): string => ctx.names?.[level]?.[id] ?? '';
@@ -279,7 +313,37 @@ export function checkAffiliations(ctx: PointContext, p: Pick<Proposal, 'why' | '
     }
     text.push(`${a.year} 年、この地点は${label}「${nameOf(a.level, a.target) || `#${a.target}`}」（#${a.target}）に属していた（その年のスナップショットと照合済み）`);
   }
-  return { error: null, check: { status: 'verified', text, evidence } };
+  return { error: null, check: { status: 'verified', text, evidence, freeText: { note: FREE_TEXT_NOTE, unmatched } } };
+}
+
+/** 自由文の扱いの注意（構造化した所属があってもなくても付ける） */
+export const FREE_TEXT_NOTE = '照合したのは構造化した所属の項目（年・対象）だけ。説明の自由文の所属・期間（「建国以来ずっと」など）は照合していない（未照合）。自由文の所属の検出は限られた言い回しだけで、検出されないことは正しいことを意味しない';
+
+/**
+ * 自由文のうち、所属・期間の言い回しを含む文で、構造化した所属の年に対応しないもの（照合していない箇所）を返す。
+ *  - 期間の言い回し（ずっと・以来・代々など）は、個別の年の照合では保証できないので、常に未照合として返す
+ *  - 所属の言い回しの文に書かれた年が構造化した年にない、または年がなければ、未照合として返す
+ *  - 年が構造化してあっても、文に構造化した対象の名前がなければ、文の対象は照合していないとして返す
+ */
+export function freeTextAffiliations(text: string, structured: ReadonlyMap<number, readonly string[]>): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/[。！？\n]/)) {
+    const s = raw.trim();
+    if (!s) continue;
+    const aff = AFFILIATION_IN_TEXT.test(s);
+    const period = PERIOD_IN_TEXT.test(s);
+    if (!aff && !period) continue;
+    const years = [...s.matchAll(/(-?\d+)\s*年/g)].map((m) => Number(m[1]));
+    if (period) out.push(`期間の主張「${s}」は照合していない（照合できるのは個別の年の所属だけ）`);
+    else if (!years.length) out.push(`年のない所属の文「${s}」は照合していない`);
+    else for (const y of years) {
+      const names = structured.get(y);
+      if (!names) out.push(`「${s}」の ${y} 年の所属は構造化されておらず、照合していない`);
+      // 年は構造化してあるが、文が別の対象の名前を書いている（構造化した対象の名前がない）: 文の対象は照合していない
+      else if (names.length && !names.some((nm) => s.includes(nm))) out.push(`「${s}」の ${y} 年の対象が、構造化して照合した対象（${names.join('・')}）の名前と一致しない（文の対象は照合していない）`);
+    }
+  }
+  return out;
 }
 
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
@@ -324,35 +388,55 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
 }
 
 /**
+ * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術。
+ * 物語にこれらを書いた文は、引用が正しくても計算値の出来事の捏造になるので採用しない
+ */
+export const UNMODELED_IN_TEXT = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+/** 物語の検査が確かめないこと（通った文にも付ける） */
+export const NARRATIVE_UNVERIFIED = '文の出来事・因果・目的・人物・所属が、引用した根拠のとおりかは検査していない（検査したのは引用 ID の実在・対象範囲と時点・認識できた単位つきの数値だけ）';
+/** 物語の検査が確かめること・確かめないこと（画面の見出しに出す） */
+export const NARRATIVE_SCOPE_NOTE =
+  '物語の検査は、引用した根拠 ID の実在・対象範囲と時点・文中の単位つきの数値（年を含む）と引用した計算値・モデルの値の一致・計算していない種類の出来事（疫病・地震・噴火など）の語の有無だけを機械的に確かめる。' +
+  '文の出来事・因果・目的・所属が根拠どおりかは検査していない（同じ年の別の出来事を語っても、正しい年の根拠を引けば通りうる）。計算値として確かめたい出来事は、各文の下の「引用した記録」（構造化した年代記の記録）で見比べること。返答（reply）の文は検査の対象外。';
+
+/**
  * 物語の文の検査（年代記の語り直し）。提案と同じく、物語でも計算値の主張は根拠必須:
  *  - 引用した ID が実在し、対象範囲・時点が合う（scopeMatches）。1 件でも合わなければ不採用
  *  - 単位つきの数値（年を含む）は、引用した根拠のうち解釈でないもの（計算値・モデル）の数量と照合する。解釈は計算値の根拠にしない
  *  - 根拠のない文は、単位つきの数値を含まない語り（story）だけ通す
+ *  - 計算していない種類の出来事（疫病など）を書いた文は、根拠の有無によらず採用しない
  *  - 所属の文（「〜の領土だった」など）は照合しないので、注意を付ける
+ *  - 文の出来事・因果は検査しない（unverified に必ず書き、引用した計算値の記録を sources に添える）
  */
 export function checkNarrative(ctx: PointContext, items: NarrativeSentence[]): CheckedSentence[] {
   const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
-  return items.map((it) => {
+  return items.map((it): CheckedSentence => {
     // 単位つきの数（年・人・州・% など）を含むか（search は g フラグの lastIndex に影響されない）
-    const hasNumber = it.text.search(QUANTITY_IN_TEXT) >= 0;
+    const nums = [...it.text.matchAll(QUANTITY_IN_TEXT)].length;
     const affNote = AFFILIATION_IN_TEXT.test(it.text) ? '所属の文は未照合（自動では保証していない）' : null;
+    const known = it.evidence.filter((id) => byId.has(id));
+    const sources = known.map((id) => byId.get(id)!).filter((e) => e.nature === 'computed').map((e) => `${e.id} ${e.label}: ${e.value}`);
+    const base = { ...it, unverified: NARRATIVE_UNVERIFIED, sources };
+    const rej = (note: string, quantities = 0): CheckedSentence => ({ ...base, status: 'rejected', note, checked: { ids: known.length, quantities } });
+    const unmodeled = it.text.match(UNMODELED_IN_TEXT);
+    if (unmodeled) return rej(`「${unmodeled[0]}」はこの世界のシミュレーションで計算していない（疫病・災害は未実装、技術は中世まで）。計算値の出来事として語れない`);
     if (!it.evidence.length) {
-      return hasNumber
-        ? { ...it, status: 'rejected' as const, note: '数値・年を書いた文に根拠 ID がない（物語でも計算値の主張は根拠が要る）' }
-        : { ...it, status: 'story' as const, note: affNote };
+      return nums
+        ? rej('数値・年を書いた文に根拠 ID がない（物語でも計算値の主張は根拠が要る）')
+        : { ...base, status: 'story', note: affNote, checked: { ids: 0, quantities: 0 } };
     }
     const missing = it.evidence.filter((id) => !byId.has(id));
-    if (missing.length) return { ...it, status: 'rejected' as const, note: `存在しない根拠 ID: ${missing.join(', ')}` };
+    if (missing.length) return rej(`存在しない根拠 ID: ${missing.join(', ')}`);
     const cited = it.evidence.map((id) => byId.get(id)!);
     const out = cited.filter((e) => scopeMatches(ctx, e));
-    if (out.length) return { ...it, status: 'rejected' as const, note: `対象範囲・時点の合わない根拠: ${out.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}` };
+    if (out.length) return rej(`対象範囲・時点の合わない根拠: ${out.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}`);
     // 解釈は計算値の根拠にならない: 数量の照合は解釈以外の根拠だけで行う
     const grounds = cited.filter((e) => e.nature !== 'inference');
     const bad = unsupportedQuantities(it.text, grounds);
     if (bad.length) {
-      return { ...it, status: 'rejected' as const, note: `引用した計算値・モデルの根拠に見当たらない数値: ${bad.join(', ')}${grounds.length < cited.length ? '（解釈の根拠は数値の根拠にしない）' : ''}` };
+      return rej(`引用した計算値・モデルの根拠に見当たらない数値: ${bad.join(', ')}${grounds.length < cited.length ? '（解釈の根拠は数値の根拠にしない）' : ''}`, nums - bad.length);
     }
-    return { ...it, status: 'ok' as const, note: affNote };
+    return { ...base, status: 'ok', note: affNote, checked: { ids: cited.length, quantities: nums } };
   });
 }
 

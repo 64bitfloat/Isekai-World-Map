@@ -44,8 +44,13 @@ export interface Phonology {
   contact: DemonContact | null;
   /** 接触の主体の種族ごとの対応規則（merged = 共通語で合流した。false なら魔族の側の発音の違いだけ） */
   rules: { species: SpeciesId; from: string; to: string; how: string; merged: boolean; approx?: boolean }[];
-  /** 親の言語から受け継いだ合流 */
+  /** 親の言語から受け継いだ合流（表示用の文字列） */
   inherited?: string[];
+  /**
+   * 祖先の言語で起きた合流をすべて受け継いだ一覧（ループ 6 の P2-12: 孫の世代以降にも伝える）。
+   * 親の受け継いだ合流（inheritedMerges）と、親自身の接触で起きた合流（rules の merged）の和
+   */
+  inheritedMerges?: { from: string; to: string }[];
   /** 共通語が第六感の言語（マナの揺らぎで意図を伝える。架空） */
   manaSense: boolean;
   /** 親の言語から変わった音（獲得 +、脱落 −） */
@@ -188,6 +193,13 @@ export function applyContact(ph: Phonology, dc: DemonContact): Phonology {
   return { ...ph, consonants: cons, vowels: vow, contact: dc, rules, manaSense: dc.register === 'manaSense', changes, reasons };
 }
 
+/** 言語が子孫に伝える合流: 祖先から受け継いだ合流と、この言語の接触で起きた合流（同じ音は先に起きた方） */
+export function mergesOf(ph: Phonology): { from: string; to: string }[] {
+  const out: { from: string; to: string }[] = [...(ph.inheritedMerges ?? [])];
+  for (const r of ph.rules) if (r.merged && !out.some((x) => x.from === r.from)) out.push({ from: r.from, to: r.to });
+  return out;
+}
+
 export function phonologyOf(h: History, culture: number): Phonology {
   let cc = cache.get(h);
   if (!cc || cc.v !== demonSettingsVersion) { cc = { v: demonSettingsVersion, m: new Map() }; cache.set(h, cc); }
@@ -201,7 +213,7 @@ export function phonologyOf(h: History, culture: number): Phonology {
   else if (model) {
     // 分化した言語: 姉妹言語のモデルの目録を当てる。親との差は、現実の姉妹言語の差をモデルにしたもの（隔たりの年数から計算した変化ではない）
     const par = phonologyOf(h, c.parent);
-    const inheritedRules = par.rules.filter((x) => x.merged);
+    const inheritedRules = mergesOf(par);
     const inherited = inheritedRules.map((x) => `${x.from}→${x.to}`);
     // 親の言語で起きた合流は受け継ぐ（子孫の言語は親の音変化を引き継ぐ）
     const mapMerged = (inv: string[]) => {
@@ -218,13 +230,14 @@ export function phonologyOf(h: History, culture: number): Phonology {
       reasons: [
         claim('computed', 'earth', `${h.cultures[c.parent].name}から ${years} 年の隔たりで分化`),
         claim('model', 'earth', `音は姉妹言語のモデル（${model.real}）の目録の概略。親の言語との差: ${changes.length ? changes.join(' ') : 'なし'}（現実の姉妹言語の差を当てたもので、隔たりの年数から計算した変化ではない）`),
-        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
+        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉（とその祖先の言葉）で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
       ],
-      inherited,
+      inherited, inheritedMerges: inheritedRules,
     };
   } else {
     const par = phonologyOf(h, c.parent);
-    const inherited = par.rules.filter((x) => x.merged).map((x) => `${x.from}→${x.to}`);
+    const inheritedRules = mergesOf(par);
+    const inherited = inheritedRules.map((x) => `${x.from}→${x.to}`);
     const r = new Rng(`${seedOf(h)}|lang-change|${culture}`);
     const years = Math.max(0, c.founded - h.cultures[c.parent].founded);
     // 音変化の数: 千年あたり 2〜3 音（地球の語族で観察される変化の速さの概数）
@@ -255,9 +268,9 @@ export function phonologyOf(h: History, culture: number): Phonology {
       reasons: [
         claim('computed', 'earth', `${h.cultures[c.parent].name}から ${years} 年の隔たりで分化`),
         claim('model', 'earth', `音変化は千年あたり 2〜3 音（脱落はまれな音ほど起きやすい）: ${changes.length ? changes.join(' ') : '変化なし'}`),
-        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
+        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉（とその祖先の言葉）で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
       ],
-      inherited,
+      inherited, inheritedMerges: inheritedRules,
     };
   }
   ph = applyContact(ph, demonContactAt(h, c.origin));

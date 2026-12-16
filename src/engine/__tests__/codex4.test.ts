@@ -120,7 +120,13 @@ describe('2. 主張の 2 軸と根拠 ID', () => {
       for (const c of [...chain, ...facts]) {
         expect(ids.has(c.ref!.id)).toBe(false);
         ids.add(c.ref!.id);
-        expect(c.ref!.year).toBe(e.year);
+      }
+      for (const c of chain) expect(c.ref!.year).toBe(e.year);
+      // 計算値の時点は観測年（ループ 6: 最盛期の値などは記録年より前）。記録年は出来事の年
+      for (const f of facts) {
+        expect(f.ref!.year).toBe(f.fact.year ?? e.year);
+        expect(f.ref!.year).toBeLessThanOrEqual(e.year);
+        expect(f.fact.recordedYear).toBe(e.year);
       }
     }
     // 架空の対象（マナ・魔石・魔物）の計算値は、性質 = 計算値・対象 = 架空

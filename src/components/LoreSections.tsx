@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useWorldStore } from '../store/useWorldStore';
 import type { History } from '../engine/history';
-import { languageDetail, languageRows, religionDetail, religionRows } from '../engine/overview';
+import { BELIEVERS_NOTE, SPEAKERS_NOTE, languageDetail, languageRows, religionDetail, religionRows } from '../engine/overview';
 import { buildGazetteer } from '../engine/gazetteer';
 import { capitalInfo, ruinsAt } from '../engine/capitals';
 import { personsOf, personsOfPolity, ROLE_NAME } from '../engine/persons';
@@ -24,12 +24,21 @@ export function CapitalSection({ h, polity, year }: { h: History; polity: number
     <div>
       <SectionTitle>首都 {info.name}</SectionTitle>
       <p className="text-[10px] text-slate-400">{info.etymology}</p>
-      <p className={`mt-0.5 text-[10px] ${info.verdict === 'strong' ? 'text-emerald-300' : 'text-amber-300'}`}>
-        検証: {info.verdict === 'strong' ? '人口・交易・位置のいずれかで国内上位（首都として妥当）' : '国内上位の条件を満たさない（建国の地の慣性。解釈を参照）'}
+      <p className={`mt-0.5 text-[10px] ${info.verdict === 'meets' ? 'text-emerald-300' : info.verdict === 'fails' ? 'text-amber-300' : 'text-slate-400'}`}>
+        モデル上の評価（独自の基準・妥当性の検証ではない）:{' '}
+        {info.verdict === 'trivial' ? '3 州以下の国なので評価しない（人口の順位だけで必ず満たすため）' : info.verdict === 'meets' ? `基準を満たす（${info.criterion.met.join('・')}）` : '基準をどれも満たさない（解釈を参照）'}
+      </p>
+      <p className="text-[10px] text-slate-500">
+        {info.criterion.rule}
+        {info.criterion.notComputed.length ? `。評価に使っていない項目: ${info.criterion.notComputed.join('・')}` : ''}
       </p>
       <div className="mt-1 space-y-0.5">{info.facts.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
       <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
-        <summary className="cursor-pointer text-[10px] text-sky-300">なぜここが首都か（モデルの規則・解釈{info.moves.length ? `・遷都 ${info.moves.length} 回` : ''}）</summary>
+        <summary className="cursor-pointer text-[10px] text-sky-300">実際の首都の選び方（モデルの規則）</summary>
+        <div className="mt-0.5 space-y-0.5">{info.rule.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
+      </details>
+      <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
+        <summary className="cursor-pointer text-[10px] text-sky-300">立地の解釈{info.moves.length ? `・遷都 ${info.moves.length} 回（記録の前後と推定した理由）` : ''}</summary>
         <div className="mt-0.5 space-y-0.5">{info.chain.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
         <ClaimLegend />
       </details>
@@ -43,7 +52,7 @@ export function RuinSection({ h, polity, year }: { h: History; polity: number; y
   if (!ruin) return null;
   return (
     <details className="rounded-lg bg-slate-950/60 px-2 py-1">
-      <summary className="cursor-pointer text-[11px] text-sky-300">遺跡 {ruin.name}（{ruin.fell} 年に滅んだ都{ruin.reused.length ? `・後に ${ruin.reused.length} 国が都にした` : ''}）</summary>
+      <summary className="cursor-pointer text-[11px] text-sky-300">遺跡 {ruin.province >= 0 ? ruin.name : '（場所は不明）'}（{ruin.fell} 年に滅んだ国の最後の首都{ruin.reused.length ? `・同じ州が後に ${ruin.reused.length} 国の首都になった` : ''}）</summary>
       <div className="mt-1 space-y-0.5">{ruin.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
     </details>
   );
@@ -80,6 +89,7 @@ export function LanguageTab() {
   return (
     <div className="space-y-3">
       <p className="text-[11px] text-slate-400">{year} 年の言語 {rows.length}。言語名は架空で、響き・音韻・地名要素は現実の言語（モデル）に倣います。選ぶと詳細が開きます。</p>
+      <p className="text-[10px] text-slate-500">右の数は話者（概算）。{SPEAKERS_NOTE}</p>
       <div className="space-y-0.5">
         {rows.map((r) => (
           <button key={r.culture} type="button" onClick={() => setSel(sel === r.culture ? null : r.culture)} className={`${ROW} ${sel === r.culture ? 'bg-amber-900/70' : ''}`}>
@@ -106,7 +116,7 @@ function LanguageDetailView({ h, culture, year }: { h: History; culture: number;
       <h3 className="text-sm font-bold text-slate-100">{d.name}</h3>
       {d.model && <p className="text-slate-300" title={d.model.notes}>{modelSummary(d.model)}</p>}
       <p className="text-slate-400">語族（世界の中の名前）: {d.familyName} ・ 系譜: {d.lineage.map((c) => languageName(h, c)).join(' → ')}</p>
-      {d.row && <p className="text-slate-400">話者 {fmtPop(d.row.speakers)}・{d.row.provinces} 区画（{year} 年）</p>}
+      {d.row && <p className="text-slate-400">話者（概算） {fmtPop(d.row.speakers)}・{d.row.provinces} 区画（{year} 年。州の全人口を代表の民族に割り当てた合計）</p>}
       <p className="text-slate-400">
         音韻: 子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}
         {ph.contact ? ` ・ ${CONTACT_LABEL[ph.contact.mode]}${ph.contact.register !== 'none' ? `（共通の言葉は${REGISTER_LABEL[ph.contact.register]}）` : ''}` : ' ・ 接触言語ではない'}
@@ -167,6 +177,7 @@ export function ReligionTab() {
   return (
     <div className="space-y-3">
       <p className="text-[11px] text-slate-400">{year} 年の宗教 {rows.length}（祖霊・精霊信仰の土地を除く）。選ぶと詳細が開きます。</p>
+      <p className="text-[10px] text-slate-500">右の数は信者（概算）。{BELIEVERS_NOTE}</p>
       <div className="space-y-0.5">
         {rows.map((r) => (
           <button key={r.religion} type="button" onClick={() => setSel(sel === r.religion ? null : r.religion)} className={`${ROW} ${sel === r.religion ? 'bg-amber-900/70' : ''}`}>
@@ -179,7 +190,7 @@ export function ReligionTab() {
       {d && sel !== null && (
         <section className="space-y-1 rounded-lg border border-slate-800 bg-slate-950/60 p-2 text-[11px]">
           <h3 className="text-sm font-bold text-slate-100">{history.religions[sel].name}</h3>
-          <p className="text-slate-400">{history.religions[sel].founded} 年成立{d.row ? ` ・ 信者 ${fmtPop(d.row.believers)}・${d.row.provinces} 区画` : ' ・ この年の信者はいない'}</p>
+          <p className="text-slate-400">{history.religions[sel].founded} 年成立{d.row ? ` ・ 信者（概算） ${fmtPop(d.row.believers)}・${d.row.provinces} 区画` : ' ・ この年に代表の宗教とする州はない'}</p>
           {d.doctrine.map((c, k) => <ClaimLine key={k} claims={[c]} />)}
           {prophet && <p className="text-amber-200">開祖: {prophet.name}（出来事から生やした架空の代表者）</p>}
           <details className="rounded bg-slate-900/70 px-1.5 py-0.5">

@@ -60,7 +60,7 @@ interface WorldState {
   resolveCard: (keys: string[]) => void;
   /** 同じ大陸で、year 年から歴史をやり直す（0 なら最初から） */
   restartHistory: (year: number) => void;
-  /** 歴史用シード（'' = 世界のシード。従来と同じ歴史）。次に歴史を始めるときに使う */
+  /** 歴史用シード（'' = 世界のシード。導入前と同じ乱数の系列）。次に歴史を始めるときに使う */
   historySeed: string;
   setHistorySeed: (seed: string) => void;
   /** 同じ大陸で、この歴史用シードを使って歴史を最初からやり直す（これまでの選択は消える） */

@@ -5,7 +5,7 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
@@ -337,22 +337,44 @@ function Chat({ ctx }: { ctx: PointContext }) {
   );
 }
 
-/** 物語（年代記の語り直し）: 文ごとに根拠 ID と検査の結果を示す。根拠の合わない文は取り消し線で残す */
+/** 物語（年代記の語り直し）: 文ごとに引用の照合結果を示す。照合したのは ID・対象範囲・認識できた数値だけで、出来事・因果は未検証と明示する */
 function NarrativeView({ items }: { items: CheckedSentence[] }) {
   const rejected = items.filter((x) => x.status === 'rejected').length;
+  const ok = items.filter((x) => x.status === 'ok').length;
+  const story = items.filter((x) => x.status === 'story').length;
   return (
     <div className="space-y-0.5 rounded border border-amber-900/60 bg-amber-950/20 px-2 py-1">
-      <p className="text-[10px] text-amber-300">物語（文ごとに根拠を検査。数値・年の文は計算値の根拠が要り、解釈は数値の根拠にしない{rejected ? `・不採用 ${rejected} 文` : ''}）</p>
+      <p className="text-[10px] text-amber-300">
+        物語（文ごとに引用の照合: ID の実在・対象範囲と時点・認識できた数値だけ。<span className="font-semibold">出来事・因果・所属は未検証</span>
+        。引用を照合 {ok} 文・根拠なしの語り {story} 文{rejected ? `・不採用 ${rejected} 文` : ''}）
+      </p>
       <p className="leading-relaxed">
         {items.map((x, k) => (
-          <span key={k} title={x.note ?? undefined} className={x.status === 'rejected' ? 'text-rose-300 line-through' : x.status === 'story' ? 'text-slate-300' : 'text-slate-100'}>
+          <span key={k} className={x.status === 'rejected' ? 'text-rose-300 line-through' : x.status === 'story' ? 'text-slate-300' : 'text-slate-100'}>
             {x.text}
             {x.evidence.length > 0 && <sup className="ml-0.5 font-mono text-[9px] text-sky-400">{x.evidence.join(',')}</sup>}
             {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] text-rose-400">不採用</sup>}
+            {x.status === 'story' && <sup className="ml-0.5 text-[9px] text-slate-500">根拠なし</sup>}
             {x.note && x.status !== 'rejected' && <sup className="ml-0.5 text-[9px] text-amber-400">注</sup>}{' '}
           </span>
         ))}
       </p>
+      <details className="text-[10px] text-slate-400">
+        <summary className="cursor-pointer text-sky-300">文ごとの照合の範囲と、引用した記録</summary>
+        <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+          {items.map((x, k) => (
+            <li key={k}>
+              <span className={x.status === 'rejected' ? 'text-rose-300' : 'text-slate-300'}>
+                {x.status === 'ok' ? `引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '根拠を引かない語り（計算値の主張ではない）' : '不採用'}
+              </span>
+              {x.note && <span className="text-amber-300"> ・ {x.note}</span>}
+              <span className="text-slate-500"> ・ {x.unverified}</span>
+              {x.sources.length > 0 && <div className="pl-1 text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</div>}
+            </li>
+          ))}
+        </ol>
+        <p className="mt-0.5 text-slate-500">{NARRATIVE_SCOPE_NOTE}</p>
+      </details>
     </div>
   );
 }
@@ -395,13 +417,24 @@ function ProposalCard({ p, ctx, done, onAdopt }: { p: CheckedProposal; ctx: Poin
       {p.excluded?.length ? <div className="mt-0.5 text-slate-500">項目に関係しないので検査から除いた引用: {p.excluded.join(', ')}</div> : null}
       {!p.rejected && p.affiliation?.status === 'verified' && (
         <div className="mt-0.5 text-emerald-300">
-          所属（照合済み）: {p.affiliation.text.join(' / ')}
+          構造化した所属 {p.affiliation.text.length} 件を照合済み（その年・その対象だけ）: {p.affiliation.text.join(' / ')}
         </div>
       )}
       {!p.rejected && p.affiliation?.status === 'unverified' && (
         <div className="mt-0.5 text-amber-300">
           所属は未照合（自動では保証していない）: {p.affiliation.text.join(' ')}
           {p.affiliation.evidence.length ? <> 所属の根拠: <EvidenceChips ids={p.affiliation.evidence} ctx={ctx} /></> : null}
+        </div>
+      )}
+      {!p.rejected && p.affiliation && (
+        <div className="mt-0.5 text-amber-300">
+          説明の文の所属・期間は未照合: {p.affiliation.freeText.note}
+          {p.affiliation.freeText.unmatched.length > 0 && (
+            <ul className="list-disc pl-4">
+              {p.affiliation.freeText.unmatched.map((u, k) => <li key={k}>{u}</li>)}
+            </ul>
+          )}
+          {p.affiliation.status === 'verified' && p.affiliation.evidence.length ? <> 所属の根拠: <EvidenceChips ids={p.affiliation.evidence} ctx={ctx} /></> : null}
         </div>
       )}
       {!p.rejected && <div className="mt-0.5 text-[10px] text-slate-500">{CHECK_SCOPE_NOTE}</div>}

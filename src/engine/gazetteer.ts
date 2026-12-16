@@ -11,6 +11,7 @@ import { applyElement, modelById, modelWord, placeElement, type ModelLanguage, t
 import { DEPOSIT_THRESHOLD } from './resources';
 import { circulationBand, traceUpwind } from './explain';
 import { Rng } from './random';
+import { MinHeap } from './hydrology';
 import { getGrid } from './sphere';
 
 export type FeatureKind = 'ocean' | 'sea' | 'range' | 'river' | 'lake' | 'desert' | 'wilds' | 'city';
@@ -56,12 +57,12 @@ const cache = new WeakMap<History, { n: number; gz: Gazetteer }>();
 
 type Word =
   | 'white' | 'high' | 'great' | 'red' | 'black' | 'blue' | 'long' | 'deep' | 'salt' | 'mana' | 'holy'
-  | 'north' | 'south' | 'east' | 'west' | 'old'
+  | 'north' | 'south' | 'east' | 'west' | 'old' | 'new'
   | 'peak' | 'water' | 'lake' | 'sand' | 'sea' | 'forest' | 'town' | 'port' | 'fort' | 'spring' | 'ford';
 
 const GLOSS: Record<Word, string> = {
   white: '白い', high: '高い', great: '大いなる', red: '赤い', black: '黒い', blue: '青い', long: '長い', deep: '深い',
-  salt: '塩の', mana: '魔の', holy: '聖なる', north: '北の', south: '南の', east: '東の', west: '西の', old: '古い',
+  salt: '塩の', mana: '魔の', holy: '聖なる', north: '北の', south: '南の', east: '東の', west: '西の', old: '古い', new: '新しい',
   peak: '峰', water: '水', lake: '鏡（湖）', sand: '砂', sea: '海', forest: '森', town: '里', port: '港', fort: '砦',
   spring: '泉', ford: '渡し',
 };
@@ -76,13 +77,22 @@ const SENSE_OF: Partial<Record<Word, PlaceSense>> = {
 };
 
 type CitySite = 'spring' | 'port' | 'fort' | 'ford' | 'town';
-const CITY_SITE_NOTE: Record<CitySite, string> = {
-  spring: 'マナの泉のほとりに開けた巡礼の町',
-  port: '海に面した港町',
-  fort: '魔物の侵入に備えた城塞の町',
-  ford: '大河の渡し場に開けた町（交通の結節点）',
-  town: '農耕地の中心の町',
+/**
+ * 立地の条件（計算値: 州の性質と閾値）・地名要素の選び方（モデル）・町の用途の解釈を分ける（ループ 6 の P1-9）。
+ * 町の存在・用途（巡礼・城塞・渡し場など）は計算していない
+ */
+const CITY_SITE_CHAIN: Record<CitySite, (w: World, p: Province) => string[]> = {
+  spring: (_w, p) => [`計算値: 州の聖地度 ${p.sanctuary.toFixed(2)}（> 0.5。マナの泉）`, 'モデル: 聖地の州には地名要素『泉』を選ぶ', '解釈: 泉のほとりの巡礼の町と考えることもできる（町の用途・巡礼は計算していない）'],
+  port: () => ['計算値: 州は海に面する（聖地度 ≤ 0.5）', 'モデル: 海に面する州には地名要素『港』を選ぶ', '解釈: 港町と考えることもできる（港・海運は計算していない）'],
+  fort: (_w, p) => [`計算値: 州の城塞の適性 ${p.fortress.toFixed(2)}（> 0.4。内陸で聖地でない）`, 'モデル: 城塞の適性の高い州には地名要素『砦』を選ぶ', '解釈: 魔物や外敵に備えた城塞の町と考えることもできる（砦の建設は計算していない）'],
+  ford: (w, p) => [`計算値: 州の中心の河川流量 ${(w.hydrology.flux[p.center] / Math.max(1e-9, w.hydrology.riverThreshold)).toFixed(2)}（河川の基準の 0.5 倍以上）`, 'モデル: 川の流れる州には地名要素『渡し』を選ぶ', '解釈: 渡し場の町と考えることもできる（渡し・交通は計算していない）'],
+  town: () => ['計算値: 聖地・海・城塞・河川の条件のどれにも当たらない州', 'モデル: ほかの州には地名要素『町』を選ぶ', '解釈: 農耕地の中心の町と考えることもできる（町の用途は計算していない）'],
 };
+/**
+ * 名付けの広がる速さ [km/年]（仮置き。地形・海の名前は、最初に住んだ民族がこの速さで「知る」範囲に入った時点で、その言葉で決まる）。
+ * 名付けた時点（州の文化が初めて記録された年 + 距離 / 速さ）が今の年以下の地形だけを名付け、決まった名前は後の記録で変わらない
+ */
+export const NAMING_SPEED_KM_PER_YEAR = 3;
 
 /** 都市の立地（地名要素の意味を選ぶ）: 聖地の泉 > 港 > 城塞 > 渡し > 町 */
 export function citySite(world: World, p: Province): CitySite {
@@ -91,10 +101,15 @@ export function citySite(world: World, p: Province): CitySite {
 
 /** 州 → 最初に住んだ民族（州の文化が初めて記録されたスナップショットの値。-1 = まだいない）。基層地名の言語 */
 export function firstCultures(h: History): Int16Array {
+  return firstCultureRecords(h).culture;
+}
+/** 州 → 最初に住んだ民族と、それが初めて記録された年（記録がなければ -1 / NaN） */
+export function firstCultureRecords(h: History): { culture: Int16Array; year: Float64Array } {
   const P = h.map.provinces.length;
   const first = new Int16Array(P).fill(-1);
-  for (const s of h.snapshots) for (let i = 0; i < P; i++) if (first[i] < 0 && s.culture[i] >= 0) first[i] = s.culture[i];
-  return first;
+  const year = new Float64Array(P).fill(NaN);
+  for (const s of h.snapshots) for (let i = 0; i < P; i++) if (first[i] < 0 && s.culture[i] >= 0) { first[i] = s.culture[i]; year[i] = s.year; }
+  return { culture: first, year };
 }
 
 export function buildGazetteer(h: History): Gazetteer {
@@ -152,23 +167,35 @@ export function buildGazetteer(h: History): Gazetteer {
   };
 
   // ---- 最初に住んだ民族: 州の文化が初めて記録された時点のもの（基層地名の言語）
-  const firstCulture = firstCultures(h);
-  // セル → 最寄りの「最初の民族が記録された陸の州」の民族（陸から海へ幅優先で伝える。外洋にも届く）
+  const { culture: firstCulture, year: firstYear } = firstCultureRecords(h);
+  const nowYear = h.snapshots[h.snapshots.length - 1]?.year ?? 0;
+  // セル → 名付けた民族（ループ 6 の P1-9: 履歴が進んでも既存の地名が変わらないように、名付けた時点を持つ）。
+  // 名付けた時点 = 最初の民族が記録された年 + 距離 / 名付けの速さ。最も早く届いた民族の言葉で名付ける（同時なら近い方・番号の小さい方）。
+  // 後から記録された州の民族は、記録より前に届いていない地形にしか届かないので、今の年までに名付けた地形の名前は変わらない
   const nearCulture = new Int16Array(N).fill(-1);
+  const nameTime = new Float64Array(N).fill(Infinity);
   {
-    const q: number[] = [];
-    for (let i = 0; i < N; i++) if (cp[i] >= 0 && firstCulture[cp[i]] >= 0) { nearCulture[i] = firstCulture[cp[i]]; q.push(i); }
-    for (let k = 0; k < q.length; k++) {
-      const c = q[k];
+    const cellKmN = (Math.PI * 6371) / g.H;
+    const heap = new MinHeap();
+    for (let i = 0; i < N; i++) {
+      const pr = cp[i];
+      if (pr >= 0 && firstCulture[pr] >= 0) { nameTime[i] = firstYear[pr]; nearCulture[i] = firstCulture[pr]; heap.push(nameTime[i], i); }
+    }
+    while (heap.size) {
+      const c = heap.pop();
+      const t = nameTime[c];
       const n = g.neighbors8(c, nb);
       for (let m = 0; m < n; m++) {
         const j = nb[m];
-        if (nearCulture[j] < 0) { nearCulture[j] = nearCulture[c]; q.push(j); }
+        const tj = t + cellKmN / NAMING_SPEED_KM_PER_YEAR;
+        if (tj < nameTime[j] - 1e-9 || (Math.abs(tj - nameTime[j]) <= 1e-9 && nearCulture[c] < nearCulture[j])) {
+          nameTime[j] = tj; nearCulture[j] = nearCulture[c]; heap.push(tj, j);
+        }
       }
     }
   }
-  /** セル c の近くの陸の州の、最初の民族 */
-  const cultureNear = (c: number): number => nearCulture[c];
+  /** セル c を名付けた民族（今の年までにどの民族の言葉も届いていなければ -2 = まだ名付けていない。その地形は地誌に載せない） */
+  const cultureNear = (c: number): number => (nameTime[c] <= nowYear ? nearCulture[c] : -2);
 
   /** 連結成分（8 近傍） */
   const components = (mask: Uint8Array, minSize: number): number[][] => {
@@ -225,7 +252,8 @@ export function buildGazetteer(h: History): Gazetteer {
     return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'east' : 'west') : dy > 0 ? 'south' : 'north';
   };
 
-  const add = (f: Omit<Feature, 'id'>) => features.push({ ...f, id: features.length });
+  // まだ名付けていない地形（culture -2）は載せない
+  const add = (f: Omit<Feature, 'id'>) => { if (f.culture !== -2) features.push({ ...f, id: features.length }); };
 
   // ---- 山脈
   {
@@ -461,12 +489,14 @@ export function buildGazetteer(h: History): Gazetteer {
     }
   }
 
-  // ---- 都市（州都）: 最初に住んだ民族の言葉（基層）で、立地を表す地名要素を添える。同じ名前は作らない
+  // ---- 都市（州都）: 最初に住んだ民族の言葉（基層）で、立地を表す地名要素を添える。同じ名前は作らない。
+  // 履歴が進んでも既存の都市名が変わらないように、名付けた順（最初の民族が記録された年 → 州の番号）に作り、
+  // 重なりは先に名付けた都市とだけ比べる（地形の名前は接尾語「川・海・山脈…」があり、都市名と重ならない）
   {
-    const used = new Set(features.map((f) => f.name));
-    for (const p of P) {
+    const used = new Set<string>();
+    const order = P.filter((p) => firstCulture[p.id] >= 0).sort((a, b) => firstYear[a.id] - firstYear[b.id] || a.id - b.id);
+    for (const p of order) {
       const cul = firstCulture[p.id];
-      if (cul < 0) continue;
       const m = modelOf(cul);
       const rng = new Rng(`${seed}::city::${p.id}`);
       const site = citySite(world, p);
@@ -477,17 +507,19 @@ export function buildGazetteer(h: History): Gazetteer {
         name = el ? applyElement(root, el.form) : root + word(cul, site);
         if (!used.has(name)) break;
       }
-      // 12 回試して重なるなら、『新しい』に当たる語（古い言葉の語）を前に付けて区別する
-      if (used.has(name)) name = word(cul, 'old') + name;
-      for (let k = 2; used.has(name); k++) name = `${name}${word(cul, k % 2 ? 'east' : 'west')}`;
+      // 12 回試して重なるなら、『新しい』の語を前に付けて区別し、なお重なれば『東の』『西の』を後ろに足す（語源にも書く）
+      const added: Word[] = [];
+      if (used.has(name)) { name = word(cul, 'new') + name; added.push('new'); }
+      for (let k = 2; used.has(name); k++) { const w: Word = k % 2 ? 'east' : 'west'; name = `${name}${word(cul, w)}`; added.push(w); }
       used.add(name);
+      const extra = added.length ? `（同名の先の町と区別するため${added.map((w) => `『${GLOSS[w]}』`).join('＋')}を添えた）` : '';
       add({
         kind: 'city', name,
-        etymology: el ? `${langName(cul)}で「${root}」＋地名要素「${el.form.replace('~', '…')}」『${el.gloss}』` : `${langName(cul)}で「${root}」＋『${GLOSS[site]}』`,
+        etymology: (el ? `${langName(cul)}で「${root}」＋地名要素「${el.form.replace('~', '…')}」『${el.gloss}』` : `${langName(cul)}で「${root}」＋『${GLOSS[site]}』`) + extra,
         culture: cul,
         gx: (p.center % W) + 0.5, gy: Math.floor(p.center / W) + 0.5, angle: 0, size: p.capacity, cell: p.center, province: p.id,
         stats: `州の人口収容力 ${(p.capacity * 0.15 / 1e4).toFixed(0)} 万人（前近代）`,
-        chain: [CITY_SITE_NOTE[site], `→ ${h.cultures[cul].name}が最初に住み、その言葉の名が残る（基層地名。後の支配者が変わっても名は残るものとする: モデル）`],
+        chain: [...CITY_SITE_CHAIN[site](world, p), `モデル: ${h.cultures[cul].name}が最初に住み（${firstYear[p.id]} 年の記録）、その言葉の名が残る（基層地名。後の支配者が変わっても名は残るものとする）`],
       });
     }
   }

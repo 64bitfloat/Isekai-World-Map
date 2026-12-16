@@ -30,7 +30,7 @@ import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
 import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
-import { saltFlows } from '../engine/goodsFlow';
+import { drawnEdges, saltFlows } from '../engine/goodsFlow';
 import { politicalCanvas, polityLabels, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
 import { visiblePolities } from '../engine/mapStatus';
 import { polityTiers } from '../engine/mapStatus';
@@ -540,9 +540,8 @@ export function MapCanvas() {
         const k = tw / RENDER_W;
         const maxT = fl.edges[0].tons;
         ctx.lineCap = 'round';
-        for (const e of fl.edges.slice(0, 400)) {
+        for (const e of drawnEdges(fl)) {
           const r = e.tons / maxT;
-          if (r < 0.01) break;
           const [ax, ay] = provincePixel(hist, e.from);
           let [bx, by] = provincePixel(hist, e.to);
           if (bx - ax > RENDER_W / 2) bx -= RENDER_W;

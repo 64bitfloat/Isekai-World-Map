@@ -59,7 +59,7 @@ import { CELL_NOTE, term } from './terms';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
 import { BTN, BTN_ACCENT, BTN_PRIMARY, SectionTitle } from './ui';
-import { personsOf, ROLE_NAME } from '../engine/persons';
+import { personsOf } from '../engine/persons';
 import { modelSummary } from '../engine/languageModels';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
@@ -107,7 +107,7 @@ export function Facts({ facts }: { facts: Fact[] }) {
     <table className="mt-0.5 w-full text-[10px] leading-snug">
       <tbody>
         {facts.map((f, k) => (
-          <tr key={k} className="align-top" title={f.id ? `根拠 ID ${f.id}${f.target ? `・対象 ${f.target}` : ''}${f.year != null ? `・${f.year}年` : ''}${f.formula ? `・式 ${f.formula}` : ''}` : undefined}>
+          <tr key={k} className="align-top" title={f.id ? `根拠 ID ${f.id}${f.target ? `・対象 ${f.target}` : ''}${f.year != null ? `・${f.recordedYear != null && f.recordedYear !== f.year ? `観測 ${f.year}年（記録 ${f.recordedYear}年）` : `${f.year}年`}` : ''}${f.formula ? `・式 ${f.formula}` : ''}` : undefined}>
             <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
             <td className="pr-1 text-slate-400">{term(f.label)}</td>
             <td className="whitespace-nowrap pr-1 text-right font-mono text-slate-200">{fmtVal(f)}</td>
@@ -156,10 +156,14 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       )}
       {(() => {
         const idx = h.events.indexOf(e);
-        const person = idx >= 0 ? personsOf(h).find((x) => x.event === idx) : undefined;
-        return person ? (
-          <div className="mt-1 text-[10px] text-amber-200" title={person.reasons.map((c) => c.text).join('\n')}>
-            人物: {person.name}（{ROLE_NAME[person.role]}・出来事から生やした架空の代表者）
+        const people = idx >= 0 ? personsOf(h).filter((x) => x.event === idx) : [];
+        return people.length ? (
+          <div className="mt-1 space-y-0.5 text-[10px] text-amber-200">
+            {people.map((person) => (
+              <div key={person.id} title={person.reasons.map((c) => c.text).join('\n')}>
+                人物: {person.name}（{person.title}・出来事から生やした架空の代表者）
+              </div>
+            ))}
           </div>
         ) : null;
       })()}
@@ -218,7 +222,7 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
     <div className="space-y-2">
       <h4 className="text-xs font-semibold text-slate-300">民族と信仰</h4>
       <div className="text-[11px] text-slate-300">
-        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ 国教: <span className="text-violet-300">{rName(sr)}</span>
+        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ <span title="首都の州の代表の宗教（国教の代理。制度としての国教は計算していない）">国教（首都州の宗教）</span>: <span className="text-violet-300">{rName(sr)}</span>
         {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
       </div>
       <div className="text-[11px] text-slate-400">

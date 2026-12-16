@@ -131,7 +131,7 @@ export class HistorySession {
   private awaitingResult: ChoiceRecord | null = null;
   private tierCache: { year: number; tiers: Map<number, PolityTier> } | null = null;
 
-  /** 歴史用シード（null = 世界のシード。従来と同じ歴史） */
+  /** 歴史用シード（null = 世界のシード。導入前と同じ乱数の系列） */
   readonly historySeed: string | null;
 
   constructor(world: World, phase1: Phase1Spec, policy: Policy = DEFAULT_POLICY, historySeed: string | null = null) {

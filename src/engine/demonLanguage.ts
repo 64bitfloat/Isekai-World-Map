@@ -6,7 +6,7 @@
 // モデル（地球の知見）:
 //  - 音素目録は、地球の言語でよく使われる音（出現頻度の高い音）から、その種族が出せない音を除き、代わりの音を加えたもの
 //  - 語族的な流動: 種族の生息地のまとまり（州のつながり）ごとに言語が分かれ、源郷（最大のまとまり）から遠いほど
-//    多くの音が変わる（千 km あたり約 1 音。地球の方言連続体の概数を当てた仮置き）。変わっても、出せない音は獲得しない
+//    多くの音が変わる（千 km あたり約 1 音。距離とともに差が増えるという方言連続体の傾向だけを借りた仮置きで、速さの数値に地球の知見の根拠はない）。変わっても、出せない音は獲得しない
 //  - 単語・文法は作らない。地名は「語根 + 種族の住まいを表す語」で作る
 //  - 声で話せない種族（声帯も共鳴腔もない形態）は声の言語を持たず、マナの濃い土地では第六感の言語で話す。地名は人が意味を訳して呼ぶ
 // 話者の分布は demons.ts の接触の代理値（生息密度と攻撃性）から。魔族の人口や移住の歴史は計算していない。
@@ -137,7 +137,7 @@ export function demonLanguages(h: History): DemonLanguage[] {
       const id = `${sp}:${k}`;
       const r = k === 0 ? r0 : new Rng(`${seed}|demonlang|${id}`);
       const d = k === 0 ? 0 : Math.min(...grp.map((i) => Math.min(...groups[0].map((j) => km(i, j)))));
-      // 分化: 源郷から千 km あたり約 1 音（上限 5）。出せない音は獲得しない
+      // 分化: 源郷から千 km あたり約 1 音（根拠のない仮置きの速さ。上限 5）。出せない音は獲得しない
       const nChange = k === 0 ? 0 : Math.min(5, Math.round(d / 1000 + r.next()));
       const cons = [...inv.consonants];
       const changes: string[] = [];
@@ -156,7 +156,10 @@ export function demonLanguages(h: History): DemonLanguage[] {
       }
       const vows = inv.vowels.length ? inv.vowels : ['a'];
       const mana = grp.reduce((a, i) => a + demonContactAt(h, i).mana, 0) / grp.length;
-      const name = `${word(r, cons, vows, 2)}語`;
+      // 声の言語がない種族（発声できない）には音節の名前を付けない: 人が意味で呼ぶ名前にする（ループ 6 の P2-13）
+      const name = def.voiced
+        ? `${word(r, cons, vows, 2)}語`
+        : `${speciesName(sp)}の${mana >= MANA_SENSE_INDEX ? '第六感の言葉' : '身振りと合図'}${k === 0 ? '' : `（第 ${k + 1} のまとまり）`}（声の名前はなく、人が意味で呼ぶ）`;
       const dwelling = word(new Rng(`${seed}|demonlang|${id}|dwelling`), cons, vows, 2);
       const examples = def.voiced
         ? Array.from({ length: 3 }, () => `${word(r, cons, vows, r.int(1, 2))}${dwelling}`)
@@ -168,7 +171,7 @@ export function demonLanguages(h: History): DemonLanguage[] {
           : claim('premise', 'fictional', '声帯も声の共鳴腔もないので声の言語はない。マナの濃い土地では第六感の言語で、薄い土地では身振りと合図で通じ合う'),
         claim('computed', 'fictional', `話される州 ${grp.length}（共住・魔族主体の州で、${speciesName(sp)}が魔族の 15% 以上を占める州のつながり）。平均マナ指数 ${mana.toFixed(2)}`),
         ...(k === 0 ? [claim('model', 'fictional', '最大のまとまりを源郷の言語とする（移住の歴史は計算していない: 仮置き）')]
-          : [claim('computed', 'fictional', `源郷のまとまりから約 ${Math.round(d / 100) * 100} km`), claim('model', 'earth', `源郷から千 km あたり約 1 音が変わる（地球の方言連続体の概数を当てた仮置き。上限 5）: ${changes.join(' ') || '変化なし'}。出せない音は獲得しない`)]),
+          : [claim('computed', 'fictional', `源郷のまとまりから約 ${Math.round(d / 100) * 100} km`), claim('model', 'earth', `源郷から千 km あたり約 1 音が変わる（仮置き: 離れるほど差が増えるという方言連続体の傾向だけを借りたもので、千 km あたり 1 音という速さに地球の知見の根拠はない。上限 5）: ${changes.join(' ') || '変化なし'}。出せない音は獲得しない`)]),
       ];
       out.push({
         id, species: sp, name, parent: k === 0 ? null : protoId, voiced: def.voiced, manaSense: mana >= MANA_SENSE_INDEX,

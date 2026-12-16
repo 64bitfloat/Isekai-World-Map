@@ -6,6 +6,13 @@ import { CONTACT_LABEL } from './demons';
 import { modelFamilyById } from './languageModels';
 import { claim, type Claim } from './claims';
 
+/** 話者数の意味（ループ 6 の P1-8）: 州ごとの代表の民族に、その州の全人口を割り当てた合計（概算） */
+export const SPEAKERS_NOTE = '話者数は概算: 各州の代表の民族（1 州に 1 つ）に、その州の全人口を割り当てた合計。州内の少数派・二言語話者は計算していない';
+/** 信者数の意味: 州ごとの代表の宗教に、その州の全人口を割り当てた合計（概算） */
+export const BELIEVERS_NOTE = '信者数は概算: 各州の代表の宗教（1 州に 1 つ）に、その州の全人口を割り当てた合計。州内の少数派・無信仰は計算していない';
+/** 「国教」の意味: エンジンは首都の州の宗教を国の宗教として扱う（制度としての国教は計算していない） */
+export const STATE_RELIGION_NOTE = '「首都州の宗教」はエンジンが国の宗教（国教の代理）として扱うもの: 首都の州の代表の宗教。国が制度として定めた国教・改宗の命令は計算していない';
+
 export interface LanguageRow {
   culture: number;
   name: string;
@@ -13,6 +20,7 @@ export interface LanguageRow {
   /** モデル言語の名前（「モデル: ○○」の ○○） */
   model: string | null;
   modelFamily: string | null;
+  /** 話者（概算: 州の代表の民族に州の全人口を割り当てた合計。SPEAKERS_NOTE） */
   speakers: number;
   provinces: number;
   /** 接触言語か（魔族と交易・共住し、共通の言葉を持つ） */
@@ -69,9 +77,10 @@ export interface ReligionRow {
   kind: ReligionKind;
   kindName: string;
   founded: number;
+  /** 信者（概算: 州の代表の宗教に州の全人口を割り当てた合計。BELIEVERS_NOTE） */
   believers: number;
   provinces: number;
-  /** 国教にしている国（首都の宗教） */
+  /** 首都の州の宗教がこの宗教である国（国教の代理。STATE_RELIGION_NOTE） */
   stateOf: number[];
 }
 
@@ -136,6 +145,9 @@ export function religionDetail(h: History, religion: number, year: number): Reli
   if (nb.length) relations.push(claim('computed', 'earth', `境で接する宗教（接する州の境の数）: ${nb.map(([o, k]) => `${h.religions[o].name} ${k}`).join('・')}`, ref('borders')));
   if (r.militant != null && r.militant <= year) relations.push(claim('computed', 'fictional', `${r.militant} 年から聖戦を説く（異教徒の国への戦争の動機になる）`, ref('militant')));
   else relations.push(claim('computed', 'earth', '聖戦は説いていない', ref('militant')));
-  if (row && row.stateOf.length) relations.push(claim('computed', 'earth', `国教とする国: ${row.stateOf.map((id) => h.polities[id].name).join('・')}`, ref('state')));
+  if (row && row.stateOf.length) {
+    relations.push(claim('computed', 'earth', `首都の州の宗教がこの宗教である国（国教の代理）: ${row.stateOf.map((id) => h.polities[id].name).join('・')}`, ref('state')));
+    relations.push(claim('model', 'earth', STATE_RELIGION_NOTE));
+  }
   return { row, doctrine, origin: r.chain, relations };
 }

@@ -603,6 +603,13 @@ export function displayedAggregateRows(rows: readonly { suitability: number; are
  *   |再計算 − 完全精度| ≤ 0.0005 + (最大の適性 − 最小の適性) × 0.5 × 州の数 / 表示の面積の合計
  * （重みの変化の総和 ≤ 2 × Σ|面積の誤差| / 面積の合計、適性の中央からの差 ≤ 幅 / 2 による）
  */
+/** 上限の表示: 有効数字 digits 桁で安全側（切り上げ）に丸める（ループ 6: 表示した上限が実際の上限より小さく見えないように） */
+export function ceilSig(v: number, digits = 2): number {
+  if (!(v > 0) || !Number.isFinite(v)) return v;
+  const e = Math.floor(Math.log10(v)) - (digits - 1);
+  const m = 10 ** e;
+  return Number((Math.ceil(v / m - 1e-9) * m).toPrecision(digits));
+}
 export function aggregateRoundingCheck(rows: readonly { suitability: number; areaKm2: number }[]): { fromDisplayed: number; bound: number } {
   const shown = displayedAggregateRows(rows);
   const fromDisplayed = aggregateSuitability(shown);

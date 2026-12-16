@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Dices, Hourglass, Pause, Play, RotateCcw, Square, Undo2 } from 'lucide-react';
 import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
-import { GOODS_FLOW_NOTE } from '../engine/goodsFlow';
+import { drawnEdges, goodsFlowLegend, saltFlows } from '../engine/goodsFlow';
 import { BLANK_INFO, blankCounts, MAP_FILTER_NAME, polityTiers, TIER_NAME, CONFLICT_WINDOW, type BlankKind, type MapFilter, type PolityTier } from '../engine/mapStatus';
 import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
@@ -152,13 +152,13 @@ function WorldBar() {
   );
 }
 
-/** 歴史用シードの入力（フェーズ 1: 次に始める歴史に使う。空なら世界のシード = 従来と同じ歴史） */
+/** 歴史用シードの入力（フェーズ 1: 次に始める歴史に使う。空なら世界のシード = 導入前と同じ乱数の系列） */
 function HistorySeedInput() {
   const historySeed = useWorldStore((s) => s.historySeed);
   const setHistorySeed = useWorldStore((s) => s.setHistorySeed);
   const busy = useWorldStore((s) => s.busy);
   return (
-    <span className="flex items-center gap-1" title="歴史用シード: 大陸は同じまま、歴史の乱数だけを変える。空なら世界のシードと同じ（従来どおりの歴史）。続きから再開するときは保存したシードを使う">
+    <span className="flex items-center gap-1" title="歴史用シード: 大陸は同じまま、歴史の乱数だけを変える。空なら世界のシードを使う（歴史用シード導入前と同じ乱数の系列。版 10・11・12 で 2 世界の出来事・領有・人口・首都が一致することを確認済み。国名などの名前は版 11 の言語モデルで変わった）。続きから再開するときは保存したシードを使う">
       <label className="text-[11px] text-slate-400" htmlFor="history-seed">歴史シード</label>
       <input
         id="history-seed"
@@ -452,6 +452,9 @@ function BarExtras({ viewYear }: { viewYear: number }) {
   const showGoods = useWorldStore((s) => s.showGoods);
   const setShowGoods = useWorldStore((s) => s.setShowGoods);
   const mode = useWorldStore((s) => s.politicalMode);
+  const hist = useWorldStore((s) => s.history);
+  // 塩の流れの凡例（常に表示。title に頼らない）: 描き方（計算値か推定か）と、描いた区間が一部だけであること
+  const flow = showGoods && hist ? saltFlows(hist, viewYear) : null;
   const setMode = useWorldStore((s) => s.setPoliticalMode);
   const filter = useWorldStore((s) => s.mapFilter);
   const setFilter = useWorldStore((s) => s.setMapFilter);
@@ -474,7 +477,7 @@ function BarExtras({ viewYear }: { viewYear: number }) {
           <input type="checkbox" checked={showTrade} onChange={(e) => setShowTrade(e.target.checked)} className="accent-amber-600" />
           交易路
         </label>
-        <label className="flex items-center gap-1 text-slate-300" title={GOODS_FLOW_NOTE}>
+        <label className="flex items-center gap-1 text-slate-300">
           <input type="checkbox" checked={showGoods} onChange={(e) => setShowGoods(e.target.checked)} className="accent-amber-600" />
           塩の流れ
         </label>
@@ -499,6 +502,11 @@ function BarExtras({ viewYear }: { viewYear: number }) {
           </>
         )}
       </div>
+      {showGoods && (
+        <p className="text-[10px] leading-snug text-slate-400">
+          {flow ? <>凡例（{flow.year} 年の交易網）: {goodsFlowLegend(flow, drawnEdges(flow).length)}。{flow.note}</> : '塩の流れ: この年の交易網の記録がない'}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-slate-400">やり直す（同じ大陸）</span>
         <button type="button" disabled={!!busy || !!autoRun} className={BTN} onClick={() => window.confirm(`表示中の ${viewYear} 年から歴史をやり直しますか？ ${viewYear} 年以降の選択は消え、それより前の選択は残ります。`) && restart(viewYear)}>

@@ -41,6 +41,8 @@ export interface SaltBalance {
   days: Float32Array;
   /** その産地からの経路（産地 → … → この州） */
   route: Map<number, number[]>;
+  /** 産地ごとの輸送（産地 from → 州 to の量と経路）。受け取った量の内訳（産地別の実輸送量） */
+  shipments: { from: number; to: number; tons: number; path: number[] }[];
 }
 
 /** 州ごとの塩の生産能力 [t/年]（人口に依らない地理的な上限） */
@@ -86,6 +88,7 @@ export function balanceSalt(
   const source = new Int32Array(n).fill(-1);
   const days = new Float32Array(n);
   const route = new Map<number, number[]>();
+  const shipments: SaltBalance['shipments'] = [];
   const surplus = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     prod[i] = Math.min(capacity[i], pop[i] * SALT_LABOR);
@@ -145,17 +148,19 @@ export function balanceSalt(
         imported[i] += q;
         exported[s] += q;
         moved += q;
+        const path: number[] = [];
+        for (let c = i; c >= 0; c = prev[c]) path.push(c);
+        path.reverse();
+        shipments.push({ from: s, to: i, tons: q, path });
         if (q > best[i]) {
           best[i] = q;
           source[i] = s;
           days[i] = dist[i];
-          const path: number[] = [];
-          for (let c = i; c >= 0; c = prev[c]) path.push(c);
-          route.set(i, path.reverse());
+          route.set(i, path);
         }
       }
       if (moved <= 0) break;
     }
   }
-  return { prod, demand, imported, exported, deficit, source, days, route };
+  return { prod, demand, imported, exported, deficit, source, days, route, shipments };
 }

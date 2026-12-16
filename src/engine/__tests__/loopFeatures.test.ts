@@ -81,8 +81,8 @@ describe('1. 歴史用シード', () => {
     expect(HistorySession.restore(w, parseSave(JSON.parse(JSON.stringify(save)))!).effectiveSeed).toBe(String(w.params.seed));
   });
 
-  it('歴史の結果が変わる変更なのでエンジンの版を上げた（乱数の引く順番は変えていない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(11);
+  it('歴史の結果が変わる変更なのでエンジンの版を上げた（乱数の引く順番は変えていない。ループ 6 で年代記の記録の形を変えたので 12）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBe(12);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });
@@ -262,7 +262,8 @@ describe('4. 首都', () => {
       expect(c.facts.every((x) => x.nature === 'computed' && !!x.ref)).toBe(true);
       // 交易・港・灌漑・地形の理由は解釈（首都の選び方には使っていない）。計算値として断定しない
       for (const x of c.chain) if (/交易路の結節点|水運|灌漑農耕の余剰|守りやすい地形が都/.test(x.text)) expect(x.nature).toBe('inference');
-      expect(['strong', 'inertia']).toContain(c.verdict);
+      // モデル上の評価（独自の基準。ループ 6 で strong / inertia から改名）
+      expect(['meets', 'fails', 'trivial']).toContain(c.verdict);
     }
   });
 
@@ -317,7 +318,8 @@ describe('5e. 遺跡', () => {
       expect(p.fell).not.toBeNull();
       expect(p.fell!).toBeLessThanOrEqual(Y);
       for (const u of r.reused) {
-        expect(u.year).toBeGreaterThan(p.fell!);
+        // 滅亡と同じ年の記録も含める（ループ 6 の P0-6）
+        expect(u.year).toBeGreaterThanOrEqual(p.fell!);
         expect(snapshotAt(h, u.year).capital[u.polity]).toBe(r.province);
       }
       expect(r.reasons[0].nature).toBe('computed');

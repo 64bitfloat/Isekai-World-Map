@@ -131,6 +131,7 @@ export function auditClaimQuantities(c: Pick<Claim, 'text' | 'deps' | 'quantitie
   }
   const loose = numbersIn(rest);
   if (loose.length) out.push(`根拠に結んでいない数値: ${loose.join(', ')}`);
+  out.push(...auditTimeAnnotations(c, byId));
   if (names) {
     const named = namedPolitiesAt(c.text, names.polities, names.nameOf, names.mask);
     for (const x of qs) {
@@ -141,6 +142,28 @@ export function auditClaimQuantities(c: Pick<Claim, 'text' | 'deps' | 'quantitie
       }
     }
   }
+  return out;
+}
+
+/**
+ * 時点の注記の監査（ループ 6: ループ 5 の P0-3）: 文中で数量の直後に「（<年の数量> 年）」と時点を書いたなら、
+ * その数量の時点（観測年）が注記の年と同じか。最盛期の値に出来事の年（記録年）を付けたまま、文だけ過去の年を書く食い違いを検出する。
+ * また、計算値の観測年が記録年より後なら問題とする（記録した時点より後の値は使えない）
+ */
+export function auditTimeAnnotations(c: Pick<Claim, 'text' | 'quantities'>, byId: Map<string, Fact>): string[] {
+  const out: string[] = [];
+  const qs = [...(c.quantities ?? [])].sort((a, b) => a.at - b.at);
+  qs.forEach((x, k) => {
+    const f = byId.get(x.factId);
+    if (f?.recordedYear !== undefined && f.year !== undefined && f.year > f.recordedYear) out.push(`数量 ${x.display} の観測年 ${f.year} が記録年 ${f.recordedYear} より後`);
+    const next = qs[k + 1];
+    if (!next) return;
+    const gap = c.text.slice(x.at + x.display.length, next.at);
+    if (!/^\s*（\s*$/.test(gap) || !/^\s*年\s*）/.test(c.text.slice(next.at + next.display.length))) return;
+    const yf = byId.get(next.factId);
+    if (!yf || yf.unit !== '年') return;
+    if (x.year !== yf.value) out.push(`数量 ${x.display} の時点（${x.year} 年）が、文の注記の年（${yf.value} 年）と違う（観測年と記録年の取り違え）`);
+  });
   return out;
 }
 
@@ -272,4 +295,44 @@ export function formatInventory(rows: readonly InventoryRow[], limit = 3): strin
     lines.push(`| ${r.status} | ${r.kind} | ${r.year} | ${r.nature} | ${r.text.replace(/\|/g, '｜')} | ${r.numbers.join(', ')} | ${r.deps.join('<br>')} | ${r.targets.join(' ')} | ${qs} | ${r.problems.join(' / ')} |`);
   }
   return lines.join('\n');
+}
+
+// ------------------------------------------------------------------ 条件の根拠の棚卸し（ループ 6: ループ 5 の P0-2）
+/** 段の依存に結ばれていない判定の条件の計算値（1 件 = 1 行） */
+export interface UncoveredCondition {
+  event: number;
+  kind: string;
+  year: number;
+  factId: string;
+  label: string;
+  test: string;
+}
+/**
+ * 満たした判定の条件（met = true の計算値 = 比較して満たした条件）のうち、どの計算値・モデルの段の依存にも入っていないもの。
+ * 文の条件が根拠をたどれない（数量監査が 0 件でも検出できない）欠落を探す。
+ * 戦争の動機の根拠（evidence）は、連鎖に出す動機（主な動機と副次の動機）の計算値を対象にする
+ */
+export function uncoveredConditions(h: History): UncoveredCondition[] {
+  const out: UncoveredCondition[] = [];
+  h.events.forEach((e, index) => {
+    if (!e.claims || e.claims.length !== e.chain.length) return;
+    const used = new Set(e.claims.filter((c) => c.nature !== 'inference').flatMap((c) => c.deps ?? []));
+    for (const f of [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)]) {
+      // 満たした条件（met = true）だけを対象にする。満たさなかった条件（false）は、採らなかった分岐の参考値で文が主張しないことが多い
+      // 満たしていても文が使わなかった分岐の参考値（branchUnused）は除く（生成側が明示したものだけ）
+      if (f.met !== true || f.branchUnused || !f.id || used.has(f.id)) continue;
+      out.push({ event: index, kind: e.kind, year: e.year, factId: f.id, label: f.label, test: f.test ?? '' });
+    }
+  });
+  return out;
+}
+/** 条件の根拠の棚卸しの件数（出来事の種類 → ラベル（数を N に）→ 件数） */
+export function uncoveredSummary(rows: readonly UncoveredCondition[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const r of rows) {
+    const m = (out[r.kind] ??= {});
+    const label = r.label.replace(/[\d.]+/g, 'N');
+    m[label] = (m[label] ?? 0) + 1;
+  }
+  return out;
 }

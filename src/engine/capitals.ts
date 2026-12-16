@@ -15,7 +15,10 @@ export interface CapitalMove {
   year: number;
   from: number;
   to: number;
-  /** lost = 旧首都を奪われた / reseat = 国の分割・分立で拠点が変わった */
+  /**
+   * 記録の前後から推定した遷都の理由（10 年ごとの記録の比較で、その間の経過は記録していない）:
+   * lost = 記録の年に旧首都が他国の領土か無主だった（旧首都を失ったと推定）/ reseat = 旧首都は国内に残る（分割・分立で拠点が変わったと推定）
+   */
   cause: 'lost' | 'reseat';
   takenBy: number | null;
   reasons: Claim[];
@@ -31,12 +34,21 @@ export interface CapitalInfo {
   since: number;
   /** 建国（成立）の州のままか */
   founding: boolean;
+  /** 国内の順位（centrality が 0 なら計算していない: 61 州以上の国） */
   ranks: { population: number; trade: number; centrality: number; of: number };
-  /** 首都の妥当性の検証: 人口・交易・位置のいずれかで国内上位なら strong、どれも上位でなければ inertia（建国の地の慣性） */
-  verdict: 'strong' | 'inertia';
+  /**
+   * モデル上の評価（独自の基準。首都の妥当性の独立した検証ではない）:
+   * meets = 人口か交易（交易量 > 0 のときだけ）の国内 3 位以内、または中心への近さが上位 3 分の 1 /
+   * fails = どれも満たさない / trivial = 3 州以下の国（人口の順位だけで必ず満たすので評価しない）
+   */
+  verdict: 'meets' | 'fails' | 'trivial';
+  /** 評価の基準と、そのうち満たした項目・計算していない項目（表示用の文） */
+  criterion: { rule: string; met: string[]; notComputed: string[] };
   /** 計算値（立地の性質・国内の順位・首都になった経緯） */
   facts: Claim[];
-  /** モデルの規則と解釈（なぜここが首都か） */
+  /** 実際の首都の選び方（エンジンのモデルの規則） */
+  rule: Claim[];
+  /** 解釈（交易・水運などの立地の理由。首都の選び方には使っていない） */
   chain: Claim[];
   moves: CapitalMove[];
   /** 遺跡の上に建つ首都なら、その遺跡 */
@@ -44,12 +56,15 @@ export interface CapitalInfo {
 }
 
 export interface Ruin {
+  /** 最後の首都の州（記録から取れなければ -1 = 不明） */
   province: number;
   name: string;
+  /** 最後の首都を読んだ記録の年（不明なら null） */
+  lastSeen: number | null;
   /** 滅んだ国 */
   polity: number;
   fell: number;
-  /** 後の国が首都として再利用した年と国 */
+  /** 同じ州が後に別の国の首都として記録された年（10 年ごとの記録の年。滅亡と同じ年の記録を含む）と国 */
   reused: { polity: number; year: number }[];
   reasons: Claim[];
 }
@@ -86,16 +101,22 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
       const rest: number[] = [];
       for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === polity) rest.push(i);
       const popRank = 1 + rest.filter((i) => s.population[i] > s.population[c]).length;
-      const reasons: Claim[] = lost
-        ? [
-            claim('computed', 'earth', `${y} 年、旧首都${oldN}は${owner >= 0 ? `${h.polities[owner].name}の` : '国の'}領土になっていた（首都を失った）`, ref),
-            claim('computed', 'earth', `新しい首都${newN}は、その年の国内 ${rest.length} 州のうち人口 ${popRank} 位`, ref),
-            claim('model', 'earth', 'モデルの規則: 首都を奪われた国は、残る州で人口の最も多い州へ首都を移す（遷都の時点の人口で選ぶ。この表示は 10 年ごとの記録なので、順位がずれることがある）'),
-          ]
-        : [
-            claim('computed', 'earth', `${y} 年、首都が${oldN}から${newN}へ変わった（旧首都は国内に残る）`, ref),
-            claim('model', 'earth', 'モデルの規則: 国が地域ごとに割れた（内戦・中央崩壊）とき、元の国は残る地域の拠点を首都にする'),
-          ];
+      const prevY = y - HISTORY_STEP;
+      const reasons: Claim[] = [
+        claim('computed', 'earth', `${prevY} 年の記録の首都は${oldN}、${y} 年の記録の首都は${newN}`, ref),
+        ...(lost
+          ? [
+              claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は${owner >= 0 ? `${h.polities[owner].name}の領土` : 'どの国の領土でもない（無主）'}`, ref),
+              claim('computed', 'earth', `新しい首都${newN}は、${y} 年の記録の国内 ${rest.length} 州のうち人口 ${popRank} 位`, ref),
+              claim('inference', 'earth', `→ 記録の前後から、旧首都を失ったための遷都と推定する（${prevY}〜${y} 年の間の経過は記録していないので、失った経緯・時期は特定できない）`),
+              claim('model', 'earth', 'モデルの規則: 首都を奪われた国は、残る州で人口の最も多い州へ首都を移す（遷都の時点の人口で選ぶ。この表示は 10 年ごとの記録なので、順位がずれることがある）'),
+            ]
+          : [
+              claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は国内に残る`, ref),
+              claim('inference', 'earth', `→ 記録の前後から、国の分割・分立（内戦・中央崩壊）で拠点が変わったと推定する（${prevY}〜${y} 年の間の経過は記録していない）`),
+              claim('model', 'earth', 'モデルの規則: 国が地域ごとに割れた（内戦・中央崩壊）とき、元の国は残る地域の拠点を首都にする'),
+            ]),
+      ];
       moves.push({ year: y, from: prev, to: c, cause: lost ? 'lost' : 'reseat', takenBy: lost && owner >= 0 ? owner : null, reasons });
       since = y;
     }
@@ -104,34 +125,52 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
   return { since, moves };
 }
 
-/** 滅んだ国の首都の遺跡（year までに滅んだ国。最後の首都） */
+/**
+ * 滅んだ国の首都の遺跡（year までに滅んだ国。最後の首都）。
+ * 記録から確かめられるのは「州」の一致まで: 「同じ州が後に首都となった」を記録の年つきの計算値にし、
+ * 建物の残存・同じ地点への建設・遺跡の再利用はモデル・解釈に分ける（ループ 6 の P0-6）。最後の首都が記録から取れなければ不明とする
+ */
 export function ruinsAt(h: History, year: number): Ruin[] {
   const out: Ruin[] = [];
   for (const p of h.polities) {
     if (p.fell === null || p.fell > year) continue;
     // 最後の首都: 滅亡の直前の記録で首都だった州
     let cap = -1;
+    let seen: number | null = null;
     for (let y = Math.floor(p.fell / HISTORY_STEP) * HISTORY_STEP; y >= Math.max(0, p.founded - HISTORY_STEP); y -= HISTORY_STEP) {
       const s = snapshotAt(h, y);
-      if (p.id < s.capital.length && s.capital[p.id] >= 0) { cap = s.capital[p.id]; break; }
+      if (s.year !== y) continue;
+      if (p.id < s.capital.length && s.capital[p.id] >= 0) { cap = s.capital[p.id]; seen = y; break; }
     }
-    if (cap < 0) cap = p.originProvince;
+    const ref = { id: `ruin:${p.id}`, target: cap >= 0 ? `polity:${p.id},province:${cap}` : `polity:${p.id}`, year: p.fell };
+    if (cap < 0) {
+      // 記録の首都がない（成立と滅亡が同じ記録の間など）: 建国の地で代用せず、不明と表示する
+      out.push({ province: -1, name: '不明', lastSeen: null, polity: p.id, fell: p.fell, reused: [], reasons: [
+        claim('computed', 'earth', `${p.name}は ${p.fell} 年に滅んだ。最後の首都は記録（10 年ごと）から取れない（不明）`, ref),
+        claim('model', 'earth', 'モデル: 滅んだ国の最後の首都を遺跡とする。最後の首都が不明なので、遺跡の場所も不明'),
+      ] });
+      continue;
+    }
     const reused: Ruin['reused'] = [];
-    const seen = new Set<number>();
-    for (let y = Math.ceil((p.fell + 1) / HISTORY_STEP) * HISTORY_STEP; y <= year; y += HISTORY_STEP) {
+    const used = new Set<number>();
+    // 滅亡と同じ年の記録から探す（同じ年に別の国の首都になった場合も拾う）
+    for (let y = Math.ceil(p.fell / HISTORY_STEP) * HISTORY_STEP; y <= year; y += HISTORY_STEP) {
       const s = snapshotAt(h, y);
-      for (let id = 0; id < s.capital.length; id++) if (id !== p.id && s.capital[id] === cap && !seen.has(id)) { seen.add(id); reused.push({ polity: id, year: y }); }
+      if (s.year !== y) break;
+      for (let id = 0; id < s.capital.length; id++) if (id !== p.id && s.capital[id] === cap && !used.has(id)) { used.add(id); reused.push({ polity: id, year: y }); }
     }
     const nm = provinceName(h, cap);
-    const ref = { id: `ruin:${p.id}`, target: `polity:${p.id},province:${cap}`, year: p.fell };
     const reasons: Claim[] = [
-      claim('computed', 'earth', `${p.name}は ${p.fell} 年に滅んだ。最後の首都は${nm.name}`, ref),
-      claim('model', 'earth', 'モデル: 滅んだ国の最後の首都を遺跡とする（城壁・建物がどれだけ残ったかは計算していない）'),
+      claim('computed', 'earth', `${p.name}は ${p.fell} 年に滅んだ。最後の首都は${nm.name}（州 #${cap}。${seen} 年の記録）`, ref),
+      claim('model', 'earth', 'モデル: 滅んだ国の最後の首都の州を遺跡の州とする（城壁・建物が残ったか、どこにあったかは計算していない）'),
       claim('model', 'earth', `地名は最初に住んだ民族の言葉のまま残る（基層地名）: ${nm.etymology}`),
-      ...reused.map((r) => claim('computed', 'earth', `${r.year} 年、${h.polities[r.polity].name}の首都になった（遺跡の上に新しい都が建つ）`, { id: `ruin:${p.id}/reuse:${r.polity}`, target: `polity:${r.polity},province:${cap}`, year: r.year })),
-      ...(reused.length ? [claim('inference', 'earth', '前の都の城壁・道・人の集まりを引き継げる場所なので再び都になったと考えられる（再利用の利点は計算していない: 解釈）')] : []),
+      ...reused.map((r) => claim('computed', 'earth', `${r.year} 年の記録で、同じ州（州 #${cap}）が${h.polities[r.polity].name}の首都（州単位の一致。首都になった正確な年はこの記録以前の 10 年のうち）`, { id: `ruin:${p.id}/reuse:${r.polity}`, target: `polity:${r.polity},province:${cap}`, year: r.year })),
+      ...(reused.length ? [
+        claim('model', 'earth', '州の一致は、同じ地点に都を建てた・遺跡の建物を再利用したことを意味しない（都の地点・建物の残存は計算していない）'),
+        claim('inference', 'earth', '前の都の城壁・道・人の集まりを引き継げる州なので再び都になったと考えることもできる（再利用は計算していない: 解釈）'),
+      ] : []),
     ];
-    out.push({ province: cap, name: nm.name, polity: p.id, fell: p.fell, reused, reasons });
+    out.push({ province: cap, name: nm.name, lastSeen: seen, polity: p.id, fell: p.fell, reused, reasons });
   }
   return out;
 }
@@ -179,22 +218,46 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
   if (p.fortress >= 0.4) site.push(`守りやすい地形（城塞の適性 ${p.fortress.toFixed(2)}）`);
   if (p.sanctuary > 0.5) site.push(`マナの泉の聖地（聖地の度合い ${p.sanctuary.toFixed(2)}）`);
   if (site.length) facts.push(claim('computed', 'earth', `立地: ${site.join('・')}`, ref('features')));
-  const chain: Claim[] = [
+  // 実際の首都の選び方（エンジンのモデルの規則）。順位・評価の基準・解釈とは別に示す
+  const rule: Claim[] = [
     claim('model', 'earth', founding
-      ? `モデルの規則: 国は成立した州（${pol.parent >= 0 ? '独立・分立の核の州' : '国家形成の人口に最初に達した州'}）を首都にし、奪われない限り移さない`
-      : 'モデルの規則: 首都を奪われた国は、残る州で人口の最も多い州へ移す（ほかの理由の遷都は計算していない）'),
+      ? `モデルの規則（実際の選び方）: 国は成立した州（${pol.parent >= 0 ? '独立・分立の核の州' : '国家形成の人口に最初に達した州'}）を首都にし、奪われない限り移さない`
+      : 'モデルの規則（実際の選び方）: 首都を奪われた国は、残る州で人口の最も多い州へ移す。分立のときは元の国が残る地域の拠点を首都にする（ほかの理由の遷都は計算していない）'),
+    claim('model', 'earth', '交易・水運・灌漑・地形は、首都の選び方に使っていない（下の解釈は結果の説明で、選んだ理由ではない）'),
   ];
+  const chain: Claim[] = [];
   const top = (r: number) => r > 0 && r <= Math.max(1, Math.ceil(n / 10));
   if (top(ranks.trade) && (traffic[cap] ?? 0) > 0.05) chain.push(claim('inference', 'earth', '交易路の結節点にあり、通行税と市が都の富を支えたと考えられる（解釈。首都の選び方には交易を使っていない）'));
   if (p.riverMouth || p.coastal) chain.push(claim('inference', 'earth', '港・河口の水運で物資と兵を集めやすいと考えられる（解釈）'));
   if (irrigated && top(ranks.population)) chain.push(claim('inference', 'earth', '灌漑農耕の余剰が人口を養い、国家の中心になったと考えられる（解釈）'));
   if (p.fortress >= 0.4) chain.push(claim('inference', 'earth', '守りやすい地形が都を外敵から守ったと考えられる（解釈。戦争の防衛力には州の地形を使っている）'));
-  const strong = ranks.population <= 3 || ranks.trade <= 3 || (ranks.centrality > 0 && ranks.centrality <= Math.max(1, Math.ceil(n / 3)));
-  if (!strong) {
-    chain.push(claim('inference', 'earth', `首都は人口・交易・位置のどれでも国内上位でない。${founding ? '建国の地' : '遷都先'}にとどまっているのは、モデルが首都を奪われたとき以外の遷都を計算していないため（現実なら遷都が検討されうる: 推測）`));
+  // モデル上の評価（独自の基準）。交易量が 0 なら交易の順位は使わない（全州 0 で同順位 1 位になるため）。中心の順位は 60 州以下だけ
+  const centralTop = Math.max(1, Math.ceil(n / 3));
+  const tradeOk = (traffic[cap] ?? 0) > 0 && ranks.trade <= 3;
+  const met = [
+    ...(ranks.population <= 3 ? [`人口 ${ranks.population} 位（3 位以内）`] : []),
+    ...(tradeOk ? [`交易 ${ranks.trade} 位（3 位以内）`] : []),
+    ...(ranks.centrality > 0 && ranks.centrality <= centralTop ? [`中心への近さ ${ranks.centrality} 位（上位 ${centralTop} 位以内）`] : []),
+  ];
+  const notComputed = [
+    ...(ranks.centrality === 0 ? ['中心への近さの順位（61 州以上の国は計算していない）'] : []),
+    ...((traffic[cap] ?? 0) > 0 ? [] : ['交易の順位（首都の州の交易量が 0 なので評価に使わない）']),
+  ];
+  const verdict: CapitalInfo['verdict'] = n <= 3 ? 'trivial' : met.length ? 'meets' : 'fails';
+  const criterion = {
+    rule: 'モデル上の評価の基準（独自の基準。首都の妥当性の独立した検証ではない）: 人口か交易の国内 3 位以内、または国土の中心への近さが上位 3 分の 1',
+    met, notComputed,
+  };
+  if (verdict === 'fails') {
+    chain.push(claim('inference', 'earth', `首都は評価の基準（人口・交易・位置）のどれも満たさない。${founding ? '建国の地' : '遷都先'}にとどまっているのは、モデルが首都を奪われたとき以外の遷都を計算していないため（現実なら遷都が検討されうる: 推測）`));
   }
-  moves.forEach((m) => chain.push(...m.reasons.filter((c) => c.nature !== 'model')));
+  const moveNotes = moves.flatMap((m) => m.reasons.filter((c) => c.nature !== 'model'));
+  chain.push(...moveNotes);
   const ruin = ruinsAt(h, year).find((r) => r.province === cap && r.polity !== polity && r.reused.some((u) => u.polity === polity)) ?? null;
-  if (ruin) chain.push(claim('computed', 'earth', `${h.polities[ruin.polity].name}（${ruin.fell} 年に滅亡）の都の遺跡の上に建つ`, { id: `ruin:${ruin.polity}`, target: `polity:${ruin.polity},province:${cap}`, year: ruin.fell }));
-  return { polity, year, province: cap, name: nm.name, etymology: nm.etymology, since, founding, ranks, verdict: strong ? 'strong' : 'inertia', facts, chain, moves, ruin };
+  if (ruin) {
+    const u = ruin.reused.find((x) => x.polity === polity)!;
+    facts.push(claim('computed', 'earth', `首都の州は、${h.polities[ruin.polity].name}（${ruin.fell} 年に滅亡）の最後の首都と同じ州（${u.year} 年の記録で一致。州単位の一致）`, { id: `ruin:${ruin.polity}/reuse:${polity}`, target: `polity:${ruin.polity},polity:${polity},province:${cap}`, year: u.year }));
+    rule.push(claim('model', 'earth', '州が同じでも、前の都の遺跡の上に建つか・建物を再利用したかは計算していない'));
+  }
+  return { polity, year, province: cap, name: nm.name, etymology: nm.etymology, since, founding, ranks, verdict, criterion, facts, rule, chain, moves, ruin };
 }
