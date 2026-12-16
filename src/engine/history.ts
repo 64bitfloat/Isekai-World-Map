@@ -172,6 +172,14 @@ export const KIND_EFFECT: Record<PolityKind, KindEffect> = {
 export const MARCH_MARGIN = { martial: 0.4, fortress: 0.5 };
 /** 魔導国の判定: 魔導適性が、世界の定住地の平均（収容力加重）をこれだけ上回る */
 export const ARCANE_MARGIN = 0.4;
+/**
+ * 商業共和国の判定（交易量は世界最大 = 1）: 河口のない港は交易量がこれを超えるとき。
+ * 内陸では、大河が流れるか湖に面する州（水運がある）で、交易量が INLAND_TRADE を超えるとき（海の輸送より高くつくので、港の倍）
+ */
+export const PORT_TRADE = 0.15;
+export const INLAND_TRADE = 0.3;
+/** 辺境伯領の判定: 遊牧の州と、越えやすい陸の境（障壁がこれ未満）で接する */
+export const NOMAD_FRONTIER_BARRIER = 0.6;
 
 export interface Polity {
   id: number;
@@ -359,7 +367,7 @@ export const SECESSION_P = 0.35;
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
  * 計算の結果が変わる変更をしたら上げる
  */
-export const HISTORY_ENGINE_VERSION = 4;
+export const HISTORY_ENGINE_VERSION = 5;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -707,23 +715,31 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     const nbN = seen.size;
     const holyCity = relOf[i] >= 0 && religions[relOf[i]].origin === i;
-    const port = p.coastal && (p.riverMouth || traffic[i] > 0.15);
+    const port = p.coastal && (p.riverMouth || traffic[i] > PORT_TRADE);
+    // 内陸の水運の結節点（大河が流れるか湖に面する）: 地球ではノヴゴロド・ハンザの内陸都市・北イタリアの都市国家
+    const waterway = irrigated[i] || p.lakeCells.length > 0;
+    const inlandHub = !p.coastal && waterway && traffic[i] > INLAND_TRADE;
+    // 遊牧民との境: 騎馬の略奪に備える定住地（地球では中国の長城の軍鎮・ハンガリーやオーストリアの辺境伯領・コサック）
+    const nomadNb = p.nomadic ? [] : p.links.filter((l) => l.kind !== 'sea' && l.barrier < NOMAD_FRONTIER_BARRIER && P[l.to].nomadic);
+    const frontier = nomadNb.length > 0;
     const cands: KindCandidate[] = [
       { kind: 'horde', label: '遊牧（ハン国）', met: p.nomadic, weight: 4, facts: [fact('遊牧適地（草原・乾燥）', p.nomadic ? 1 : 0, '= 1', p.nomadic)] },
       { kind: 'theocracy', label: '聖地・聖都（教国）', met: p.sanctuary > 0.5 || holyCity, weight: 0.8 + 2 * Math.max(0, p.sanctuary - 0.5) + (holyCity ? 1 : 0), facts: [
         fact('聖地度（マナの泉）', p.sanctuary, '> 0.5', p.sanctuary > 0.5),
         fact('宗教が生まれた州（聖都）', holyCity ? 1 : 0, '= 1', holyCity),
       ] },
-      { kind: 'march', label: '魔物の脅威（辺境伯領）', met: marchExcess > 0, weight: 0.8 + 3 * Math.max(0, marchExcess), facts: [
+      { kind: 'march', label: '魔物の脅威・遊牧民との境（辺境伯領）', met: marchExcess > 0 || frontier, weight: 0.8 + 3 * Math.max(0, marchExcess), facts: [
         fact('尚武', p.martial, `> ${MARCH_MARGIN.martial} + 世界の定住地の平均 ${martialBase.toFixed(2)}`, p.martial > marchMartial),
         fact('要害', p.fortress, `> ${MARCH_MARGIN.fortress} + 世界の定住地の平均 ${fortressBase.toFixed(2)}`, p.fortress > marchFortress),
         fact('魔物の脅威', p.threat),
+        fact('遊牧の州と越えやすい陸の境で接する（尚武・要害がなくても）', nomadNb.length, '≥ 1', frontier, 'か所'),
       ] },
       { kind: 'arcane', label: '魔術（魔導国）', met: arcaneExcess > 0, weight: 0.8 + 3 * Math.max(0, arcaneExcess), facts: [fact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0)] },
-      { kind: 'merchant', label: '港の都市（商業共和国）', met: port, weight: (p.riverMouth ? 0.8 : 0.4) + 2 * traffic[i], facts: [
-        fact('海に面する', p.coastal ? 1 : 0, '= 1', p.coastal),
-        fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, '= 1（なければ交易量 > 0.15）', p.riverMouth),
-        fact('交易量（世界最大 = 1）', traffic[i], '> 0.15（河口がないとき）', traffic[i] > 0.15),
+      { kind: 'merchant', label: '港・水運の結節点（商業共和国）', met: port || inlandHub, weight: (p.riverMouth ? 0.8 : 0.4) + 2 * traffic[i], facts: [
+        fact('海に面する', p.coastal ? 1 : 0, '= 1（内陸なら水運と交易量の条件）', p.coastal),
+        fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, `= 1（なければ交易量 > ${PORT_TRADE}）`, p.riverMouth),
+        fact('交易量（世界最大 = 1）', traffic[i], p.coastal ? `> ${PORT_TRADE}（河口のない港）` : `> ${INLAND_TRADE}（内陸の水運の結節点）`, traffic[i] > (p.coastal ? PORT_TRADE : INLAND_TRADE)),
+        ...(p.coastal ? [] : [fact('大河が流れるか湖に面する（内陸の水運）', waterway ? 1 : 0, '= 1', waterway)]),
       ] },
       { kind: 'irrigation', label: '灌漑（王国）', met: irrigated[i] && arid[i] >= 0.5, weight: 1.2, facts: [
         fact('灌漑可能（大河が流れる）', irrigated[i] ? 1 : 0, '= 1', irrigated[i]),
@@ -1450,11 +1466,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       } else if (chosen.kind === 'theocracy') {
         origin.push('地脈からマナが噴き出す泉（聖地）', '→ 奇跡と治癒を求める巡礼者が集まる', '→ 神殿の祭司団が富と権威を握り、教国が生まれる');
       } else if (chosen.kind === 'march') {
-        origin.push(`魔物の脅威 ${pct(p.threat)}（マナ過多で狂暴化）`, '→ 集落を守る城壁と戦士団が不可欠', '→ 最も強い戦士の家系が支配者になり、尚武の辺境伯領が生まれる');
+        const monsters = Math.max(p.martial - marchMartial, p.fortress - marchFortress) > 0;
+        if (monsters) origin.push(`魔物の脅威 ${pct(p.threat)}（マナ過多で狂暴化）`, '→ 集落を守る城壁と戦士団が不可欠', '→ 最も強い戦士の家系が支配者になり、尚武の辺境伯領が生まれる');
+        else origin.push('遊牧の草原と越えやすい陸の境で接する農耕地', '→ 騎馬の遊牧民の略奪に備える砦と常備の騎兵が要る（と考えられる）', '→ 境の守りを任された軍事貴族が治める辺境伯領が生まれる');
       } else if (chosen.kind === 'arcane') {
         origin.push('マナが濃く、魔石が採れる', '→ 魔術の知識が富と力になる', '→ 魔術師の評議会が治める魔導国が生まれる');
       } else if (chosen.kind === 'merchant') {
-        origin.push(p.riverMouth ? '海に注ぐ大河の河口に面した港' : `交易量の多い港（世界最大の ${pct(traffic[i])}）`, p.riverMouth ? '→ 流域の産物と海の交易が集まる' : '→ 海の交易が集まる', '→ 商人の寡頭制が治める商業共和国が生まれる（政体は重みで選ばれた。王国になる可能性もあった）');
+        origin.push(p.riverMouth ? '海に注ぐ大河の河口に面した港' : p.coastal ? `交易量の多い港（世界最大の ${pct(traffic[i])}）` : `内陸の水運の結節点（大河か湖。交易量は世界最大の ${pct(traffic[i])}）`, p.riverMouth ? '→ 流域の産物と海の交易が集まる' : p.coastal ? '→ 海の交易が集まる' : '→ 川と湖の舟運で集まる産物の積み替えと通行税が、土地からの収入に並ぶ', '→ 商人の寡頭制が治める商業共和国が生まれる（政体は重みで選ばれた。王国になる可能性もあった）');
       } else if (chosen.kind === 'irrigation') {
         origin.push('乾燥地を大河が流れ、灌漑なしでは農耕が難しい', '→ 用水路の建設と配水の管理には強い統制が要る（と考えられる）', `→ 人口 ${fmtPop(pop[i])} を束ねる王権が生まれる`);
       } else {

@@ -48,11 +48,13 @@ describe('§3 政体の閾値（マナの水準に合わせる）と力学係数
       const aBase = capW(h, 'arcane');
       for (const p of h.polities.filter((x) => x.kindCandidates.length > 0)) {
         const chosen = p.kindCandidates.find((c) => c.chosen)!;
-        if (chosen.kind === 'march' && chosen.label === '魔物の脅威（辺境伯領）') {
+        if (chosen.kind === 'march') {
           const fm = chosen.facts.find((x) => x.label === '尚武')!;
           const ff = chosen.facts.find((x) => x.label === '要害')!;
+          const fn = chosen.facts.find((x) => x.label.startsWith('遊牧の州と'))!;
           expect(fm.test).toContain(`> ${MARCH_MARGIN.martial} + 世界の定住地の平均 ${mBase.toFixed(2)}`);
-          expect(fm.met || ff.met).toBe(true);
+          // 魔物の脅威（尚武・要害）か、遊牧民との境
+          expect(fm.met || ff.met || fn.met).toBe(true);
           if (fm.met) expect(fm.value).toBeGreaterThan(MARCH_MARGIN.martial + mBase - 1e-6);
         }
         if (chosen.kind === 'arcane' && chosen.label === '魔術（魔導国）') {
