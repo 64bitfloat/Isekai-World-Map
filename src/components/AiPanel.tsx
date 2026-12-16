@@ -5,7 +5,8 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
+import type { EventRecord } from '../ai/context';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
@@ -97,6 +98,8 @@ interface Entry {
   text: string;
   proposals?: CheckedProposal[];
   narrative?: CheckedSentence[];
+  /** 物語が引用した出来事の構造化した記録（計算済みの歴史） */
+  history?: EventRecord[];
 }
 
 function Chat({ ctx }: { ctx: PointContext }) {
@@ -148,7 +151,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
     try {
       const r = await ask(key, model, ctx, hist, text);
       setHist(r.history);
-      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals, narrative: r.turn.narrative }]);
+      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals, narrative: r.turn.narrative, history: r.turn.history ?? [] }]);
     } catch (err) {
       const e = err instanceof AiError ? err : null;
       setLog((l) => [...l, { role: 'error', kind: e?.kind ?? 'other', text: e ? e.message : 'エラーが発生しました。もう一度お試しください。' }]);
@@ -288,7 +291,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
               ) : (
                 <div key={k} className="space-y-1.5 rounded bg-slate-800/70 px-2 py-1.5 text-[11px] text-slate-200">
                   <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
-                  {m.narrative && m.narrative.length > 0 && <NarrativeView items={m.narrative} />}
+                  {m.narrative && m.narrative.length > 0 && <NarrativeView items={m.narrative} history={m.history ?? []} />}
                   {m.proposals?.map((p, j) => (
                     <ProposalCard key={j} p={p} ctx={ctx} done={adopted.has(`${k}:${j}`)} onAdopt={() => adopt(p, `${k}:${j}`)} />
                   ))}
@@ -337,44 +340,67 @@ function Chat({ ctx }: { ctx: PointContext }) {
   );
 }
 
-/** 物語（年代記の語り直し）: 文ごとに引用の照合結果を示す。照合したのは ID・対象範囲・認識できた数値だけで、出来事・因果は未検証と明示する */
-function NarrativeView({ items }: { items: CheckedSentence[] }) {
+/**
+ * 物語（年代記の語り直し）: 2 つの層に分けて表示する（ループ 7 の P1-4）。
+ *  - 計算済みの歴史: 物語が引用した出来事を、年代記の構造化した記録（年・題・計算値の段）から組み立てる。AI の文は使わない
+ *  - AI の創作: AI の文はすべて創作として別の枠に出す（引用の照合が通っても、出来事・因果は計算済みの歴史ではない）
+ */
+function NarrativeView({ items, history }: { items: CheckedSentence[]; history: EventRecord[] }) {
   const rejected = items.filter((x) => x.status === 'rejected').length;
   const ok = items.filter((x) => x.status === 'ok').length;
   const story = items.filter((x) => x.status === 'story').length;
   return (
-    <div className="space-y-0.5 rounded border border-amber-900/60 bg-amber-950/20 px-2 py-1">
-      <p className="text-[10px] text-amber-300">
-        物語（文ごとに引用の照合: ID の実在・対象範囲と時点・認識できた数値だけ。<span className="font-semibold">出来事・因果・所属は未検証</span>
-        。引用を照合 {ok} 文・根拠なしの語り {story} 文{rejected ? `・不採用 ${rejected} 文` : ''}）
-      </p>
-      <p className="leading-relaxed">
-        {items.map((x, k) => (
-          <span key={k} className={x.status === 'rejected' ? 'text-rose-300 line-through' : x.status === 'story' ? 'text-slate-300' : 'text-slate-100'}>
-            {x.text}
-            {x.evidence.length > 0 && <sup className="ml-0.5 font-mono text-[9px] text-sky-400">{x.evidence.join(',')}</sup>}
-            {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] text-rose-400">不採用</sup>}
-            {x.status === 'story' && <sup className="ml-0.5 text-[9px] text-slate-500">根拠なし</sup>}
-            {x.note && x.status !== 'rejected' && <sup className="ml-0.5 text-[9px] text-amber-400">注</sup>}{' '}
-          </span>
-        ))}
-      </p>
-      <details className="text-[10px] text-slate-400">
-        <summary className="cursor-pointer text-sky-300">文ごとの照合の範囲と、引用した記録</summary>
-        <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+    <div className="space-y-1">
+      <section className="rounded border border-sky-800/70 bg-sky-950/30 px-2 py-1">
+        <p className="text-[10px] font-semibold text-sky-300">計算済みの歴史（年代記の記録から組み立て・{history.length} 件）</p>
+        <p className="text-[10px] text-slate-400">{NARRATIVE_HISTORY_NOTE}</p>
+        {history.length ? (
+          <ol className="mt-0.5 space-y-0.5 text-[11px] text-slate-100">
+            {history.map((r) => (
+              <li key={r.index}>
+                <span className="font-mono text-[10px] text-slate-400">{r.year}年</span> {r.title}
+                <span className="ml-1 font-mono text-[9px] text-slate-500">ev:{r.index}</span>
+                {r.computed.length > 0 && <div className="pl-2 text-[10px] text-slate-300">{r.computed.join(' ')}</div>}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-[10px] text-slate-500">物語は年代記の出来事を引用していない（計算済みの歴史として示せるものはない）</p>
+        )}
+      </section>
+      <section className="rounded border border-dashed border-amber-700/70 bg-amber-950/20 px-2 py-1">
+        <p className="text-[10px] font-semibold text-amber-300">
+          AI の創作（自由文・計算済みの歴史ではない。引用を照合 {ok} 文・根拠なし {story} 文{rejected ? `・不採用 ${rejected} 文` : ''}）
+        </p>
+        <p className="text-[10px] text-amber-200/80">{NARRATIVE_FICTION_NOTE}</p>
+        <p className="mt-0.5 italic leading-relaxed">
           {items.map((x, k) => (
-            <li key={k}>
-              <span className={x.status === 'rejected' ? 'text-rose-300' : 'text-slate-300'}>
-                {x.status === 'ok' ? `引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '根拠を引かない語り（計算値の主張ではない）' : '不採用'}
-              </span>
-              {x.note && <span className="text-amber-300"> ・ {x.note}</span>}
-              <span className="text-slate-500"> ・ {x.unverified}</span>
-              {x.sources.length > 0 && <div className="pl-1 text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</div>}
-            </li>
+            <span key={k} className={x.status === 'rejected' ? 'text-rose-300 line-through' : 'text-amber-100/90'}>
+              {x.text}
+              {x.evidence.length > 0 && <sup className="ml-0.5 font-mono text-[9px] not-italic text-sky-400">{x.evidence.join(',')}</sup>}
+              {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-rose-400">不採用</sup>}
+              {x.status === 'story' && <sup className="ml-0.5 text-[9px] not-italic text-slate-500">根拠なし</sup>}
+              {x.note && x.status !== 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-amber-400">注</sup>}{' '}
+            </span>
           ))}
-        </ol>
-        <p className="mt-0.5 text-slate-500">{NARRATIVE_SCOPE_NOTE}</p>
-      </details>
+        </p>
+        <details className="text-[10px] text-slate-400">
+          <summary className="cursor-pointer py-1 text-sky-300">文ごとの照合の範囲と、引用した記録</summary>
+          <ol className="mt-0.5 list-decimal space-y-0.5 pl-4">
+            {items.map((x, k) => (
+              <li key={k}>
+                <span className={x.status === 'rejected' ? 'text-rose-300' : 'text-slate-300'}>
+                  {x.status === 'ok' ? `創作の文。引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '創作の文。根拠を引かない語り' : '不採用'}
+                </span>
+                {x.note && <span className="text-amber-300"> ・ {x.note}</span>}
+                <span className="text-slate-500"> ・ {x.unverified}</span>
+                {x.sources.length > 0 && <div className="pl-1 text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</div>}
+              </li>
+            ))}
+          </ol>
+          <p className="mt-0.5 text-slate-500">{NARRATIVE_SCOPE_NOTE}</p>
+        </details>
+      </section>
     </div>
   );
 }

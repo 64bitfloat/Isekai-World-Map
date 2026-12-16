@@ -309,7 +309,7 @@ describe('R6 P0-6 遺跡: 「同じ州が後に首都となった」を記録年
     expect(r.province).toBe(-1);
     expect(r.name).toBe('不明');
     expect(r.lastSeen).toBeNull();
-    expect(r.reasons[0].text).toContain('不明');
+    expect(r.reasons.some((c) => c.nature === 'computed' && c.text.includes('不明'))).toBe(true);
   });
 });
 

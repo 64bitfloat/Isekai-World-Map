@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useWorldStore } from '../store/useWorldStore';
 import type { History } from '../engine/history';
-import { BELIEVERS_NOTE, SPEAKERS_NOTE, languageDetail, languageRows, religionDetail, religionRows } from '../engine/overview';
+import { BELIEVERS_NOTE, LINEAGE_NOTE, SPEAKERS_NOTE, languageDetail, languageRows, religionDetail, religionRows } from '../engine/overview';
 import { buildGazetteer } from '../engine/gazetteer';
 import { capitalInfo, ruinsAt } from '../engine/capitals';
 import { personsOf, personsOfPolity, ROLE_NAME } from '../engine/persons';
@@ -46,13 +46,13 @@ export function CapitalSection({ h, polity, year }: { h: History; polity: number
   );
 }
 
-/** 遺跡: 滅んだ国の最後の首都（後の国が都として再利用したか）。国が year までに滅んでいなければ出さない */
+/** 遺跡: 滅んだ国の、滅亡前に最後に記録された首都（同じ州が別の国の首都として記録されたか）。国が year までに滅んでいなければ出さない */
 export function RuinSection({ h, polity, year }: { h: History; polity: number; year: number }) {
   const ruin = useMemo(() => ruinsAt(h, year).find((r) => r.polity === polity) ?? null, [h, polity, year, h.snapshots.length]);
   if (!ruin) return null;
   return (
     <details className="rounded-lg bg-slate-950/60 px-2 py-1">
-      <summary className="cursor-pointer text-[11px] text-sky-300">遺跡 {ruin.province >= 0 ? ruin.name : '（場所は不明）'}（{ruin.fell} 年に滅んだ国の最後の首都{ruin.reused.length ? `・同じ州が後に ${ruin.reused.length} 国の首都になった` : ''}）</summary>
+      <summary className="cursor-pointer text-[11px] text-sky-300">遺跡 {ruin.province >= 0 ? ruin.name : '（場所は不明）'}（{ruin.fell} 年に滅んだ国の、滅亡前に最後に記録された首都{ruin.lastSeen !== null ? `・${ruin.lastSeen} 年の記録` : ''}{ruin.reused.some((u) => u.after) ? `・滅亡の後に同じ州が ${ruin.reused.filter((u) => u.after).length} 国の首都になった` : ''}{ruin.reused.some((u) => !u.after) ? `・同じ州を首都とした記録 ${ruin.reused.filter((u) => !u.after).length} 国（時期は未確定）` : ''}）</summary>
       <div className="mt-1 space-y-0.5">{ruin.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
     </details>
   );
@@ -116,6 +116,7 @@ function LanguageDetailView({ h, culture, year }: { h: History; culture: number;
       <h3 className="text-sm font-bold text-slate-100">{d.name}</h3>
       {d.model && <p className="text-slate-300" title={d.model.notes}>{modelSummary(d.model)}</p>}
       <p className="text-slate-400">語族（世界の中の名前）: {d.familyName} ・ 系譜: {d.lineage.map((c) => languageName(h, c)).join(' → ')}</p>
+      <p className="text-[10px] text-slate-500">{LINEAGE_NOTE}</p>
       {d.row && <p className="text-slate-400">話者（概算） {fmtPop(d.row.speakers)}・{d.row.provinces} 区画（{year} 年。州の全人口を代表の民族に割り当てた合計）</p>}
       <p className="text-slate-400">
         音韻: 子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}

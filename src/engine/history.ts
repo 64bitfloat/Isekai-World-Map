@@ -746,9 +746,9 @@ export function secessionRuleText(b: SecessionBasis): string | null {
 }
 /**
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
- * 計算の結果が変わる変更をしたら上げる
+ * 計算の結果が変わる変更をしたら上げる。13（ループ 7）: 滅亡の段を主語つきの 2 段に分けた（年代記の記録だけ変更。歴史の結果は版 12 と同じ）
  */
-export const HISTORY_ENGINE_VERSION = 12;
+export const HISTORY_ENGINE_VERSION = 13;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -2931,7 +2931,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
                 '→ 残りの領土も明け渡す（旧王家の処遇は計算していない: 推測）',
               ], facts: [fRatio, tfA.peace, tfA.annex, tfA.total, fRest, fPow], polities: [a, b], province: t,
                 outcome: { winner: a, loser: b, gained: [...terms.taken, ...annexList], how: 'peaceAnnex' } }
-            : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [cE(`${polities[a].name}に首都を奪われ、残る領土もない`, fCapBy, fLeft)], facts: [fCapBy, fLeft], polities: [b, a], province: t,
+            : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [
+                // ループ 7 の P1-3: 段ごとに主語（対象）を書き、条件の計算値の対象と合わせる（占領 = 負けた側と勝った側、残りの領土 = 負けた側）
+                cE(`${polities[b].name}は${polities[a].name}に首都を奪われる`, fCapBy),
+                cE(`→ ${polities[b].name}には残る領土がない`, fLeft),
+              ], facts: [fCapBy, fLeft], polities: [b, a], province: t,
                 outcome: { winner: a, loser: b, gained: [], how: 'fall' } });
         } else {
           diag.capitalLost++;

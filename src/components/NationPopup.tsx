@@ -1,4 +1,5 @@
 // 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える
+import { LINEAGE_NOTE } from '../engine/overview';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
@@ -121,6 +122,7 @@ export function NationPopup() {
                     <dd className="text-slate-100">
                       {languageName(history, snap.culture[snap.capital[polity]])}（{familyName(history, history.cultures[snap.culture[snap.capital[polity]]].family)}）
                       <div className="text-[10px] text-slate-400">系譜: {lineageOf(history, snap.culture[snap.capital[polity]]).map((c) => languageName(history, c)).join(' → ')}</div>
+                      <div className="text-[10px] text-slate-500">{LINEAGE_NOTE}</div>
                     </dd>
                   </>
                 )}

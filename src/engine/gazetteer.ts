@@ -28,7 +28,15 @@ export const FEATURE_INFO: Record<FeatureKind, { name: string; order: number }> 
 };
 
 export interface Feature {
+  /** 表示の番号（名付けた地形の並び順。履歴が進むと変わりうるので、同一性の判定には key を使う） */
   id: number;
+  /**
+   * 安定した識別子（ループ 7 の P1-5）: 地形の種類と、地形そのものから決まる場所（山脈・湖・砂漠・魔境 = 構成セルの最小の番号、
+   * 河川 = 水系の河口のセル、海・大洋 = 代表セル、都市 = 州の番号）。名付けの時期・順番によらない
+   */
+  key: string;
+  /** 構成セルの指紋（セルの数と番号の並びのハッシュ）。同じ key で地形の範囲が同じかを比べる */
+  footprint: string;
   kind: FeatureKind;
   name: string;
   /** 語源（〇〇語で『白い』＋『峰』） */
@@ -254,6 +262,13 @@ export function buildGazetteer(h: History): Gazetteer {
 
   // まだ名付けていない地形（culture -2）は載せない
   const add = (f: Omit<Feature, 'id'>) => { if (f.culture !== -2) features.push({ ...f, id: features.length }); };
+  /** 構成セルの指紋（FNV-1a。並びに依らないように番号順に並べる） */
+  const footprintOf = (cells: readonly number[]) => {
+    let x = 0x811c9dc5;
+    for (const c of [...cells].sort((a, b) => a - b)) { x ^= c; x = Math.imul(x, 0x01000193) >>> 0; }
+    return `${cells.length}:${x.toString(16)}`;
+  };
+  const minCell = (cells: readonly number[]) => cells.reduce((m, c) => (c < m ? c : m), cells[0]);
 
   // ---- 山脈
   {
@@ -281,6 +296,7 @@ export function buildGazetteer(h: History): Gazetteer {
       const { name, etymology } = compose(cul, [adj, 'peak'], 'range');
       const lengthKm = Math.round(s.extent * cellKm / 10) * 10;
       add({
+        key: `range:${minCell(cells)}`, footprint: footprintOf(cells),
         kind: 'range', name, etymology, culture: cul, gx: s.gx, gy: s.gy, angle: s.angle, size: cells.length, cell: peak, province: -1,
         stats: `最高峰 ${Math.round(elev[peak]).toLocaleString()} m ・ 長さ約 ${lengthKm.toLocaleString()} km`,
         chain: [
@@ -320,6 +336,7 @@ export function buildGazetteer(h: History): Gazetteer {
       let basinP = 0, nP = 0;
       for (const c of cells) { basinP += world.climate.precipitation[c]; nP++; }
       add({
+        key: `river:${sys.mouth}`, footprint: footprintOf(cells),
         kind: 'river', name, etymology, culture: cul, gx: (mid % W) + 0.5, gy: Math.floor(mid / W) + 0.5, angle, size: lengthKm, cell: mid, province: -1,
         stats: `長さ約 ${lengthKm.toLocaleString()} km ・ 河口流量 ${Math.round(sys.mouthFlux).toLocaleString()} m³/s`,
         chain: [
@@ -352,6 +369,7 @@ export function buildGazetteer(h: History): Gazetteer {
       const rift = src >= 0 && b.type[src] === BoundaryType.Divergent && b.distanceKm[c] < 600;
       const { name, etymology } = compose(cul, [adj, 'lake'], 'lake');
       add({
+        key: `lake:${minCell(cells)}`, footprint: footprintOf(cells),
         kind: 'lake', name, etymology, culture: cul, gx: s.gx + 0.5, gy: s.gy + 0.5, angle: 0, size: cells.length, cell: c, province: -1,
         stats: `面積 約 ${Math.round(cells.length * cellKm * cellKm * Math.cos((latOf(c) * Math.PI) / 180) / 1000) * 1000} km² ・ 最大水深 約 ${Math.round(depth)} m`,
         chain: [
@@ -386,6 +404,7 @@ export function buildGazetteer(h: History): Gazetteer {
               : `${band.name}の乾いた風`;
       const { name, etymology } = compose(cul, [salt ? 'salt' : 'red', 'sand'], 'desert');
       add({
+        key: `desert:${minCell(cells)}`, footprint: footprintOf(cells),
         kind: 'desert', name, etymology, culture: cul, gx: s.gx + 0.5, gy: s.gy + 0.5, angle: s.angle * 0.5, size: cells.length, cell: c, province: -1,
         stats: `最少降水量 ${Math.round(world.climate.precipitation[c])} mm/年`,
         chain: [cause, '→ 年降水量が蒸発量の半分に満たない', salt ? '→ 干上がった湖の跡に岩塩が残る（名の由来『塩の』）' : '→ 赤茶けた砂と岩の荒野（名の由来『赤い』）', '→ 隊商はオアシスと川沿いをたどる'],
@@ -403,6 +422,7 @@ export function buildGazetteer(h: History): Gazetteer {
       const cul = cultureNear(c);
       const { name, etymology } = compose(cul, ['mana', 'forest'], 'wilds');
       add({
+        key: `wilds:${minCell(cells)}`, footprint: footprintOf(cells),
         kind: 'wilds', name, etymology, culture: cul, gx: s.gx + 0.5, gy: s.gy + 0.5, angle: 0, size: cells.length, cell: c, province: -1,
         stats: `マナ指数 ${world.mana.index[c].toFixed(1)} ・ 魔物の脅威 ${Math.round(world.monsters.threat[c] * 100)}%`,
         chain: ['マナが飽和するほど濃い', '→ 生き物が魔物化し、狂暴な魔物がひしめく', '→ 人は住めず、周囲の国にとっては越えられない天然の国境になる'],
@@ -471,6 +491,7 @@ export function buildGazetteer(h: History): Gazetteer {
       const dir = dirWord(c % W, Math.floor(c / W), center.x, center.y) ?? 'great';
       const { name, etymology } = compose(cul, [dir === 'great' ? 'great' : dir, 'sea'], 'ocean');
       add({
+        key: `ocean:${c}`, footprint: footprintOf([c]),
         kind: 'ocean', name, etymology, culture: cul, gx: (c % W) + 0.5, gy: Math.floor(c / W) + 0.5, angle: 0, size: 100, cell: c, province: -1,
         stats: `最寄りの陸から約 ${Math.round(dist[c] * cellKm).toLocaleString()} km ・ 水深 ${Math.round(-elev[c]).toLocaleString()} m`,
         chain: ['大陸から遠く離れた外洋', `→ 名付けた${langName(cul)}の民から見た方角で呼ばれる`, '→ 帆船の時代まで、渡りきる者はほとんどいない'],
@@ -482,6 +503,7 @@ export function buildGazetteer(h: History): Gazetteer {
       const deep = elev[c] < -3000;
       const { name, etymology } = compose(cul, [deep ? 'deep' : lf > 0.6 ? 'blue' : 'black', 'sea'], 'sea');
       add({
+        key: `sea:${c}`, footprint: footprintOf([c]),
         kind: 'sea', name, etymology, culture: cul, gx: (c % W) + 0.5, gy: Math.floor(c / W) + 0.5, angle: 0, size: 40, cell: c, province: -1,
         stats: `周囲の陸地 ${Math.round(lf * 100)}% ・ 水深 ${Math.round(-elev[c]).toLocaleString()} m`,
         chain: ['陸に囲まれた縁海・湾', '→ 波が穏やかで沿岸航海がしやすい', '→ 海運と漁の舞台になり、周囲の港町を結ぶ'],
@@ -514,6 +536,7 @@ export function buildGazetteer(h: History): Gazetteer {
       used.add(name);
       const extra = added.length ? `（同名の先の町と区別するため${added.map((w) => `『${GLOSS[w]}』`).join('＋')}を添えた）` : '';
       add({
+        key: `city:${p.id}`, footprint: footprintOf(p.cells),
         kind: 'city', name,
         etymology: (el ? `${langName(cul)}で「${root}」＋地名要素「${el.form.replace('~', '…')}」『${el.gloss}』` : `${langName(cul)}で「${root}」＋『${GLOSS[site]}』`) + extra,
         culture: cul,

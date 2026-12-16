@@ -1,4 +1,5 @@
 // 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
+import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
 import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
@@ -109,7 +110,12 @@ export function Facts({ facts }: { facts: Fact[] }) {
         {facts.map((f, k) => (
           <tr key={k} className="align-top" title={f.id ? `根拠 ID ${f.id}${f.target ? `・対象 ${f.target}` : ''}${f.year != null ? `・${f.recordedYear != null && f.recordedYear !== f.year ? `観測 ${f.year}年（記録 ${f.recordedYear}年）` : `${f.year}年`}` : ''}${f.formula ? `・式 ${f.formula}` : ''}` : undefined}>
             <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
-            <td className="pr-1 text-slate-400">{term(f.label)}</td>
+            <td className="pr-1 text-slate-400">
+              {term(f.label)}
+              {f.recordedYear != null && f.year != null && f.recordedYear !== f.year && (
+                <div className="text-[9px] text-amber-300">観測 {f.year}年・記録 {f.recordedYear}年（過去の値を後の出来事で記録）</div>
+              )}
+            </td>
             <td className="whitespace-nowrap pr-1 text-right font-mono text-slate-200">{fmtVal(f)}</td>
             <td className="text-slate-500">{term(f.test ?? '')}</td>
           </tr>
@@ -160,9 +166,10 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         return people.length ? (
           <div className="mt-1 space-y-0.5 text-[10px] text-amber-200">
             {people.map((person) => (
-              <div key={person.id} title={person.reasons.map((c) => c.text).join('\n')}>
-                人物: {person.name}（{person.title}・出来事から生やした架空の代表者）
-              </div>
+              <details key={person.id}>
+                <summary className="cursor-pointer py-0.5">人物: {person.name}（{person.title}・出来事から生やした架空の代表者）</summary>
+                <div className="pl-2 text-slate-300">{person.reasons.map((c, k) => <div key={k}>{c.text}</div>)}</div>
+              </details>
             ))}
           </div>
         ) : null;
@@ -222,8 +229,9 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
     <div className="space-y-2">
       <h4 className="text-xs font-semibold text-slate-300">民族と信仰</h4>
       <div className="text-[11px] text-slate-300">
-        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ <span title="首都の州の代表の宗教（国教の代理。制度としての国教は計算していない）">国教（首都州の宗教）</span>: <span className="text-violet-300">{rName(sr)}</span>
+        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ 国教（首都州の宗教）: <span className="text-violet-300">{rName(sr)}</span>
         {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
+        <div className="text-[10px] text-slate-500">{STATE_RELIGION_NOTE}</div>
       </div>
       <div className="text-[11px] text-slate-400">
         人口の構成: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
@@ -270,6 +278,7 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
       )}
       <DemonSettingsPanel onChange={() => setRev((r) => r + 1)} />
       <div className="text-slate-300"><span className="text-slate-400">系譜</span> {L.lineage.map((c) => languageName(h, c)).join(' → ')}</div>
+      <div className="text-[10px] text-slate-500">{LINEAGE_NOTE}</div>
       <details className="rounded bg-slate-950/50 px-1.5 py-0.5">
         <summary className="cursor-pointer text-[10px] text-sky-300">音韻（子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}）</summary>
         <div className="mt-0.5 font-mono text-[11px] text-slate-200">/{ph.consonants.join(' ')}/ ・ /{ph.vowels.join(' ')}/</div>

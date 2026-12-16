@@ -336,3 +336,140 @@ export function uncoveredSummary(rows: readonly UncoveredCondition[]): Record<st
   }
   return out;
 }
+
+// ------------------------------------------------------------------ 条件の段ごとの対応の監査（ループ 7 の P1-3）
+/**
+ * 条件の監査の範囲（棚卸しの結果に添える）。uncoveredConditions（どこかの段に使われたか）に加えて、
+ * 段ごとに「その段の主張」と「依存する条件の計算値」の対象・比較方向・分岐を対応させる
+ */
+export const CONDITION_AUDIT_SCOPE_NOTE =
+  '条件の監査の範囲: 判定の条件の計算値（met が true / false のもの）を依存に持つ段ごとに、(1) 段に書いた国名が条件の計算値の対象（target・members）にあるか、' +
+  '(2) 段の中でその計算値の数量の直後に書いた比較の向き（超える・上回る・以上 / 未満・下回る・届かない）が、計算値の値と閾値の大小と一致するか、' +
+  '(3) 前期比などの比の数量の直後に書いた変化の向き（増えた・伸びた / 減った・落ちた）が、比が 1 より大きいか小さいかと一致するか、' +
+  '(4) 文が使わない分岐（branchUnused）を依存にしていないか、(5) 満たした条件の計算値が、対象の合う段（国名を書かない段か、書いた国名が対象にある段）の依存に入っているか、を機械的に確かめる。' +
+  '州の名前（「沿岸（12°N）」など）は一意でないので、州の対象は数量の主体（about）の照合だけで、文中の州名からは照合しない。' +
+  '数量の直後に比較・変化の語がない段の向き、因果・解釈の正しさは照合しない（0 件は「この規則で検出できる問題が 0 件」の意味）。';
+
+export interface ConditionIssue {
+  event: number;
+  kind: string;
+  year: number;
+  step: number;
+  factId: string;
+  label: string;
+  text: string;
+  problem: string;
+}
+export interface ConditionExclusion {
+  reason: string;
+  /** 除外した件数（出来事なら出来事の数、計算値なら計算値の数） */
+  count: number;
+  unit: '出来事' | '計算値';
+}
+export interface ConditionAudit {
+  /** 監査した段の数・照合した（段, 条件の計算値）の組の数 */
+  checked: { steps: number; pairs: number; directions: number; changes: number };
+  issues: ConditionIssue[];
+  /** 満たした条件で、どの段の依存にも入らないもの（uncoveredConditions と同じ） */
+  uncovered: UncoveredCondition[];
+  /** 監査の対象から外したものと理由 */
+  excluded: ConditionExclusion[];
+}
+
+/** 比較の向きの語（文の主張）: up = 値が閾値より大きい、down = 小さい */
+const DIRECTION_WORDS: { re: RegExp; dir: 'up' | 'down' }[] = [
+  { re: /^[^。→]{0,14}?(?:を超え|を上回|以上|より大きい|より多い|超)/, dir: 'up' },
+  { re: /^[^。→]{0,14}?(?:未満|を下回|に届かな|より小さい|より少ない|以下)/, dir: 'down' },
+];
+/** 変化の向きの語（比の数量の直後）: up = 増えた、down = 減った */
+const CHANGE_WORDS: { re: RegExp; dir: 'up' | 'down' }[] = [
+  { re: /^[^。→]{0,10}?(?:に増え|増加|に伸び|伸長|に拡大|に上昇)/, dir: 'up' },
+  { re: /^[^。→]{0,10}?(?:に減|減少|に落ち|に縮|に低下|衰え)/, dir: 'down' },
+];
+
+/** 計算値の比較の閾値（threshold があればそれ、なければ test の先頭の比較から） */
+function thresholdOf(f: Fact): { op: '>' | '<' | '='; at: number } | null {
+  const m = (f.test ?? '').match(/^\s*([><≥≤=])\s*(-?\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const op = m[1] === '>' || m[1] === '≥' ? '>' : m[1] === '<' || m[1] === '≤' ? '<' : '=';
+  return { op, at: f.threshold ?? Number(m[2]) };
+}
+
+/**
+ * 条件の段ごとの対応の監査（ループ 7 の P1-3）。どこかの段に使われていれば通る形（uncoveredConditions）ではなく、
+ * 各段の主張と条件の計算値の対象・比較方向・分岐を対応させる。除外した出来事・計算値の件数と理由を残す
+ */
+export function conditionAudit(h: History, nameOf: (polity: number) => string = (p) => h.polities[p]?.name ?? ''): ConditionAudit {
+  const issues: ConditionIssue[] = [];
+  const checked = { steps: 0, pairs: 0, directions: 0, changes: 0 };
+  const ex = { untyped: 0, metFalseUnused: 0, branchUnused: 0, reference: 0, noId: 0, inferenceOnly: 0 };
+  const mask = [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name)];
+  h.events.forEach((e, index) => {
+    if (!e.claims || e.claims.length !== e.chain.length) { ex.untyped++; return; }
+    const all = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
+    const byId = new Map(all.filter((f) => f.id).map((f) => [f.id!, f]));
+    const usedBy = new Map<string, number[]>();
+    const okBy = new Set<string>();
+    e.claims.forEach((c, k) => {
+      if (c.nature === 'inference') return;
+      const conds = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f && f.met !== undefined);
+      if (!conds.length) return;
+      checked.steps++;
+      const refs = new Set((c.deps ?? []).flatMap((d) => { const f = byId.get(d); return f ? [...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])] : []; }));
+      const cands = [...e.polities, ...[...refs].filter((r) => r.startsWith('polity:')).map((r) => Number(r.slice(7)))];
+      const named = namedPolities(c.text, cands, nameOf, mask);
+      const issue = (f: Fact, problem: string) => issues.push({ event: index, kind: e.kind, year: e.year, step: k, factId: f.id!, label: f.label, text: c.text, problem });
+      for (const f of conds) {
+        checked.pairs++;
+        (usedBy.get(f.id!) ?? usedBy.set(f.id!, []).get(f.id!)!).push(k);
+        // (4) 文が使わない分岐を依存にしない
+        if (f.branchUnused) issue(f, '文が使わない分岐（branchUnused）の計算値を依存にしている');
+        // (1) 対象: 段に書いた国名が、この条件の計算値の対象・一覧にあるか（国を対象にした計算値だけ）
+        const fRefs = new Set([...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])]);
+        const fPol = [...fRefs].filter((r) => r.startsWith('polity:'));
+        const sameName = (p: number) => cands.filter((q) => nameOf(q) === nameOf(p)).some((q) => fRefs.has(`polity:${q}`));
+        const targetOk = !named.length || !fPol.length || named.some(sameName);
+        if (!targetOk) issue(f, `段に書いた国（${named.map(nameOf).join('・')}）が条件の計算値 ${f.label} の対象（${fPol.join(',')}）にない`);
+        else okBy.add(f.id!);
+        // (2)(3) 比較・変化の向き: 段の中のこの計算値の値の数量の直後の語
+        for (const x of (c.quantities ?? []).filter((y) => y.factId === f.id && y.role === 'value')) {
+          const after = c.text.slice(x.at + x.display.length);
+          const th = thresholdOf(f);
+          const said = DIRECTION_WORDS.find((w) => w.re.test(after))?.dir;
+          if (said && th && Number.isFinite(f.value) && th.op !== '=') {
+            checked.directions++;
+            const actual = f.value > th.at ? 'up' : f.value < th.at ? 'down' : null;
+            if (actual && actual !== said) issue(f, `文は数量 ${x.display} の後に「${said === 'up' ? '上回る' : '下回る'}」向きを書いたが、計算値 ${f.value} は閾値 ${th.at} より${actual === 'up' ? '大きい' : '小さい'}`);
+          }
+          const ch = CHANGE_WORDS.find((w) => w.re.test(after))?.dir;
+          if (ch && /比/.test(f.label) && Number.isFinite(f.value)) {
+            checked.changes++;
+            const actual = f.value > 1 ? 'up' : f.value < 1 ? 'down' : null;
+            if (actual && actual !== ch) issue(f, `文は数量 ${x.display} の後に「${ch === 'up' ? '増えた' : '減った'}」と書いたが、比 ${f.value} は 1 より${actual === 'up' ? '大きい' : '小さい'}`);
+          }
+        }
+      }
+    });
+    for (const f of all) {
+      if (f.met === undefined) { ex.reference++; continue; }
+      if (!f.id) { ex.noId++; continue; }
+      if (f.branchUnused && !usedBy.has(f.id)) { ex.branchUnused++; continue; }
+      if (f.met === false && !usedBy.has(f.id)) { ex.metFalseUnused++; continue; }
+      // (5) 満たした条件は、対象の合う段のどれかに使われる
+      if (f.met === true && usedBy.has(f.id) && !okBy.has(f.id)) {
+        const k = usedBy.get(f.id)![0];
+        issues.push({ event: index, kind: e.kind, year: e.year, step: k, factId: f.id, label: f.label, text: e.claims[k].text, problem: `満たした条件 ${f.label} を使う段がすべて、別の国を書いている（対象の合う段がない）` });
+      }
+      if (f.met === true && !usedBy.has(f.id) && e.claims.some((c) => c.nature === 'inference' && (c.deps ?? []).includes(f.id!))) ex.inferenceOnly++;
+    }
+  });
+  const excluded: ConditionExclusion[] = [
+    { reason: '型のない出来事（claims と chain の長さが違う・古い保存）: 段の型と依存がないので監査できない', count: ex.untyped, unit: '出来事' },
+    { reason: '満たさなかった条件（met = false）で、どの段の依存にもないもの: 採らなかった分岐の参考値で、文が主張しない', count: ex.metFalseUnused, unit: '計算値' },
+    { reason: '文が使わない分岐（branchUnused）と生成側が明示したもの', count: ex.branchUnused, unit: '計算値' },
+    { reason: '判定に使わない参考値（met が未定義）: 条件ではない', count: ex.reference, unit: '計算値' },
+    { reason: 'ID のない計算値（古い保存）', count: ex.noId, unit: '計算値' },
+    { reason: '解釈の段の依存にだけある満たした条件（解釈は根拠にしないので未被覆として uncovered に数える）', count: ex.inferenceOnly, unit: '計算値' },
+  ];
+  return { checked, issues, uncovered: uncoveredConditions(h), excluded };
+}

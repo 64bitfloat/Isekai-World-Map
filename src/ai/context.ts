@@ -152,6 +152,19 @@ export interface Evidence {
   /** 値に含まれる数量（値・単位・意味・役割）。説明の数値はこれと照合する。
    *  計算値（年代記の facts）は値と閾値を分けて持つ。省いた根拠は、値の文字列から同じ規則で取り出す（quantitiesOf） */
   quantities?: Quantity[];
+  /**
+   * 年代記の出来事の根拠なら、その構造化した記録（ループ 7 の P1-4）: 出来事の番号・年・題と、生成時に計算値と型を決めた段の文。
+   * 物語の「計算済みの歴史」の欄は、AI の文ではなくこの記録から組み立てる
+   */
+  event?: EventRecord;
+}
+/** 年代記の出来事の構造化した記録（AI の文を含まない） */
+export interface EventRecord {
+  index: number;
+  year: number;
+  title: string;
+  /** 計算値の段の文（生成時に型を決めたもの。解釈・モデルの段は含まない） */
+  computed: string[];
 }
 /** 根拠の数量（生成時に設定したものがなければ、値の文字列から単位つきで取り出し、役割は「未確認」にする） */
 export const quantitiesOf = (e: Evidence): Quantity[] => e.quantities ?? parseQuantities(e.value, e.label, 'unverified');
@@ -239,14 +252,21 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
   // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
   // 数量は、指定がなければ照合時に値の文字列から単位つきで取り出す（役割は値。番号・年は区別する）
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[] } = {}) =>
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
       subject: opts.subject ?? (group === 'マナ・魔物' ? 'fictional' : 'earth'),
       ...(opts.ref ? { ref: opts.ref } : {}),
       ...(opts.quantities ? { quantities: opts.quantities } : {}),
+      ...(opts.event ? { event: opts.event } : {}),
     });
+  /** 出来事の構造化した記録（計算値の段の文だけ。型のない古い保存は段を含めない） */
+  const recordOf = (k: number): EventRecord => {
+    const x = history!.events[k];
+    const typed = x.claims && x.claims.length === x.chain.length ? x.claims : [];
+    return { index: k, year: x.year, title: x.title, computed: typed.filter((c) => c.nature === 'computed').map((c) => c.text) };
+  };
   const e = world.elevation[i];
   const ocean = e < 0;
   const c = world.climate;
@@ -388,7 +408,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
       for (const x of events) {
         const k = history.events.indexOf(x);
         const subj = x.subject ?? 'earth';
-        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj });
+        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k) });
         (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
           const id = f.id ?? `ev:${k}/f${j}`;
           const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
@@ -404,7 +424,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
           const k = history.events.indexOf(x);
           const subj = x.subject ?? 'earth';
           const scope: EvidenceScope = { level: 'polity', target: owner0, year: x.year, relation: 'currentEntityHistory' };
-          add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')] });
+          add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')], event: recordOf(k) });
           add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
           (x.facts ?? []).slice(0, CHRONICLE_FACTS).forEach((f, j) => {
             const id = f.id ?? `ev:${k}/f${j}`;

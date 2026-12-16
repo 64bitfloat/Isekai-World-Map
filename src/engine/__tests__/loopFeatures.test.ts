@@ -81,8 +81,8 @@ describe('1. 歴史用シード', () => {
     expect(HistorySession.restore(w, parseSave(JSON.parse(JSON.stringify(save)))!).effectiveSeed).toBe(String(w.params.seed));
   });
 
-  it('歴史の結果が変わる変更なのでエンジンの版を上げた（乱数の引く順番は変えていない。ループ 6 で年代記の記録の形を変えたので 12）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(12);
+  it('歴史の結果が変わる変更なのでエンジンの版を上げた（乱数の引く順番は変えていない。ループ 6 で年代記の記録の形を変えたので 12、ループ 7 で滅亡の段を主語つきに分けたので 13）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBe(13);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });

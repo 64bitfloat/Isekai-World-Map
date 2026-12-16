@@ -606,9 +606,23 @@ export function displayedAggregateRows(rows: readonly { suitability: number; are
 /** 上限の表示: 有効数字 digits 桁で安全側（切り上げ）に丸める（ループ 6: 表示した上限が実際の上限より小さく見えないように） */
 export function ceilSig(v: number, digits = 2): number {
   if (!(v > 0) || !Number.isFinite(v)) return v;
-  const e = Math.floor(Math.log10(v)) - (digits - 1);
+  // ループ 7 の P2: 誤差の吸収（− 1e-9）で境界の直上（1.0000000001 など）を境界まで下げない。
+  // 候補を有効数字 digits 桁で作り、元の値を下回れば 1 単位ずつ上げる（浮動小数点の割り算・掛け算の誤差も含めて、表示値 ≥ 元の値を保証する）
+  let e = Math.floor(Math.log10(v)) - (digits - 1);
+  // log10 の誤差で桁が 1 つずれる場合（10^k の直下・直上）を直す
+  if (10 ** (e + digits - 1) > v) e--;
+  else if (10 ** (e + digits) <= v) e++;
   const m = 10 ** e;
-  return Number((Math.ceil(v / m - 1e-9) * m).toPrecision(digits));
+  let k = Math.ceil(v / m);
+  let out = Number((k * m).toPrecision(digits));
+  // 割り算で k が 1 つ小さく出た場合
+  while (out < v) { k++; out = Number((k * m).toPrecision(digits)); }
+  // 割り算で k が 1 つ大きく出た場合（k − 1 でも v 以上なら小さい方）
+  while (k > 1) {
+    const lower = Number(((k - 1) * m).toPrecision(digits));
+    if (lower >= v) { k--; out = lower; } else break;
+  }
+  return out;
 }
 export function aggregateRoundingCheck(rows: readonly { suitability: number; areaKm2: number }[]): { fromDisplayed: number; bound: number } {
   const shown = displayedAggregateRows(rows);
