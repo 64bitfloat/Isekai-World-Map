@@ -132,6 +132,8 @@ export interface Fact {
   infinite?: 1 | -1;
   /** 値が数える・並べる対象の ID 一覧（例: 加勢した国 `polity:3`）。主張に国名を並べるときは、この一覧と同じ国を書く */
   members?: string[];
+  /** 個別の対象を持たず、出来事全体の対象（関係する国すべて）を入れた計算値（record が付ける） */
+  targetFromEvent?: true;
 }
 
 export function fact(label: string, value: number, test?: string, met?: boolean, unit?: string): Fact {
@@ -162,11 +164,79 @@ export function milBonusFacts(side: '攻撃側' | '防衛側', milUse: number, t
   };
 }
 /** 年代記の魔石の段の文: 上乗せ率の計算値（rate）から作る（総戦力に占める割合は使わない） */
-export const milStepText = (nameA: string, nameB: string, rateA: Fact, rateB: Fact, warMult: number) =>
-  `魔石: 軍事に回した魔石で、${nameA}の戦力は魔石なしの基礎戦力より +${pct(rateA.value)}、${nameB}は +${pct(rateB.value)}（戦時は魔石の消費が ${warMult} 倍になり、備蓄を使う）`;
-/** 年代記の局地的な兵力比の段の文（加勢・兵站・障壁を含む比であることを書く） */
+//  戦時の消費の倍率（固定の係数）は文に入れず、モデルの規則の段で別に示す
+export const milStepText = (nameA: string, nameB: string, rateA: Fact, rateB: Fact) =>
+  `魔石: 軍事に回した魔石で、${nameA}の戦力は魔石なしの基礎戦力より +${pct(rateA.value)}、${nameB}は +${pct(rateB.value)}`;
+/** 年代記の局地的な兵力比の段の文（加勢・兵站・障壁を含む比であることを書く）。
+ *  固定の係数（加勢の 0.3 倍・兵站の 1.2 など）は文に書かず、モデルの規則の段（WAR_RATIO_RULE）で別に示す */
 export const warRatioText = (nameB: string, region: string, ratio: Fact, barrier: string, allies: number) =>
-  `能力: ${region}付近の局地的な兵力比は${nameB}の約 ${ratio.value.toFixed(1)} 倍（攻撃側 / 防衛側。${allies ? `防衛側に加勢した ${allies} か国の兵力の 3 割を含む。` : '加勢はない。'}双方の兵力は人口 × 尚武の気風 × 富 × 魔石 × 勢いで、首都からの距離による兵站の減衰、国境の障壁「${barrier}」・砦・政体の防衛係数を考慮。国全体の動員力の比ではない）`;
+  `能力: ${region}付近の局地的な兵力比は${nameB}の約 ${ratio.value.toFixed(1)} 倍（攻撃側 / 防衛側。${allies ? `防衛側に加勢した ${allies} か国の兵力の一部を含む。` : '加勢はない。'}双方の兵力は人口 × 尚武の気風 × 富 × 魔石 × 勢いで、首都からの距離による兵站の減衰、国境の障壁「${barrier}」・砦・政体の防衛係数を考慮。国全体の動員力の比ではない）`;
+
+/** 局地的な兵力比の固定の係数（モデルの規則。計算値ではない） */
+export const WAR_RATIO_COEF = { reachAtk: 1.2, momentumReach: 0.7, barrier: 0.8, fortress: 0.5, atWar: 0.6, crisis: 0.45, ally: 0.3 } as const;
+export const WAR_RATIO_RULE = `モデルの規則: 局地的な兵力比 = 攻撃側の兵力 × exp(−首都からの距離 / (到達範囲 × (1 + ${WAR_RATIO_COEF.momentumReach} × 勢い) × ${WAR_RATIO_COEF.reachAtk})) ÷ 防衛側の防衛力 ÷ (1 + Σ 加勢国の兵力 × ${WAR_RATIO_COEF.ally} / 防衛側の防衛力)。防衛力 = 兵力 × exp(−距離 / (到達範囲 × ${WAR_RATIO_COEF.reachAtk})) × (1 + ${WAR_RATIO_COEF.barrier} × 障壁) × (1 + ${WAR_RATIO_COEF.fortress} × 砦) × 政体の防衛係数 × 戦時中 ${WAR_RATIO_COEF.atWar} × 継承の危機 ${WAR_RATIO_COEF.crisis}（係数は仮置き）`;
+
+/** 局地的な兵力比の入力（年代記の計算値に保存し、保存値から比を再計算できる） */
+export interface WarRatioInputs {
+  /** 攻撃側の兵力（powerOf） */
+  atkPower: number;
+  /** 攻撃側の首都から争う州までの統治距離（届かなければ到達範囲 × 2） */
+  atkDist: number;
+  /** 攻撃側の実効の到達範囲（到達範囲 × (1 + 0.7 × 勢い)） */
+  atkReach: number;
+  defPower: number;
+  defDist: number;
+  /** 防衛側の到達範囲 */
+  defReach: number;
+  barrier: number;
+  fortress: number;
+  /** 政体の防衛係数（1 + 係数 × 州の尚武か砦） */
+  defenseMult: number;
+  atWar: 0 | 1;
+  crisis: 0 | 1;
+  /** 加勢した国の兵力（加勢した順） */
+  allyPowers: number[];
+}
+/** 防衛側の州 t での防衛力 */
+export function warDefense(x: WarRatioInputs): number {
+  const proj = Math.exp(-x.defDist / (x.defReach * WAR_RATIO_COEF.reachAtk));
+  return x.defPower * proj * (1 + WAR_RATIO_COEF.barrier * x.barrier) * (1 + WAR_RATIO_COEF.fortress * x.fortress) * x.defenseMult
+    * (x.atWar ? WAR_RATIO_COEF.atWar : 1) * (x.crisis ? WAR_RATIO_COEF.crisis : 1);
+}
+/** 攻撃側の争う州での兵力 */
+export const warAttack = (x: WarRatioInputs) => x.atkPower * Math.exp(-x.atkDist / (x.atkReach * WAR_RATIO_COEF.reachAtk));
+/** 加勢の係数（1 + Σ 加勢国の兵力 × 0.3 / 防衛力。加勢した順に足す） */
+export function warAllyFactor(x: WarRatioInputs, defense = warDefense(x)): number {
+  let def = 1;
+  for (const pc of x.allyPowers) def += (pc * WAR_RATIO_COEF.ally) / Math.max(1, defense);
+  return def;
+}
+/** 局地的な兵力比（加勢なしの比 / 加勢の係数）。歴史の計算もこの関数を使う */
+export function warLocalRatio(x: WarRatioInputs): { atk: number; defense: number; allyFactor: number; ratio: number } {
+  const atk = warAttack(x);
+  const defense = warDefense(x);
+  const allyFactor = warAllyFactor(x, defense);
+  return { atk, defense, allyFactor, ratio: atk / Math.max(1, defense) / Math.max(1, allyFactor) };
+}
+
+/**
+ * 講和で移った州の 3 つの計算値（講和で獲得・併合で追加・総数）と州 ID の一覧。
+ * 年代記の文はこの 3 つの値から作り、講和 + 併合 = 総数・一覧の一致を検査する
+ */
+export function peaceTransferFacts(peace: readonly number[], annexed: readonly number[], target: string): { peace: Fact; annex: Fact; total: Fact } {
+  return {
+    peace: withMeta(fact('講和で獲得した州（講和の条件で移った州）', peace.length, undefined, undefined, '州'), { target, members: peace.map(provinceRef) }),
+    annex: withMeta(fact('併合で追加移転した州（講和の後に残った州。併合しなければ 0）', annexed.length, undefined, undefined, '州'), { target, members: annexed.map(provinceRef) }),
+    total: withMeta(fact('移転した州の総数（講和 + 併合）', peace.length + annexed.length, undefined, undefined, '州'), { target, members: [...peace, ...annexed].map(provinceRef), formula: '講和で獲得した州 + 併合で追加移転した州' }),
+  };
+}
+/** 講和の段の文（3 つの計算値の値と一覧から作る） */
+export function peaceText(f: { peace: Fact; annex: Fact; total: Fact }, loserName: string, budget: number, capped: boolean, goalName: string): string {
+  if (f.annex.value > 0) {
+    return `→ 講和で ${f.peace.value} 州を獲得。残る ${f.annex.value} 州も明け渡され、${loserName}は併合される（移転は計 ${f.total.value} 州。同じ年の「併合」の記録と同じ出来事）`;
+  }
+  return `→ 講和で ${f.peace.value} 州を獲得（戦争目的「${goalName}」と兵力比から最大 ${budget} 州${capped ? '。兵站の届かない州は取らない' : ''}）`;
+}
 /** 保存したもの（JSON）から読んだ計算値を戻す: 無限大は null になっているので infinite から復元する */
 export function reviveFact(f: Fact): Fact {
   if (f.infinite) return { ...f, value: f.infinite * Infinity };
@@ -576,7 +646,7 @@ export function secessionDistanceText(b: SecessionBasis): string {
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
  * 計算の結果が変わる変更をしたら上げる
  */
-export const HISTORY_ENGINE_VERSION = 8;
+export const HISTORY_ENGINE_VERSION = 9;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -598,11 +668,25 @@ const INFIDEL_WARS = 5;
  * 戦士の信仰で聖戦の観念が育ち、多神教の豊穣信仰ではまれだった
  */
 const MILITANT_P: Record<ReligionKind, number> = { war: 0.1, sky: 0.05, spring: 0.01, river: 0.002, arcane: 0.002 };
-const MAX_RELIGIONS = 9;
-const MAX_SPRING_RELIGIONS = 3;
+export const MAX_RELIGIONS = 9;
+export const MAX_SPRING_RELIGIONS = 3;
 const RELIGION_SPREAD = 0.06;
 /** 王位継承争いなどの内政危機の発生率（1 ターン = 10 年あたり） */
-const CRISIS_RATE = 0.06;
+export const CRISIS_RATE = 0.06;
+/** 内戦・独立・中央崩壊の確率の上限 */
+export const CIVIL_P_MAX = 0.85;
+export const SECESSION_P_MAX = 0.8;
+export const COLLAPSE_P_MAX = 0.9;
+/** 攻撃側の勝利確率（兵力比² / (1 + 兵力比²)）。歴史の計算と監査表で共通 */
+export const winProbability = (ratio: number) => ratio * ratio / (1 + ratio * ratio);
+/** 内戦の確率。歴史の計算と監査表で共通 */
+export const civilWarP = (over: number, conq: number, momentum: number, heir: number) =>
+  Math.min(CIVIL_P_MAX, 0.1 + 0.6 * over + 0.4 * conq + (momentum < 0.2 ? 0.1 : 0) + 0.2 * Math.min(1, heir));
+/** 独立の確率。歴史の計算と監査表で共通 */
+export const secessionP = (revolt: boolean, crisis: boolean) => Math.min(SECESSION_P_MAX, SECESSION_P + (revolt ? 0.2 : 0) + (crisis ? 0.15 : 0));
+/** 講和で取れる州の上限。歴史の計算と監査表で共通 */
+export const peaceBudget = (ratio: number, goal: MotiveKind, momentum: number) =>
+  Math.max(1, Math.round((1 + 1.6 * Math.log2(Math.max(1, ratio))) * GOAL_MULT[goal] * (1 + 0.5 * momentum)));
 /** 征服の勢い: 勝つたびに増え、10 年ごとに減衰する（半減期 ~110 年 = 征服者の一代）。兵力に (1 + 勢い) を掛ける */
 export const MOMENTUM_DECAY = 0.94;
 export const MOMENTUM_MAX = 2;
@@ -1194,7 +1278,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const stamp = (f: Fact): Fact => {
       const id = `ev:${idx}/f${k++}`;
       ids.set(f, id);
-      return { ...f, id, target: f.target ?? target, year: e.year };
+      // 個別の対象がなければ出来事全体の対象を入れ、そのことを残す（主体が曖昧な計算値の一覧に使う）
+      return f.target ? { ...f, id, year: e.year } : { ...f, id, target, targetFromEvent: true, year: e.year };
     };
     const fs = facts?.map(stamp);
     const ev = evidence?.map((m) => ({ ...m, facts: m.facts.map(stamp) }));
@@ -2029,17 +2114,19 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (rivals.length === 0) continue;
       diag.crisisLarge++;
       const conq = conqShareOf(id, year);
-      const pCivil = Math.min(0.85, 0.1 + 0.6 * over + 0.4 * conq + (momentum[id] < 0.2 ? 0.1 : 0) + 0.2 * Math.min(1, heir));
+      const pCivil = civilWarP(over, conq, momentum[id], heir);
       const seat = rivals.reduce((m, i) => (pop[i] * (dist.get(i) ?? rp) > pop[m] * (dist.get(m) ?? rp) ? i : m), rivals[0]);
       const rollCivil = trng.next();
       const civFactor = FACTOR_BY_ID.W08;
+      // 対象: 内戦の前の国（旧支配国）。分立した国・州は記録のときに別の計算値で持つ
+      const OLD = polityRef(id);
       const civFacts = [
-        fact('国の州数', mine.length, `≥ ${LARGE_STATE}`, true),
-        fact('統治の到達範囲を超える州の割合（版図の広げすぎ）', over),
-        fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq),
-        fact('征服の勢い（0.2 未満なら +0.1）', momentum[id]),
-        fact('征服の記憶 − 今の勢い（征服者の世代が去った度合い）', heir),
-        fact('内戦の確率', pCivil, '0.1 + 0.6 × 広げすぎ + 0.4 × 征服地 (+0.1) + 0.2 × 世代交代、上限 0.85'),
+        withMeta(fact('国の州数', mine.length, `≥ ${LARGE_STATE}`, true), { target: OLD }),
+        withMeta(fact('統治の到達範囲を超える州の割合（版図の広げすぎ）', over), { target: OLD }),
+        withMeta(fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq), { target: OLD }),
+        withMeta(fact('征服の勢い（0.2 未満なら +0.1）', momentum[id]), { target: OLD }),
+        withMeta(fact('征服の記憶 − 今の勢い（征服者の世代が去った度合い）', heir), { target: OLD }),
+        withMeta(fact('内戦の確率', pCivil, '0.1 + 0.6 × 広げすぎ + 0.4 × 征服地 (+0.1) + 0.2 × 世代交代、上限 0.85'), { target: OLD }),
       ];
       const civId = `civ:${year}:${id}`;
       const civReply: DecisionReply | undefined = yield {
@@ -2061,7 +2148,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       };
       if (civReply ? civReply.key === 'none' : rollCivil > pCivil) continue;
       diag.civilWar++;
-      const fCivRoll = fact('内戦の乱数（丸めない値）', rollCivil, civReply ? 'カードで決めたので使っていない' : `≤ ${pCivil} で内戦`, civReply ? undefined : true);
+      const fCivRoll = withMeta(fact('内戦の乱数（丸めない値）', rollCivil, civReply ? 'カードで決めたので使っていない' : `≤ ${pCivil} で内戦`, civReply ? undefined : true), { target: OLD });
       const origin: Step[] = [
         `${polities[id].name}で王位継承をめぐる争いが起きる（危機の発生は確率のモデル）`,
         cE(`→ 版図の ${pct(over)} が統治の到達範囲の外にある`, civFacts[1]),
@@ -2078,8 +2165,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       record({ year, kind: 'civilwar', title: `${polities[id].name}の内戦（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [nid, id, ...nids.slice(1)], province: seat,
         ...(civReply ? { decision: { id: civId, key: civReply.key, mode: civReply.mode } } : {}),
         facts: [...civFacts, fCivRoll,
-          fact('自立した勢力の数（元の国を除く）', nids.length, '1 + 到達範囲の外の州 15 州ごとに 1、最大 4'),
-          fact('分立した州', nids.reduce((x, y) => x + ownedBy(y).length, 0), undefined, undefined, '州')] });
+          // 新しく立った国（新国）の一覧と、その国々に移った州の一覧
+          withMeta(fact('自立した勢力の数（元の国を除く）', nids.length, '1 + 到達範囲の外の州 15 州ごとに 1、最大 4'), { target: OLD, members: nids.map(polityRef) }),
+          withMeta(fact('分立した州', nids.reduce((x, y) => x + ownedBy(y).length, 0), undefined, undefined, '州'), { target: nids.map(polityRef).join(','), members: nids.flatMap((y) => ownedBy(y)).map(provinceRef) })] });
     }
     // 内戦で領土が変わったので、兵力を数え直す（分立した国も含める）
     for (const pl of polities) {
@@ -2087,26 +2175,26 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (!dists.has(pl.id)) dists.set(pl.id, distFrom(pl.id));
       power.set(pl.id, powerOf(pl.id, dists.get(pl.id)!, year));
     }
-    /** 州 t での防衛力: 首都からの兵站 × 国境の障壁 × 城塞 × 戦時中の消耗 */
-    const defenseOf = (b: number, t: number, barrier: number) => {
-      const db = dists.get(b)!;
-      const proj = Math.exp(-(db.get(t) ?? 0) / (reachOf(b, year) * 1.2));
-      return power.get(b)! * proj * (1 + 0.8 * barrier) * (1 + 0.5 * P[t].fortress) * (1 + effectOf(b).defense * defenseBase(b, t)) * (atWarUntil[b] >= year ? 0.6 : 1) * (crisisUntil[b] >= year ? 0.45 : 1);
-    };
-    /** 攻撃側の兵力 / 防衛側の兵力（州 t 付近）。raw=true なら攻撃力そのもの / 1 */
-    const localRatio = (a: number, b: number, t: number, barrier: number, raw = false) => {
+    /** 局地的な兵力比の入力（州 t 付近）。加勢国の兵力は allies に渡す。比の計算は warLocalRatio（保存値からの再計算と同じ関数） */
+    const ratioInputs = (a: number, b: number, t: number, barrier: number, allies: readonly number[] = []): WarRatioInputs => {
       const da = dists.get(a)!;
       // 勢いのある軍は遠征に慣れ、現地で兵と糧を集めるので、遠くまで攻め込める
-      const ra = reachOf(a, year) * (1 + 0.7 * momentum[a]);
-      const atk = power.get(a)! * Math.exp(-(da.get(t) ?? ra * 2) / (ra * 1.2));
-      return atk / Math.max(1, defenseOf(b, t, barrier)) * (raw ? 1 : 1);
+      const ra = reachOf(a, year) * (1 + WAR_RATIO_COEF.momentumReach * momentum[a]);
+      return {
+        atkPower: power.get(a)!, atkDist: da.get(t) ?? ra * 2, atkReach: ra,
+        defPower: power.get(b)!, defDist: dists.get(b)!.get(t) ?? 0, defReach: reachOf(b, year),
+        barrier, fortress: P[t].fortress, defenseMult: 1 + effectOf(b).defense * defenseBase(b, t),
+        atWar: atWarUntil[b] >= year ? 1 : 0, crisis: crisisUntil[b] >= year ? 1 : 0,
+        allyPowers: allies.map((c) => power.get(c)!),
+      };
     };
+    /** 攻撃側の兵力 / 防衛側の兵力（州 t 付近、加勢なし） */
+    const localRatio = (a: number, b: number, t: number, barrier: number) => warLocalRatio(ratioInputs(a, b, t, barrier)).ratio;
     /**
      * 講和の条件: 勝った側が取る州。数は兵力比と戦争目的で決まり（目的が限られていれば少なく）、
      * 取れるのは占領地から続く相手の州のうち、攻撃側の統治の到達範囲の 1.5 倍以内（兵站の届く所）だけ
      */
-    const termsBudget = (a: number, ratio: number, goal: MotiveKind) =>
-      Math.max(1, Math.round((1 + 1.6 * Math.log2(Math.max(1, ratio))) * GOAL_MULT[goal] * (1 + 0.5 * momentum[a])));
+    const termsBudget = (a: number, ratio: number, goal: MotiveKind) => peaceBudget(ratio, goal, momentum[a]);
     const peaceTerms = (a: number, b: number, t: number, ratio: number, goal: MotiveKind) => {
       const budget = termsBudget(a, ratio, goal);
       const da = dists.get(a) ?? distFrom(a);
@@ -2171,11 +2259,18 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           if (b < 0 || b === a) continue;
           const motives: Motive[] = [];
           const tp = P[t];
+          // 動機の計算値の対象: 攻撃側（自国・領内）・争う州（相手の州）・その組み合わせ
+          const onA = (f: Fact) => withMeta(f, { target: polityRef(a) });
+          const onT = (f: Fact) => withMeta(f, { target: provinceRef(t) });
+          const onAT = (f: Fact) => withMeta(f, { target: `${polityRef(a)},${provinceRef(t)}` });
+          const onAB = (f: Fact) => withMeta(f, { target: `${polityRef(a)},${polityRef(b)}` });
           if (famineShare > 0.3 && famineUntil[t] <= year && !polities[a].kind.startsWith('horde')) {
-            motives.push({ kind: 'food', weight: 0.5 + famineShare, facts: [fact('凶作の州の人口比', famineShare, '> 0.3', true), fact('相手の州は凶作でない', 1, '= 1', true)], chain: [`干ばつで${polities[a].name}の ${pct(famineShare)} の土地が凶作`, '→ 民と兵を養えず、飢饉が起きる', `→ 被害の少ない隣の${regionName(t)}の穀物を求めて侵攻`] });
+            const fFam = withMeta(fact('凶作の州の人口比', famineShare, '> 0.3', true), { target: polityRef(a) });
+            const fNoFam = withMeta(fact('相手の州は凶作でない', 1, '= 1', true), { target: provinceRef(t) });
+            motives.push({ kind: 'food', weight: 0.5 + famineShare, facts: [fFam, fNoFam], chain: [cE(`干ばつで${polities[a].name}の人口の ${pct(famineShare)} を占める州が凶作`, fFam), '→ 民と兵を養えず、飢饉が起きる', `→ 被害の少ない隣の${regionName(t)}の穀物を求めて侵攻`] });
           }
           if (polities[a].kind === 'horde' && drought[i] > 0.2 && !tp.nomadic) {
-            motives.push({ kind: 'nomad', weight: 0.6 + drought[i], facts: [fact('国境の州の干ばつ度', drought[i], '> 0.2', true), fact('相手の州は農耕地（遊牧適地でない）', 1, '= 1', true)], chain: ['干ばつで草原の牧草が枯れる', '→ 牧草が減り、遊牧民は移動を迫られる（家畜の被害は計算していない: 推測）', `→ 騎馬の機動力で農耕地帯の${regionName(t)}へ南下・略奪`] });
+            motives.push({ kind: 'nomad', weight: 0.6 + drought[i], facts: [withMeta(fact('国境の州の干ばつ度', drought[i], '> 0.2', true), { target: provinceRef(i) }), onT(fact('相手の州は農耕地（遊牧適地でない）', 1, '= 1', true))], chain: ['干ばつで草原の牧草が枯れる', '→ 牧草が減り、遊牧民は移動を迫られる（家畜の被害は計算していない: 推測）', `→ 騎馬の機動力で農耕地帯の${regionName(t)}へ南下・略奪`] });
           }
           for (const r of strategic[t]) {
             if (r === 'salt') continue; // 塩は輸入後の不足量で判定する（下）
@@ -2187,16 +2282,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             if (r === 'manaCrystal') {
               const own = myProv.filter((i) => crystalAvail(i)).length;
               const exhausted = myProv.filter((i) => isDeposit[i] && !crystalAvail(i)).length;
-              const fOwn = fact('領内の魔石鉱床の州数（枯渇したものを除く）', own, own === 0 ? '= 0' : undefined, own === 0 ? true : undefined);
-              const fSuff = fact('国の魔石の充足率（産業 + 軍事への配分 / 需要）', crystalSufficiency, `< ${CRYSTAL_SHORT} または鉱床なし`, own === 0 || crystalShort);
+              const fOwn = onA(fact('領内の魔石鉱床の州数（枯渇したものを除く）', own, own === 0 ? '= 0' : undefined, own === 0 ? true : undefined));
+              const fSuff = onA(fact('国の魔石の充足率（産業 + 軍事への配分 / 需要）', crystalSufficiency, `< ${CRYSTAL_SHORT} または鉱床なし`, own === 0 || crystalShort));
               motives.push({ kind: 'resource', weight: 0.6, facts: [
                 fOwn,
-                own === 0 && exhausted > 0
+                onA(own === 0 && exhausted > 0
                   ? fact('領内の枯渇した魔石鉱床の州数', exhausted, '≥ 1 かつ掘れる鉱床なし（魔石枯渇に伴う生存圏拡大戦）', true)
-                  : fact('領内の枯渇した魔石鉱床の州数', exhausted),
+                  : fact('領内の枯渇した魔石鉱床の州数', exhausted)),
                 fSuff,
-                fact('相手の州の魔石鉱床', 1, '= 1', true),
-                fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true),
+                onT(fact('相手の州の魔石鉱床', 1, '= 1', true)),
+                onT(fact('相手の州の魔石の在庫 / 初期在庫', crystalStock[t] / Math.max(1e-12, crystalInitial[t]), `> ${DEPLETED}`, true)),
               ], chain: [
                 cF(own === 0 ? `${polities[a].name}の領内には掘れる魔石の鉱床がない` : `${polities[a].name}の魔石は需要の ${pct(crystalSufficiency)} しか賄えていない（鉱床 ${own} 州）`, fOwn, fSuff),
                 mF(`→ 魔石は魔道具の工房（産業）と魔術兵・魔道具の武具（軍事、戦力を最大 +${pct(MIL_BONUS)}）の触媒`),
@@ -2205,21 +2300,22 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               break;
             }
             const w = r === 'iron' || r === 'tin' ? 0.5 : 0.3;
-            motives.push({ kind: 'resource', weight: w, facts: [fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true), fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true),
-              fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true)], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
+            motives.push({ kind: 'resource', weight: w, facts: [onA(fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true)), onT(fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true)),
+              onA(fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true))], chain: [`${year < IRON_START ? '青銅器時代' : '鉄器時代'}: ${polities[a].name}の領内には${RESOURCE_INFO[r].name}がない`, `→ ${RESOURCE_INFO[r].name}は${r === 'tin' ? '青銅の武具に不可欠' : r === 'iron' ? '鉄の武具・農具に不可欠' : '富と交易の源'}`, `→ 鉱床のある${regionName(t)}を奪う`] });
             break;
           }
           // 塩: 交易路で輸入しても国全体の需要の SALT_SHORT 以上が足りず、相手の州が塩を余らせている産地
           if (salt && saltShort.ratio >= SALT_SHORT && salt.prod[t] > salt.demand[t]) {
+            const fSaltRatio = withMeta(fact('輸入後の不足率', saltShort.ratio, `≥ ${SALT_SHORT}`, true), { target: polityRef(a) });
             motives.push({ kind: 'resource', weight: 0.4 * Math.min(2, saltShort.ratio / SALT_SHORT), facts: [
-              fact('国の塩の需要（t/年）', saltShort.demand),
-              fact('国内の生産（t/年）', saltShort.prod),
-              fact('交易路での輸入（t/年）', saltShort.imported),
-              fact('輸入後の不足量（州ごとの合計、t/年）', saltShort.deficit),
-              fact('輸入後の不足率', saltShort.ratio, `≥ ${SALT_SHORT}`, true),
-              fact('相手の州の塩の余剰（t/年）', salt.prod[t] - salt.demand[t], '> 0', true),
+              withMeta(fact('国の塩の需要（t/年）', saltShort.demand), { target: polityRef(a) }),
+              withMeta(fact('国内の生産（t/年）', saltShort.prod), { target: polityRef(a) }),
+              withMeta(fact('交易路での輸入（t/年）', saltShort.imported), { target: polityRef(a) }),
+              withMeta(fact('輸入後の不足量（州ごとの合計、t/年）', saltShort.deficit), { target: polityRef(a) }),
+              fSaltRatio,
+              withMeta(fact('相手の州の塩の余剰（t/年）', salt.prod[t] - salt.demand[t], '> 0', true), { target: provinceRef(t) }),
             ], chain: [
-              `${polities[a].name}は塩の需要の ${pct(saltShort.ratio)} を、交易で輸入しても賄えない`,
+              cE(`${polities[a].name}は塩の需要の ${pct(saltShort.ratio)} を、交易で輸入しても賄えない`, fSaltRatio),
               '→ 塩は食料の保存と家畜に不可欠',
               `→ 塩を余らせている産地の${regionName(t)}を奪う`,
             ] });
@@ -2235,19 +2331,19 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           }
           if (up !== undefined) {
             motives.push({ kind: 'rivermouth', weight: 0.7, facts: [
-              fact('相手の州にある海への河口（水系 id）', up.system, '= 自国の上流の州の水系', true),
-              fact('自国の上流の州（州 id）', up.prov),
-              fact('その州の水が相手の州を通って海へ出る', 1, '= 1', true),
-              fact('その水系で通る下流の州の数', up.through.length),
+              onT(fact('相手の州にある海への河口（水系 id）', up.system, '= 自国の上流の州の水系', true)),
+              withMeta(fact('自国の上流の州（州 id）', up.prov), { target: `${polityRef(a)},${provinceRef(up.prov)}` }),
+              withMeta(fact('その州の水が相手の州を通って海へ出る', 1, '= 1', true), { target: `${provinceRef(up.prov)},${provinceRef(t)}` }),
+              withMeta(fact('その水系で通る下流の州の数', up.through.length), { target: provinceRef(up.prov), members: up.through.map(provinceRef) }),
             ], chain: [`${polities[a].name}は大河の上・中流域を領有`, `→ その川は${polities[b].name}領の${regionName(t)}を通って海に注ぐ`, '→ 河口を押さえられると、海への出口と交易に通行税をかけられる', '→ 流域の出口を奪う'] });
           } else if (tp.basin >= 0 && tp.basin === capBasin) {
             // 上流・下流の関係は、州の水の経路（州内の全セルの経路）で判定する
             const aUp = myProv.some((i) => P[i].drains.some((x) => x.through.includes(t)));
             const aDown = P[t].drains.some((x) => x.through.some((j) => owner[j] === a));
             motives.push({ kind: 'basin', weight: 0.35, facts: [
-              fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true),
-              fact('自国の州の水が相手の州を通って流れる（自国が上流）', aUp ? 1 : 0),
-              fact('相手の州の水が自国の州を通って流れる（自国が下流）', aDown ? 1 : 0),
+              onAT(fact('相手の州の水系 = 自国首都の水系', tp.basin, `= ${capBasin}`, true)),
+              onAT(fact('自国の州の水が相手の州を通って流れる（自国が上流）', aUp ? 1 : 0)),
+              onAT(fact('相手の州の水が自国の州を通って流れる（自国が下流）', aDown ? 1 : 0)),
             ], chain: [
               `${regionName(t)}は${polities[a].name}の首都と同じ大河の流域にある`,
               aUp ? `→ ${polities[a].name}の州の水は${regionName(t)}を通って流れる（${polities[a].name}が上流）`
@@ -2257,29 +2353,30 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             ] });
           }
           if (!hasCoast && tp.coastal) {
-            motives.push({ kind: 'sea', weight: 0.5, facts: [fact('自国の沿岸州の数', 0, '= 0', true), fact('相手の州は沿岸', 1, '= 1', true)], chain: [`${polities[a].name}は内陸国で港を持たない`, '→ 交易は隣国の港を通るしかなく、関税と封鎖に弱い', `→ 海に面した${regionName(t)}を求める`] });
+            motives.push({ kind: 'sea', weight: 0.5, facts: [onA(fact('自国の沿岸州の数', 0, '= 0', true)), onT(fact('相手の州は沿岸', 1, '= 1', true))], chain: [`${polities[a].name}は内陸国で港を持たない`, '→ 交易は隣国の港を通るしかなく、関税と封鎖に弱い', `→ 海に面した${regionName(t)}を求める`] });
           }
           const relA = stateReligion(a), relB = stateReligion(b);
           if (tp.sanctuary > 0.5 && !hasSanct) {
             const infidel = relA >= 0 && relB !== relA;
-            const fSan = ffact('相手の州の聖地度', tp.sanctuary, '> 0.5', true);
-            const fOwnSan = fact('自国の聖地の数', 0, '= 0', true);
-            motives.push({ kind: 'sanctuary', weight: infidel ? 0.6 : 0.45, facts: [fSan, fOwnSan, fact('国教が異なる（= 1 なら重み 0.6）', infidel ? 1 : 0)], chain: [
+            const fSan = onT(ffact('相手の州の聖地度', tp.sanctuary, '> 0.5', true));
+            const fOwnSan = onA(fact('自国の聖地の数', 0, '= 0', true));
+            motives.push({ kind: 'sanctuary', weight: infidel ? 0.6 : 0.45, facts: [fSan, fOwnSan, onAB(fact('国教が異なる（= 1 なら重み 0.6）', infidel ? 1 : 0))], chain: [
               cF(`${regionName(t)}は聖地度 ${tp.sanctuary.toFixed(2)}（> 0.5）の聖地（地脈のマナが噴き出す）で、自国に聖地はない`, fSan, fOwnSan),
               iF('→ 聖地を押さえた者が信仰上の正統性を得る（解釈）'),
               infidel ? `→ ${religions[relA].name}の聖地を異教徒（${relB >= 0 ? religions[relB].name : '祖霊信仰'}）の手から奪還する` : '→ 聖地の「解放・保護」を名目に侵攻',
             ] });
           }
           if (relA >= 0 && relB !== relA && religions[relA].militant != null) {
-            motives.push({ kind: 'holy', weight: 0.3, facts: [fact('国教が聖戦を説くようになった年', religions[relA].militant!, `異教徒の国との戦争 ${INFIDEL_WARS} 回以上で育つ`, true, '年'), fact('相手の国教が異なる', 1, '= 1', true)], chain: [
-              `${polities[a].name}の国教 ${religions[relA].name}（${RELIGION_KIND[religions[relA].kind]}）は、${religions[relA].militant} 年から異教徒との戦いを説く`,
+            const fMilYear = withMeta(fact('国教が聖戦を説くようになった年', religions[relA].militant!, `異教徒の国との戦争 ${INFIDEL_WARS} 回以上で育つ`, true, '年'), { target: polityRef(a) });
+            motives.push({ kind: 'holy', weight: 0.3, facts: [fMilYear, withMeta(fact('相手の国教が異なる', 1, '= 1', true), { target: `${polityRef(a)},${polityRef(b)}` })], chain: [
+              cE(`${polities[a].name}の国教 ${religions[relA].name}（${RELIGION_KIND[religions[relA].kind]}）は、${religions[relA].militant} 年から異教徒との戦いを説く`, fMilYear),
               `→ 隣の${polities[b].name}は${relB >= 0 ? religions[relB].name : '祖霊・精霊信仰'}を奉じる`,
               '→ 聖職者が聖戦を呼びかけると考えられる（推測）',
             ] });
           }
           const ca = stateCulture(a);
           if (ca >= 0 && cultureOf[t] === ca && stateCulture(b) !== ca) {
-            motives.push({ kind: 'irredentism', weight: 0.35, facts: [fact('相手の州の民族 = 自国の支配民族', cultureOf[t], `= ${ca}`, true), fact('相手国の支配民族が異なる', 1, '= 1', true)], chain: [
+            motives.push({ kind: 'irredentism', weight: 0.35, facts: [onAT(fact('相手の州の民族 = 自国の支配民族', cultureOf[t], `= ${ca}`, true)), onAB(fact('相手国の支配民族が異なる', 1, '= 1', true))], chain: [
               `${regionName(t)}には${cultures[ca].name}が住むが、${polities[b].name}（${stateCulture(b) >= 0 ? cultures[stateCulture(b)].name : '他民族'}の国）の支配下にある`,
               '→ 言葉と習慣を同じくする同胞の土地',
               '→ 民族の統一を領有の名目に掲げる',
@@ -2287,10 +2384,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           }
           if (traffic[t] > 0.5) {
             const rank = Array.from(traffic).filter((v) => v > traffic[t]).length + 1;
-            motives.push({ kind: 'trade', weight: 0.2 + (traffic[t] - 0.5), facts: [fact('相手の州の交易量（世界最大 = 1）', traffic[t], '> 0.5', true), fact('交易量の順位', rank)], chain: [
-              `${regionName(t)}は交易路の要衝（通行量は世界で ${rank} 番目）`,
-              tp.coastal || tp.riverMouth ? '→ 港を通る船から関税・通行税が入る' : '→ 街道を通る隊商から関所の通行税が入る',
-              '→ その富で傭兵と艦隊を養い、道路と官僚制で遠くまで統治できる',
+            const fTraffic = withMeta(fact('相手の州の交易量（世界最大 = 1）', traffic[t], '> 0.5', true), { target: provinceRef(t) });
+            const fRank = withMeta(fact('交易量の順位', rank, undefined, undefined, '位'), { target: provinceRef(t) });
+            motives.push({ kind: 'trade', weight: 0.2 + (traffic[t] - 0.5), facts: [fTraffic, fRank], chain: [
+              cE(`${regionName(t)}は交易路の要衝（通行量は世界で ${rank} 番目）`, fTraffic, fRank),
+              // 関税・傭兵・艦隊・官僚制の個々の機構は計算していない。交易の富（wealth）が兵力に掛かることだけがモデルにある
+              iE(`→ 動機の解釈（以下の機構は個別に計算していない）: ${tp.coastal || tp.riverMouth ? '港を通る船から関税・通行税が入り' : '街道を通る隊商から関所の通行税が入り'}、その富で傭兵や艦隊を養い、統治を遠くまで広げられると考えられる。モデルで計算するのは、交易の富が兵力に掛かる係数だけ`, fTraffic),
               `→ 要衝を${polities[b].name}から奪う`,
             ] });
           }
@@ -2301,20 +2400,19 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             const prevB = prevPower.get(b);
             const growth = prevB ? pb / prevB : NaN;
             const buildup = growth >= ARMAMENT_GROWTH;
-            const facts = [
-              fact('国境の障壁', l.barrier, '< 0.15', true),
-              fact('相手の総合軍事力 / 自国の総合軍事力', pb / pa, '0.6〜1.6', true),
-              fact('相手の総合軍事力の前期比（人口・尚武・兵站・富・飢饉・忠誠の合成）', Number.isFinite(growth) ? growth : NaN, `≥ ${ARMAMENT_GROWTH} なら「伸長」`, Number.isFinite(growth) ? buildup : undefined),
-            ];
+            const fBar = withMeta(fact('国境の障壁', l.barrier, '< 0.15', true), { target: `${polityRef(a)},${polityRef(b)}` });
+            const fPow = withMeta(fact('相手の総合軍事力 / 自国の総合軍事力', pb / pa, '0.6〜1.6', true), { target: `${polityRef(b)},${polityRef(a)}` });
+            const fGrowth = withMeta(fact('相手の総合軍事力の前期比（人口・尚武・兵站・富・飢饉・忠誠の合成）', Number.isFinite(growth) ? growth : NaN, `≥ ${ARMAMENT_GROWTH} なら「伸長」`, Number.isFinite(growth) ? buildup : undefined), { target: polityRef(b) });
+            const facts = [fBar, fPow, fGrowth];
             motives.push({ kind: 'security', weight: buildup ? 0.35 : 0.25, facts, chain: buildup
-              ? [`${polities[a].name}と${polities[b].name}の間は障壁の小さい国境（山も川もない）`, `→ ${polities[b].name}の総合軍事力（人口・富などを含む）が 10 年前の ${growth.toFixed(2)} 倍に伸びた`, '→ 先に攻められれば守りきれないため、その伸長を脅威とみなして先制攻撃に踏み切る（推測）']
-              : [`${polities[a].name}と${polities[b].name}の間は障壁が小さく、戦力が拮抗（兵力比 ${(pb / pa).toFixed(2)}）`, '→ どちらも先に攻められれば守りきれない（安全保障のジレンマ）', '→ 先制攻撃の誘因がある'] });
+              ? [cE(`${polities[a].name}と${polities[b].name}の間は障壁の小さい国境（山も川もない）`, fBar), cE(`→ ${polities[b].name}の総合軍事力（人口・富などを含む）が前のターンの ${growth.toFixed(2)} 倍に伸びた`, fGrowth), '→ 先に攻められれば守りきれないため、その伸長を脅威とみなして先制攻撃に踏み切る（推測）']
+              : [cE(`${polities[a].name}と${polities[b].name}の間は障壁が小さく、戦力が拮抗（総合軍事力の比 ${(pb / pa).toFixed(2)}）`, fBar, fPow), '→ どちらも先に攻められれば守りきれない（安全保障のジレンマ）', '→ 先制攻撃の誘因がある'] });
           }
           if (momentum[a] >= MOMENTUM_MOTIVE) {
             // 征服の勢い: 連勝した君主と軍は次の征服を求め、勝ち馬に乗る諸侯・傭兵が集まる（正のフィードバック）
             motives.push({ kind: 'conquest', weight: 0.2 + 0.5 * momentum[a], facts: [
-              fact('征服の勢い（勝つたびに増え、10 年ごとに ×0.94）', momentum[a], `≥ ${MOMENTUM_MOTIVE}`, true),
-              fact('兵力への上乗せ（1 + 勢い）', 1 + momentum[a]),
+              onA(fact('征服の勢い（勝つたびに増え、10 年ごとに ×0.94）', momentum[a], `≥ ${MOMENTUM_MOTIVE}`, true)),
+              onA(fact('兵力への上乗せ（1 + 勢い）', 1 + momentum[a])),
             ], chain: [`${polities[a].name}は近年の戦争に勝ち続けている`, '→ 戦利品と名声で兵が集まり、軍は勝つことに慣れている', `→ 勢いのあるうちに隣の${polities[b].name}へ版図を広げる`] });
           }
           if (motives.length === 0) continue;
@@ -2334,8 +2432,6 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const b = owner[t];
       const db = dists.get(b) ?? distFrom(b);
       void db;
-      const atk = localRatio(a, b, t, best.border, true);
-      let def = 1;
       // 勢力均衡: 攻撃側が突出していれば、B の他の隣国が加勢する
       const allies: number[] = [];
       // 地域の勢力均衡: A と、A に接する国々の合計兵力のうち A が 4 割を超えると、周辺が警戒して加勢する
@@ -2351,11 +2447,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           if (touchesA && power.get(c)! < power.get(a)!) {
             if (trng.next() > 0.6) continue; // 同盟は確実ではない（自国の都合・距離）
             allies.push(c);
-            def += (power.get(c)! * 0.3) / Math.max(1, defenseOf(b, t, best.border));
           }
         }
       }
-      const ratio = atk / Math.max(1, def);
+      // 局地的な兵力比: 入力を保存し、同じ関数で計算する（保存値から再計算できる）
+      const rIn = ratioInputs(a, b, t, best.border, allies);
+      const rOut = warLocalRatio(rIn);
+      const ratio = rOut.ratio;
       if (ratio < 1.1) continue;
       diag.warRatio++;
       // 同じ信仰の国どうしは教会・神殿が調停し、戦争は起きにくい
@@ -2366,7 +2464,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const pPressure = logistic(pressure, WAR_LOGISTIC.mid, WAR_LOGISTIC.slope);
       const pStart = pPressure * smoothstep(1.1, 1.9, ratio) * (sameFaith ? 0.55 : 1);
       const rollStart = trng.next();
-      const pWin = ratio * ratio / (1 + ratio * ratio);
+      const pWin = winProbability(ratio);
       // 分岐点: 共通因果ごとに 1 枚（最大 4 枚）+「開戦しない」。確率は開戦確率を共通因果の圧力の比で分ける
       const warOptions: DecisionOption[] = groups.slice(0, 4).map((gr) => ({
         key: `war:${gr.cause}`,
@@ -2422,6 +2520,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const taken: number[] = [];
       let annexed = false;
       let annexRest = 0;
+      let annexList: number[] = [];
       const annexPowerRatio = (power.get(b) ?? 0) / Math.max(1e-12, power.get(a) ?? 0);
       const goal = best.motives[0].kind;
       let terms = { taken: [] as number[], budget: 0, capped: false };
@@ -2436,6 +2535,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           for (const i of bLeft) { owner[i] = a; taken.push(i); conqueredAt[i] = year; }
           annexed = true;
           annexRest = bLeft.length;
+          annexList = bLeft;
         }
         // 勢い: 勝つたびに増える（取った州が多いほど大きい）。負けた側の勢いは失われる
         momentum[a] = Math.min(MOMENTUM_MAX, momentum[a] + 0.2 + 0.06 * Math.sqrt(taken.length));
@@ -2457,11 +2557,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             capital[c] = -1;
             submitted.push(c);
             diag.submit++;
-            const fMom = fact('勝者の征服の勢い', momentum[a], '≥ 0.5', true);
-            const fCp = fact('小国の州数', cp.length, `≤ ${ANNEX_MAX_PROVINCES}`, true);
-            const fPc = fact('小国の兵力 / 勝者の兵力', pc / power.get(a)!, `< 0.12 × (1 + 勢い) = ${(0.12 * (1 + momentum[a])).toFixed(2)}`, true);
-            const fPSub = fact('服属の確率（0.3 × 勢い）', pSub);
-            const fRollSub = fact('服属の乱数（丸めない値）', rollSub, `< ${pSub.toFixed(3)} で服属`, true);
+            // 対象: 勝者（宗主になる国）・服属した小国とその州
+            const W = polityRef(a), S = polityRef(c);
+            const fMom = withMeta(fact('勝者の征服の勢い', momentum[a], '≥ 0.5', true), { target: W });
+            const fCp = withMeta(fact('小国の州数', cp.length, `≤ ${ANNEX_MAX_PROVINCES}`, true), { target: S, members: cp.map(provinceRef) });
+            const fPc = withMeta(fact('小国の兵力 / 勝者の兵力', pc / power.get(a)!, `< 0.12 × (1 + 勢い) = ${(0.12 * (1 + momentum[a])).toFixed(2)}`, true), { target: `${S},${W}` });
+            const fPSub = withMeta(fact('服属の確率（0.3 × 勢い）', pSub), { target: `${S},${W}` });
+            const fRollSub = withMeta(fact('服属の乱数（丸めない値）', rollSub, `< ${pSub.toFixed(3)} で服属`, true), { target: `${S},${W}` });
             record({ year, kind: 'annex', title: `${polities[c].name}が${polities[a].name}に服属`, polities: [a, c], province: cp[0], chain: [
               cE(`${polities[a].name}は勝ち続けている（征服の勢い ${momentum[a].toFixed(2)}）`, fMom),
               cE(`→ 隣の小国${polities[c].name}（${cp.length} 州）は、兵力が${polities[a].name}の ${pct(pc / power.get(a)!)} しかない`, fCp, fPc),
@@ -2481,36 +2583,57 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const motives = best.motives;
       // 計算値は対象ごとに分ける（攻撃側 a・防衛側 b・争う州 t・加勢した国）。文は計算値から作る
       const A = polityRef(a), B = polityRef(b), T = provinceRef(t);
+      const AB = `${A},${B}`, ABT = `${A},${B},${T}`;
+      const barrierName = best.kind === 'plain' ? '平原' : best.kind === 'mountain' ? '山脈' : best.kind === 'river' ? '大河' : best.kind === 'wilds' ? '魔境' : best.kind === 'desert' ? '砂漠' : best.kind === 'forest' ? '密林' : '海';
+      // 局地的な兵力比の入力（保存値から warLocalRatio で比を再計算できる）
+      const fIn = {
+        atkPower: withMeta(fact('兵力比の入力: 攻撃側の兵力（国全体）', rIn.atkPower), { target: A }),
+        atkDist: withMeta(fact('兵力比の入力: 攻撃側の首都から争う州までの統治距離', rIn.atkDist), { target: `${A},${T}` }),
+        atkReach: withMeta(fact('兵力比の入力: 攻撃側の実効の到達範囲（勢い込み）', rIn.atkReach), { target: A, formula: `到達範囲 × (1 + ${WAR_RATIO_COEF.momentumReach} × 勢い)` }),
+        defPower: withMeta(fact('兵力比の入力: 防衛側の兵力（国全体）', rIn.defPower), { target: B }),
+        defDist: withMeta(fact('兵力比の入力: 防衛側の首都から争う州までの統治距離', rIn.defDist), { target: `${B},${T}` }),
+        defReach: withMeta(fact('兵力比の入力: 防衛側の到達範囲', rIn.defReach), { target: B }),
+        barrier: withMeta(fact(`兵力比の入力: 国境の障壁（${barrierName}）`, rIn.barrier), { target: T }),
+        fortress: withMeta(fact('兵力比の入力: 争う州の砦', rIn.fortress), { target: T }),
+        defenseMult: withMeta(fact('政体による防衛の係数（防衛側）', rIn.defenseMult), { target: `${B},${T}`, formula: '1 + 係数 × 争う州の尚武か遊牧民との境の砦' }),
+        atWar: withMeta(fact('兵力比の入力: 防衛側は別の戦争の最中', rIn.atWar), { target: B }),
+        allies: allies.map((c, k) => withMeta(fact(`兵力比の入力: 加勢国の兵力（加勢の ${k + 1} 番目）`, rIn.allyPowers[k]), { target: polityRef(c) })),
+      };
+      const fCrisis = withMeta(fact('相手は王位継承の危機', rIn.crisis), { target: B });
+      const fAtk = withMeta(fact('争う州での攻撃側の兵力（兵站の減衰後）', rOut.atk), { target: `${A},${T}`, formula: `攻撃側の兵力 × exp(−距離 / (実効の到達範囲 × ${WAR_RATIO_COEF.reachAtk}))` });
+      const fDef = withMeta(fact('争う州での防衛側の防衛力', rOut.defense), { target: `${B},${T}`, formula: '防衛側の兵力 × 兵站 × 障壁 × 砦 × 政体の防衛係数 × 戦時中 × 継承の危機（係数はモデルの規則の段）' });
+      const fAllyF = withMeta(fact('加勢の係数', rOut.allyFactor), { target: allies.length ? allies.map(polityRef).join(',') : B, formula: `1 + Σ 加勢国の兵力 × ${WAR_RATIO_COEF.ally} / max(1, 防衛力)` });
       const fWRatio = withMeta(fact('局地的な兵力比（攻撃側 / 防衛側。防衛側の加勢と双方の兵站の減衰を含む）', ratio, '≥ 1.1', true, '倍'), {
-        target: `${A},${B},${T}`, formula: '攻撃側の兵力 × exp(−首都からの距離 / (到達範囲 × 1.2)) / (防衛側の防衛力 × (1 + Σ 加勢国の兵力 × 0.3 / 防衛側の防衛力))',
+        target: ABT, formula: '争う州での攻撃側の兵力 / max(1, 防衛力) / 加勢の係数',
       });
+      const ratioInputFacts = [fIn.atkPower, fIn.atkDist, fIn.atkReach, fIn.defPower, fIn.defDist, fIn.defReach, fIn.barrier, fIn.fortress, fIn.defenseMult, fIn.atWar, fCrisis, ...fIn.allies, fAtk, fDef, fAllyF];
       const milA = milBonusFacts('攻撃側', milUseOf(a), A);
       const milB = milBonusFacts('防衛側', milUseOf(b), B);
       const fMilUseA = withMeta(ffact('軍事への魔石の配分の充足率（攻撃側）', milUseOf(a)), { target: A });
       const fMilUseB = withMeta(ffact('軍事への魔石の配分の充足率（防衛側）', milUseOf(b)), { target: B });
-      const fCrisis = withMeta(fact('相手は王位継承の危機', crisisUntil[b] >= year ? 1 : 0), { target: B });
-      const fAllies = withMeta(fact('加勢した国', allies.length, undefined, undefined, 'か国'), { target: allies.length ? allies.map(polityRef).join(',') : B, members: allies.map(polityRef) });
-      const fPWin = withMeta(fact('攻撃側の勝利確率', pWin), { target: `${A},${B},${T}`, formula: '兵力比² / (1 + 兵力比²)' });
-      const fRollWin = withMeta(fact('勝敗の乱数（丸めない値）', rollWin, `< ${pWin}（勝利確率）で攻撃側の勝利`, win), { target: `${A},${B},${T}` });
+      // 対象は加勢を受けた防衛側、加勢した国は一覧（members）
+      const fAllies = withMeta(fact('加勢した国', allies.length, undefined, undefined, 'か国'), { target: B, members: allies.map(polityRef) });
+      const fPWin = withMeta(fact('攻撃側の勝利確率', pWin), { target: ABT, formula: '兵力比² / (1 + 兵力比²)' });
+      const fRollWin = withMeta(fact('勝敗の乱数（丸めない値）', rollWin, `< ${pWin}（勝利確率）で攻撃側の勝利`, win), { target: ABT });
+      const fMomBefore = withMeta(fact('攻撃側の征服の勢い（戦前）', momentumBefore), { target: A });
       const fBudget = win ? withMeta(fact('講和で取れる州の上限', terms.budget, undefined, undefined, '州'), { target: A, formula: `max(1, round((1 + 1.6 × log2 兵力比) × 目的の倍率 ${GOAL_MULT[goal]} × (1 + 0.5 × 勢い)))` }) : null;
-      const fTakenW = win ? withMeta(fact('講和で移った州（併合を含む）', taken.length, undefined, undefined, '州'), { target: A, members: taken.map(provinceRef) }) : null;
+      const fCapped = win ? withMeta(fact('兵站の届かない州を講和の候補から除いた', terms.capped ? 1 : 0), { target: AB }) : null;
+      // 講和で獲得・併合で追加・総数を別の計算値にする（州 ID の一覧つき）。文はこの 3 つの値から作る
+      const tf = win ? peaceTransferFacts(terms.taken, annexList, A) : null;
       const fSubmitted = withMeta(fact('勝ちの勢いで服属した国', submitted.length, undefined, undefined, 'か国'), { target: A, members: submitted.map(polityRef) });
-      const barrierName = best.kind === 'plain' ? '平原' : best.kind === 'mountain' ? '山脈' : best.kind === 'river' ? '大河' : best.kind === 'wilds' ? '魔境' : best.kind === 'desert' ? '砂漠' : best.kind === 'forest' ? '密林' : '海';
+      const nameOf = (m: string) => polities[Number(m.split(':')[1])].name;
       const chain: Step[] = [
         ...motives[0].chain,
         ...motives.slice(1).map((m) => `（加えて: ${MOTIVE_INFO[m.kind].name}）`),
-        cE(warRatioText(polities[b].name, regionName(t), fWRatio, barrierName, allies.length), fWRatio, ...(allies.length ? [fAllies] : [])),
-        ...(milUseOf(a) > 0 || milUseOf(b) > 0 ? [cF(milStepText(polities[a].name, polities[b].name, milA.rate, milB.rate, WAR_MULT), milA.rate, milB.rate, fMilUseA, fMilUseB)] : []),
-        ...(crisisUntil[b] >= year ? [cE(`機会: ${polities[b].name}は王位継承の危機にある（防衛力 ×0.45 として計算）`, fCrisis)] : []),
+        cE(warRatioText(polities[b].name, regionName(t), fWRatio, barrierName, allies.length), fWRatio, fAllies, ...ratioInputFacts),
+        mE(`→ ${WAR_RATIO_RULE}`),
+        ...(milUseOf(a) > 0 || milUseOf(b) > 0 ? [cF(milStepText(polities[a].name, polities[b].name, milA.rate, milB.rate), milA.rate, milB.rate, fMilUseA, fMilUseB), mF(`→ モデルの規則: 戦時は魔石の消費が ${WAR_MULT} 倍になり、備蓄を使う（仮置き）`)] : []),
+        ...(rIn.crisis ? [cE(`機会: ${polities[b].name}は王位継承の危機にある（防衛力の係数はモデルの規則の段）`, fCrisis)] : []),
         // 国名は加勢した国の計算値（members）と同じ一覧から書く
-        ...(allies.length ? [cE(`勢力均衡: ${fAllies.members!.map((m) => polities[Number(m.split(':')[1])].name).join('・')}が${polities[b].name}に加勢`, fAllies), `→ ${polities[a].name}の膨張を恐れたと考えられる（解釈）`] : []),
+        ...(allies.length ? [cE(`勢力均衡: ${fAllies.members!.map(nameOf).join('・')}が${polities[b].name}に加勢`, fAllies), `→ ${polities[a].name}の膨張を恐れたと考えられる（解釈）`] : []),
         cE(`→ 攻撃側の勝利確率 ${pWin.toFixed(2)} の判定で${win ? `${polities[a].name}が勝利` : `${polities[b].name}が防衛に成功`}`, fPWin, fRollWin),
-        ...(win
-          ? annexed
-            ? [cE(`→ 講和で ${terms.taken.length} 州を獲得。残る ${annexRest} 州も明け渡され、${polities[b].name}は併合される（同じ年の「併合」の記録と同じ出来事）`, fTakenW!, fBudget!)]
-            : [cE(`→ 講和で ${taken.length} 州を獲得（戦争目的「${MOTIVE_INFO[goal].name}」と兵力比から最大 ${terms.budget} 州${terms.capped ? '。兵站の届かない州は取らない' : ''}）`, fTakenW!, fBudget!)]
-          : []),
-        ...(submitted.length ? [cE(`→ 勝ちの勢いに押され、${fSubmitted.members!.map((m) => polities[Number(m.split(':')[1])].name).join('・')}が服属`, fSubmitted)] : []),
+        ...(tf ? [cE(peaceText(tf, polities[b].name, terms.budget, terms.capped, MOTIVE_INFO[goal].name), tf.peace, tf.annex, tf.total, fBudget!, fCapped!)] : []),
+        ...(submitted.length ? [cE(`→ 勝ちの勢いに押され、${fSubmitted.members!.map(nameOf).join('・')}が服属`, fSubmitted)] : []),
       ];
       record({
         year, kind: 'war', title: `${polities[a].name}・${polities[b].name}戦争（${MOTIVE_INFO[motives[0].kind].name}）`,
@@ -2521,19 +2644,17 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         facts: [
           withMeta(fact('動機の重みの合計', best.score, '≥ 0.4', true), { target: A }),
           withMeta(fact('共通因果の圧力（同じ共通因果は最大値だけ）', pressure), { target: A, formula: groups.map((gr) => `${CAUSE_NAME[gr.cause]} ${gr.weight.toFixed(2)}`).join(' + ') }),
-          fWRatio, fAllies, milA.rate, milB.rate, milA.share, milB.share, fMilUseA, fMilUseB,
-          fact('政体による徴兵の係数（攻撃側 / 防衛側）', effectOf(a).levy, `防衛側 ${effectOf(b).levy}`),
-          withMeta(fact('政体による防衛の係数（防衛側）', 1 + effectOf(b).defense * defenseBase(b, best.t)), { target: `${B},${T}`, formula: '1 + 係数 × 争う州の尚武か遊牧民との境の砦' }),
-          fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0),
-          fCrisis,
-          fact('開戦確率', pStart),
-          chosen
+          fWRatio, fAllies, ...ratioInputFacts, milA.rate, milB.rate, milA.share, milB.share, fMilUseA, fMilUseB,
+          withMeta(fact('政体による徴兵の係数（攻撃側）', effectOf(a).levy), { target: A }),
+          withMeta(fact('政体による徴兵の係数（防衛側）', effectOf(b).levy), { target: B }),
+          withMeta(fact('同じ国教（教会の調停で開戦確率 ×0.55）', sameFaith ? 1 : 0), { target: AB }),
+          withMeta(fact('開戦確率', pStart), { target: ABT }),
+          withMeta(chosen
             ? fact('開戦の乱数（丸めない値。カードで決めたので使っていない）', rollStart)
-            : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦。カードの確率を積み上げた区間で、どのカードかが決まる`, true),
-          fact(`${chosen ? '選ばれた' : '乱数で引いた'}カード: ${drawn.title}（共通因果: ${drawn.cause ? CAUSE_NAME[drawn.cause] : '—'}）の確率`, drawn.p),
-          fPWin, fRollWin,
-          fact('攻撃側の征服の勢い（戦前）', momentumBefore),
-          ...(win ? [fBudget!, fTakenW!] : []),
+            : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦。カードの確率を積み上げた区間で、どのカードかが決まる`, true), { target: ABT }),
+          withMeta(fact(`${chosen ? '選ばれた' : '乱数で引いた'}カード: ${drawn.title}（共通因果: ${drawn.cause ? CAUSE_NAME[drawn.cause] : '—'}）の確率`, drawn.p), { target: A }),
+          fPWin, fRollWin, fMomBefore,
+          ...(win ? [fBudget!, fCapped!, tf!.peace, tf!.annex, tf!.total] : []),
           ...(submitted.length ? [fSubmitted] : []),
         ],
       });
@@ -2548,15 +2669,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const uMil = trng.next();
         if (uMil >= pMil) continue;
         rel.militant = year;
+        const relRef = `religion:${rx}`;
+        const fWars = withMeta(fact('異教徒の国との戦争の回数（この宗教を国教とする国の合計）', infidelWars[rx], `≥ ${INFIDEL_WARS}`, true, '回'), { target: relRef });
+        const fPMil = withMeta(fact(`聖戦の教義が育つ確率（${RELIGION_KIND[rel.kind]}、異教徒との戦争 1 回あたり）`, pMil, '武神 0.1 / 天空神 0.05 / 泉 0.01 / 多神教・魔導 0.002（仮置き）'), { target: relRef });
+        const fUMil = withMeta(fact('乱数（丸めない値）', uMil, `< ${pMil}`, true), { target: relRef });
         record({ year, kind: 'religion', title: `${rel.name}が聖戦を説くようになる`, subject: RELIGION_SUBJECT[rel.kind], polities: [x], province: capital[x] >= 0 ? capital[x] : t, chain: [
-          `${rel.name}を奉じる国は、異教徒の国と ${infidelWars[rx]} 回戦った`,
+          cE(`${rel.name}を奉じる国は、異教徒の国と ${infidelWars[rx]} 回戦った`, fWars),
+          cE(`→ 聖戦の教義が育つ確率の判定で、教えが育った`, fPMil, fUMil),
           '→ 戦いを信仰で正当化し、戦死者を殉教者とする教えが育つ（解釈）',
           '→ 以後、異教徒の国への戦争の動機（聖戦）になりうる',
-        ], facts: [
-          fact('異教徒の国との戦争の回数', infidelWars[rx], `≥ ${INFIDEL_WARS}`, true, '回'),
-          fact(`聖戦の教義が育つ確率（${RELIGION_KIND[rel.kind]}、異教徒との戦争 1 回あたり）`, pMil, '武神 0.1 / 天空神 0.05 / 泉 0.01 / 多神教・魔導 0.002（仮置き）'),
-          fact('乱数（丸めない値）', uMil, `< ${pMil}`, true),
-        ] });
+        ], facts: [fWars, fPMil, fUMil] });
       }
       // 首都を失った国は遷都、領土がなくなれば滅亡
       if (owner[capital[b]] !== b) {
@@ -2568,20 +2690,23 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           ledger.captured += reserveOf.get(b) ?? 0;
           reserveOf.set(a, (reserveOf.get(a) ?? 0) + (reserveOf.get(b) ?? 0));
           reserveOf.set(b, 0);
-          const fRatio = fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '> 2.2', ratio > 2.2);
-          const fTaken = fact('講和で移った州', terms.taken.length, undefined, undefined, '州');
-          const fRest = fact('講和の後に残った州', annexRest, `≤ ${ANNEX_MAX_PROVINCES}、または兵力が勝者の 25% 未満`, annexRest <= ANNEX_MAX_PROVINCES || annexPowerRatio < 0.25, '州');
-          const fPow = fact('敗者の兵力 / 勝者の兵力（戦前）', annexPowerRatio, '< 0.25', annexPowerRatio < 0.25);
-          const fLeft = fact('首都を失った後の残りの領土', 0, '= 0', true, '州');
+          const A = polityRef(a), B = polityRef(b), T = provinceRef(t);
+          const fRatio = withMeta(fact('局地的な兵力比（攻撃側 / 防衛側・加勢込み）', ratio, '> 2.2', ratio > 2.2), { target: `${A},${B},${T}` });
+          // 講和で獲得・併合で追加・総数（戦争の記録と同じ値・同じ一覧）
+          const tfA = peaceTransferFacts(terms.taken, annexList, A);
+          const fRest = withMeta(fact('講和の後に残った州（併合の条件の判定）', annexRest, `≤ ${ANNEX_MAX_PROVINCES}、または兵力が勝者の 25% 未満`, annexRest <= ANNEX_MAX_PROVINCES || annexPowerRatio < 0.25, '州'), { target: B, members: annexList.map(provinceRef) });
+          const fPow = withMeta(fact('敗者の兵力 / 勝者の兵力（戦前）', annexPowerRatio, '< 0.25', annexPowerRatio < 0.25), { target: `${B},${A}` });
+          const fLeft = withMeta(fact('首都を失った後の残りの領土', 0, '= 0', true, '州'), { target: B });
+          const fCapBy = withMeta(fact('首都を占領した国（攻撃側）', 1, '= 1', true), { target: `${B},${A}` });
           record(annexed
             ? { year, kind: 'annex', title: `${polities[a].name}が${polities[b].name}を併合（同年の戦争の講和）`, chain: [
                 cE(`${polities[b].name}は同年の戦争で${polities[a].name}に敗れる（兵力比 ${ratio.toFixed(2)} 倍）`, fRatio),
-                cE(`→ 講和で ${terms.taken.length} 州を失い、残りは ${annexRest} 州`, fTaken, fRest),
+                cE(`→ 講和で ${tfA.peace.value} 州を失い、残りは ${tfA.annex.value} 州（移転は計 ${tfA.total.value} 州）`, tfA.peace, tfA.annex, tfA.total, fRest),
                 mE(`→ 併合の規則（兵力比 > 2.2 で、残りが ${ANNEX_MAX_PROVINCES} 州以下か兵力が勝者の 25% 未満なら全土を編入）の条件を満たし、モデル上併合される`, fRatio, fRest, fPow),
                 iE('→ これ以上の抗戦は続けられないと支配層が判断したと考えられる（抗戦の能力そのものは計算していない: 解釈）', fRest),
                 '→ 残りの領土も明け渡す（旧王家の処遇は計算していない: 推測）',
-              ], facts: [fRatio, fTaken, fRest, fPow], polities: [a, b], province: t }
-            : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [cE(`${polities[a].name}に首都を奪われ、残る領土もない`, fLeft)], facts: [fLeft], polities: [b, a], province: t });
+              ], facts: [fRatio, tfA.peace, tfA.annex, tfA.total, fRest, fPow], polities: [a, b], province: t }
+            : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [cE(`${polities[a].name}に首都を奪われ、残る領土もない`, fCapBy, fLeft)], facts: [fCapBy, fLeft], polities: [b, a], province: t });
         } else {
           diag.capitalLost++;
           const newCap = rest.reduce((m, i) => (pop[i] > pop[m] ? i : m), rest[0]);
@@ -2589,17 +2714,19 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           const db = distFrom(b);
           const over = overextOf(b, db, year);
           const conq = conqShareOf(b, year);
-          const pCollapse = rest.length >= 6 ? Math.min(0.9, 0.2 + 0.4 * over + 0.3 * conq + (crisisUntil[b] >= year ? 0.3 : 0)) : 0;
+          const pCollapse = rest.length >= 6 ? Math.min(COLLAPSE_P_MAX, 0.2 + 0.4 * over + 0.3 * conq + (crisisUntil[b] >= year ? 0.3 : 0)) : 0;
           const rollCol = pCollapse > 0 ? trng.next() : 1;
           if (rollCol < pCollapse) {
             diag.collapse++;
             const m = Math.min(4, 1 + Math.floor(rest.length / 6));
             const seats = pickSeats(rest, newCap, m);
-            const fCapLost = fact(`首都（${regionName(capital[b])}）を${polities[a].name}が占領`, 1, '= 1', true);
-            const fRestC = fact('首都陥落後に残った州', rest.length, '≥ 6', true, '州');
-            const fPCol = fact('中央崩壊の確率', pCollapse, '0.2 + 0.4 × 広げすぎ + 0.3 × 征服地 (+0.3 危機)、上限 0.9');
-            const fRollCol = fact('中央崩壊の乱数（丸めない値）', rollCol, `< ${pCollapse.toFixed(3)} で崩壊`, true);
-            const fSeats = fact('並び立った地方政権（元の国の残りを含む）', seats.length);
+            // 対象: 首都を失った国（旧支配国 B）・占領した国（A）・地方政権の拠点の州
+            const OLD = polityRef(b);
+            const fCapLost = withMeta(fact(`首都（${regionName(capital[b])}）を${polities[a].name}が占領`, 1, '= 1', true), { target: `${OLD},${polityRef(a)},${provinceRef(capital[b])}` });
+            const fRestC = withMeta(fact('首都陥落後に残った州', rest.length, '≥ 6', true, '州'), { target: OLD, members: rest.map(provinceRef) });
+            const fPCol = withMeta(fact('中央崩壊の確率', pCollapse, '0.2 + 0.4 × 広げすぎ + 0.3 × 征服地 (+0.3 危機)、上限 0.9'), { target: OLD });
+            const fRollCol = withMeta(fact('中央崩壊の乱数（丸めない値）', rollCol, `< ${pCollapse.toFixed(3)} で崩壊`, true), { target: OLD });
+            const fSeats = withMeta(fact('並び立った地方政権（元の国の残りを含む）', seats.length), { target: OLD, members: seats.map(provinceRef) });
             const origin: Step[] = [
               cE(`${polities[b].name}の首都が${polities[a].name}に落ちる（残る州 ${rest.length}）`, fCapLost, fRestC),
               cE(`→ 中央崩壊の確率 ${pCollapse.toFixed(2)} の判定で崩壊した`, fPCol, fRollCol),
@@ -2610,10 +2737,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             for (const x of [b, ...nids]) { dists.set(x, distFrom(x)); power.set(x, powerOf(x, dists.get(x)!, year)); }
             record({ year, kind: 'collapse', title: `${polities[b].name}の中央崩壊（${nids.map((x) => polities[x].name).join('・')}の分立）`, chain: origin, polities: [b, a, ...nids], province: newCap, facts: [
               fCapLost, fRestC,
-              fact('統治の到達範囲を超える州の割合', over),
-              fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq),
-              fact('継承の危機の最中', crisisUntil[b] >= year ? 1 : 0),
+              withMeta(fact('統治の到達範囲を超える州の割合', over), { target: OLD }),
+              withMeta(fact(`${CONQUEST_MEMORY} 年以内に力で奪った州の割合`, conq), { target: OLD }),
+              withMeta(fact('継承の危機の最中', crisisUntil[b] >= year ? 1 : 0), { target: OLD }),
               fPCol, fRollCol, fSeats,
+              withMeta(fact('分立した新しい国', nids.length, undefined, undefined, 'か国'), { target: OLD, members: nids.map(polityRef) }),
             ] });
           } else {
             capital[b] = newCap;
@@ -2643,7 +2771,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (far.length === 0) continue;
         diag.secFar++;
         if (revolt.length) diag.revolt++;
-        const pSec = Math.min(0.8, SECESSION_P + (revolt.length ? 0.2 : 0) + (crisisUntil[id] >= year ? 0.15 : 0));
+        const pSec = secessionP(revolt.length > 0, crisisUntil[id] >= year);
         const rollSec = trng.next();
         const core = far.reduce((m, i) => (pop[i] > pop[m] ? i : m), far[0]);
         const rebel = revolt.includes(core);
@@ -2658,26 +2786,30 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const farMet = reasons.includes('distance');
         const alienMet = reasons.includes('identityDistance');
         const weakNow = crisisUntil[id] >= year || momentum[id] < 0.15;
-        const fDist = fact('首都からの距離', dCore, `> ${(rp * SECESSION_FAR).toFixed(1)}（到達範囲の ${SECESSION_FAR} 倍。遠すぎる州の基準）`, dCore > rp * SECESSION_FAR, '日');
-        const fEthnic = fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0, `= 1 なら、距離 > 到達範囲の ${SECESSION_ALIEN} 倍で候補`, ethnic);
-        const fAlienDist = ethnic ? fact('首都からの距離（異民族・異教の基準）', dCore, `> ${(rp * SECESSION_ALIEN).toFixed(1)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日') : null;
-        const fReach = fact('統治の到達範囲', rp, undefined, undefined, '日');
-        const fYears = rebel ? fact(`力で奪われてからの年数`, year - conqueredAt[core], `< ${CONQUEST_MEMORY}`, year - conqueredAt[core] < CONQUEST_MEMORY, '年') : null;
-        const fCul = rebel ? fact('住民の民族が支配層と異なる', cultureOf[core] !== sc ? 1 : 0, '= 1', cultureOf[core] !== sc) : null;
-        const fWeak = rebel ? fact('国が継承の危機にあるか、征服の勢いを失っている（勢い < 0.15）', weakNow ? 1 : 0, '= 1', weakNow) : null;
+        // 対象: 旧支配国（OLD）・独立の核の州（CORE）。新国は独立の後に別の計算値で持つ
+        const OLD = polityRef(id), CORE = provinceRef(core);
+        const OC = `${OLD},${CORE}`;
+        const fDist = withMeta(fact('首都からの距離', dCore, `> ${(rp * SECESSION_FAR).toFixed(1)}（到達範囲の ${SECESSION_FAR} 倍。遠すぎる州の基準）`, dCore > rp * SECESSION_FAR, '日'), { target: OC });
+        const fEthnic = withMeta(fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0, `= 1 なら、距離 > 到達範囲の ${SECESSION_ALIEN} 倍で候補`, ethnic), { target: OC });
+        const fAlienDist = ethnic ? withMeta(fact('首都からの距離（異民族・異教の基準）', dCore, `> ${(rp * SECESSION_ALIEN).toFixed(1)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日'), { target: OC }) : null;
+        const fReach = withMeta(fact('統治の到達範囲', rp, undefined, undefined, '日'), { target: OLD });
+        const fYears = rebel ? withMeta(fact(`力で奪われてからの年数`, year - conqueredAt[core], `< ${CONQUEST_MEMORY}`, year - conqueredAt[core] < CONQUEST_MEMORY, '年'), { target: CORE }) : null;
+        const fCul = rebel ? withMeta(fact('住民の民族が支配層と異なる', cultureOf[core] !== sc ? 1 : 0, '= 1', cultureOf[core] !== sc), { target: OC }) : null;
+        const fWeak = rebel ? withMeta(fact('国が継承の危機にあるか、征服の勢いを失っている（勢い < 0.15）', weakNow ? 1 : 0, '= 1', weakNow), { target: OLD }) : null;
         const popRebel = basis.reason === 'conqueredRebellion' && !farMet && !alienMet;
-        const fPop = fact('州の人口', pop[core], `> ${Math.round(basis.popThreshold)}${popRebel ? '（征服地の反乱の基準）' : ''}`, pop[core] > basis.popThreshold, '人');
-        const fReason = fact(`独立の分岐（${reasons.map((r) => SECESSION_REASON_NAME[r]).join('・')}）`, reasons.length, '≥ 1', reasons.length > 0, '件');
+        const fPop = withMeta(fact('州の人口', pop[core], `> ${Math.round(basis.popThreshold)}${popRebel ? '（征服地の反乱の基準）' : ''}`, pop[core] > basis.popThreshold, '人'), { target: CORE });
+        const fReason = withMeta(fact(`独立の分岐（${reasons.map((r) => SECESSION_REASON_NAME[r]).join('・')}）`, reasons.length, '≥ 1', reasons.length > 0, '件'), { target: CORE });
+        const fMomSec = withMeta(fact('国の征服の勢い', momentum[id]), { target: OLD });
         const coreFacts = [
           fDist, fEthnic, ...(fAlienDist ? [fAlienDist] : []), fReach,
-          ...(rebel ? [fYears!, fCul!, fWeak!, fact('国の征服の勢い', momentum[id])] : []),
+          ...(rebel ? [fYears!, fCul!, fWeak!, fMomSec] : []),
           fPop, fReason,
         ];
         const secFacts = [
           ...coreFacts,
-          fact('独立の候補の州（遠すぎる州・征服地の反乱）', far.length, '≥ 1', true, '州'),
-          fact('そのうち征服地の反乱の候補', revolt.length, undefined, undefined, '州'),
-          fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`),
+          withMeta(fact('独立の候補の州（遠すぎる州・征服地の反乱）', far.length, '≥ 1', true, '州'), { target: OLD, members: far.map(provinceRef) }),
+          withMeta(fact('そのうち征服地の反乱の候補', revolt.length, undefined, undefined, '州'), { target: OLD, members: revolt.map(provinceRef) }),
+          withMeta(fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`), { target: OC }),
         ];
         const secReply: DecisionReply | undefined = yield {
           type: 'decision',
@@ -2695,8 +2827,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (secReply ? secReply.key === 'none' : rollSec > pSec) continue;
         diag.secession++;
         // 連鎖は、核の州が実際に通った分岐（basis.reason）から作る。距離の段の文は secessionDistanceText（閾値と倍率を書く）
-        const fP = fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`);
-        const fRoll = secReply ? null : fact('独立の乱数（丸めない値）', rollSec, `≤ ${pSec} で独立`, rollSec <= pSec);
+        const fP = withMeta(fact('独立の確率', pSec, `基準 ${SECESSION_P} + 征服地の反乱 0.2 + 継承の危機 0.15、上限 0.8`), { target: OC });
+        const fRoll = secReply ? null : withMeta(fact('独立の乱数（丸めない値）', rollSec, `≤ ${pSec} で独立`, rollSec <= pSec), { target: OC });
         const distFacts = basis.reason === 'distance' ? [fDist, fReach] : basis.reason === 'identityDistance' ? [fAlienDist!, fReach] : [fDist, fReach];
         const outcome = cE(`→ 独立の確率 ${pSec.toFixed(2)} の判定で${secReply ? '独立が選ばれた' : '独立した'}`, fP, ...(fRoll ? [fRoll] : []));
         const origin: Step[] = basis.reason === 'conqueredRebellion'
@@ -2726,21 +2858,25 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (others.length) origin.splice(origin.length - 1, 0, cE(`（この州は${others.join('・')}の条件も満たしていた）`, fReason));
         // 独立国の政体: 分離元の制度を継承しやすいが、地理と近隣の制度でも変わりうる
         const ck = chooseKind(core, id, trng);
-        const fKindP = fact(`政体（${KIND_NAME[ck.kind]}）の選ばれる確率（重み / 合計）`, ck.chosen.p ?? 0);
-        const fKindRoll = fact('政体の乱数（丸めない値、重みの累積に当てる）', ck.roll);
+        // 新国の政体の選択（新国の ID はまだないので、新国の首都になる核の州を対象にする）
+        const fKindP = withMeta(fact(`政体（${KIND_NAME[ck.kind]}）の選ばれる確率（重み / 合計）`, ck.chosen.p ?? 0), { target: CORE });
+        const fKindRoll = withMeta(fact('政体の乱数（丸めない値、重みの累積に当てる）', ck.roll), { target: CORE });
         origin.push(cE(`→ 政体は${kindText(ck.chosen)}（分離元は${KIND_NAME[polities[id].kind]}。重みで選ぶ）`, fKindP, fKindRoll), ...kindModelNotes(ck.chosen));
         const nid = newPolity(core, year, ck.kind, origin, id, ck.cands);
         polities[nid].name = makeName(rng.fork(`sec-${nid}`), cultureOf[core] >= 0 ? cultures[cultureOf[core]].family : culture[id]);
         // 遠い州のうち、新首都に近いものが合流
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) owner[i] = nid;
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) owner[l.to] = nid;
+        const moved = mine.filter((i) => owner[i] === nid);
         record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core,
           ...(secReply ? { decision: { id: `sec:${year}:${id}`, key: secReply.key, mode: secReply.mode } } : {}), secession: basis, facts: [
           ...coreFacts,
-          fact('国の州数', mine.length, '≥ 6', mine.length >= 6, '州'),
+          withMeta(fact('国の州数', mine.length, '≥ 6', mine.length >= 6, '州'), { target: OLD }),
           fP,
           ...(fRoll ? [fRoll] : []),
           fKindP, fKindRoll,
+          // 新国と、旧支配国から新国に移った州
+          withMeta(fact('独立した州（旧支配国から新国に移った州）', moved.length, undefined, undefined, '州'), { target: `${polityRef(nid)},${OLD}`, members: moved.map(provinceRef) }),
         ] });
       }
     }

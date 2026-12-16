@@ -246,7 +246,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     chain: [
       `部門ごとの生産を世界全体と比べた特化係数（1 = 世界平均）: ${lqs.filter((x) => x.v > 0).sort((x, y) => y.v - x.v).map((x) => `${INDUSTRY_LABEL[x.k].replace(/（.*）/, '')} ${formatValue(x.v, [LQ_SPECIAL])}`).join('・')}`,
       industryKind === foodKind && topLq.v < LQ_SPECIAL
-        ? `→ どの部門も ${LQ_SPECIAL} 未満で、特に偏った産業はない。働き手の大半は食料の生産（${FOOD_LABEL[foodKind]}）にあたると考えられる（前近代の社会では人口の 7〜9 割が食料生産: 地球の経済史）`
+        ? `→ どの部門も ${LQ_SPECIAL} 未満なので、分類の規則で「特に偏った産業はない」とし、主要産業は計算済みの食の基盤（${FOOD_LABEL[foodKind]}）で示す。働き手の就業割合は計算していない（前近代の社会では人口の 7〜9 割が食料生産という地球の経済史の一般的な知見はあるが、この国について計算した値ではない）`
         : `→ ${INDUSTRY_LABEL[industryKind]}の特化係数が最大で ${LQ_SPECIAL} 以上。世界の平均より、この部門に偏っている`,
       specialties.length ? `特産品（特産タブで理由を示す）: ${specialties.join('、')}` : '目立った特産品はない',
     ],
@@ -444,7 +444,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       C('model', 'earth', `ので、食の基盤は${FOOD_LABEL[foodKind]}${foodKind === 'farming' ? `（気温と降水量の分類では、主食は${staple}）` : ''}`),
     ],
     industryKind === foodKind && topLq.v < LQ_SPECIAL
-      ? [C('computed', 'earth', `特化係数はどの部門も ${LQ_SPECIAL} 未満（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')} ${fm(topLq.v, [LQ_SPECIAL])}）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL}`), C('inference', 'earth', `。特に偏った産業はなく、働き手の大半は${FOOD_LABEL[foodKind]}にあたると考えられる`)]
+      ? [C('computed', 'earth', `特化係数はどの部門も ${LQ_SPECIAL} 未満（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')} ${fm(topLq.v, [LQ_SPECIAL])}）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL}`), C('model', 'earth', `。分類の規則で「特に偏った産業はない」国とし、主要産業は食の基盤（${FOOD_LABEL[foodKind]}。上の段の人口収容力の割合による）で示す。働き手の就業割合は計算していない`)]
       : [
           C('computed', 'earth', `${INDUSTRY_LABEL[industryKind]}の特化係数は ${fm(topLq.v, [LQ_SPECIAL])}（${LQ_SPECIAL} 以上で最大の部門を特化部門に分類。世界平均と比べた偏りで、国内で最大の部門という意味ではない）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL} かつ最大`),
           ...(industryKind === 'magi' ? [C('computed', 'fictional', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`)] : []),

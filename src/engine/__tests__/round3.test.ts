@@ -85,9 +85,11 @@ describe('§3 政体の閾値（マナの水準に合わせる）と力学係数
     expect(wars.length).toBeGreaterThan(0);
     for (const e of wars) {
       const [a, b] = e.polities;
-      const levy = e.facts!.find((f) => f.label.startsWith('政体による徴兵の係数'))!;
+      // ループ 3: 攻撃側・防衛側の徴兵の係数は別の計算値（以前は防衛側の値を比較の条件 test に入れていた）
+      const levy = e.facts!.find((f) => f.label === '政体による徴兵の係数（攻撃側）')!;
       expect(levy.value).toBe(KIND_EFFECT[h4.polities[a].kind].levy);
-      expect(levy.test).toBe(`防衛側 ${KIND_EFFECT[h4.polities[b].kind].levy}`);
+      const levyB = e.facts!.find((f) => f.label === '政体による徴兵の係数（防衛側）')!;
+      expect(levyB.value).toBe(KIND_EFFECT[h4.polities[b].kind].levy);
       const def = e.facts!.find((f) => f.label.startsWith('政体による防衛の係数'))!;
       if (h4.polities[b].kind !== 'march') expect(def.value).toBe(1);
       else expect(def.value).toBeGreaterThanOrEqual(1);

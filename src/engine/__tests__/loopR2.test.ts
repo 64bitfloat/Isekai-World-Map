@@ -29,7 +29,7 @@ describe('P0-1 魔石の戦力上乗せは分母を揃え、表示文は上乗�
     expect(m.rate.label).toMatch(/上乗せ率.*基礎戦力に対する増加率/);
     expect(m.share.label).toMatch(/総戦力に占める割合/);
     expect(m.rate.label).not.toBe(m.share.label);
-    const t = milStepText('甲', '乙', m.rate, z.rate, 3);
+    const t = milStepText('甲', '乙', m.rate, z.rate);
     expect(t).toContain('甲の戦力は魔石なしの基礎戦力より +32%');
     expect(t).toContain('乙は +0%');
     expect(t).not.toContain('24%');
@@ -137,9 +137,11 @@ describe('P1-3 AI 検査の数量は値・単位・役割で照合する', () =>
     const t = ev('12.3 °C');
     expect(unsupportedQuantities('約 12 °C', [t])).toEqual([]);
     expect(unsupportedQuantities('12.9 °C', [t])).toEqual(['12.9 °C']);
-    // 末尾の 0 は丸めとして読む（1,200 は 100 の丸め → 幅 50）
-    expect(unsupportedQuantities('1,200 mm', [ev('1,240 mm')])).toEqual([]);
-    expect(unsupportedQuantities('1,200 mm', [ev('1,260 mm')])).toEqual(['1,200 mm']);
+    // ループ 3 で変更: 末尾の 0 は「約」と書いた数だけ丸めとして読む（約 1,200 は 100 の丸め → 幅 50）。
+    // 「約」のない 1,200 は 1 の幅。根拠の側の丸めは生成時に渡す（末尾の 0 から推測しない）
+    expect(unsupportedQuantities('約 1,200 mm', [ev('1,240 mm')])).toEqual([]);
+    expect(unsupportedQuantities('約 1,200 mm', [ev('1,260 mm')])).toEqual(['1,200 mm']);
+    expect(unsupportedQuantities('1,200 mm', [ev('1,240 mm')])).toEqual(['1,200 mm']);
   });
   it('大小の逆転・量の意味は検査しない（限界として表示に明記する）', () => {
     // 数値と単位が一致すれば、意味が逆の文でも通る（自動判定できない限界）

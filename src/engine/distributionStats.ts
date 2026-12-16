@@ -26,6 +26,8 @@ export interface Dist {
   area: Record<string, number>;
 }
 
+/** 国教の軸で、首都の州に宗教がない国のカテゴリ（計算した宗教とは別に数える） */
+export const NO_RELIGION = '宗教なし（首都の州に宗教がない。祖霊・精霊信仰扱い）';
 /** 分類軸。国教・言語は代理であることを名前（見出し）に書く */
 export const DIST_AXES = [
   '政体', '統治の形', '主要産業（分類 ID）', '食料の基盤', '魔法の使われ方', '魔物との関係', '気風', '近隣関係（国ごとの多数）',
@@ -35,7 +37,7 @@ export type DistAxis = (typeof DIST_AXES)[number];
 /** 見出しに添える注記（代理の意味） */
 export const AXIS_NOTE: Partial<Record<DistAxis, string>> = {
   '主要産業（分類 ID）': '特化係数が基準未満なら none。係数の値は下の中央値・四分位数',
-  '国教（首都の州の宗教で代理）': '国の政策としての国教化は計算していない。首都の州に宗教がなければ祖霊・精霊信仰に分類',
+  '国教（首都の州の宗教で代理）': '国の政策としての国教化は計算していない。首都の州に宗教がなければ「宗教なし」として独立に数える（年代記の文では祖霊・精霊信仰と呼ぶが、宗教として計算したものではない）',
   '言語の音節構造（首都の民族の音韻で代理）': '国内の全言語・全話者の分布ではない。人口の重みは、首都の言語の分類に国の全人口を付けたもの',
   '魔族との言語接触（首都の民族で代理）': '首都の民族の言語だけを見る',
   '特産': '1 国が複数持つので、割合は「その特産を持つ国（× 年）の割合」で合計は 100% を超える',
@@ -122,7 +124,8 @@ export function addDistribution(s: DistributionStats, h: History, years = [1000,
       for (const n of t.neighbors.list) if (n.id > p.id) inc(s.neighborPairs, n.tone);
       const cap = snap.capital[p.id];
       const rel = cap >= 0 ? snap.religion[cap] : -1;
-      add('国教（首都の州の宗教で代理）', rel >= 0 ? RELIGION_KIND[h.religions[rel].kind] : '祖霊・精霊信仰');
+      // 首都の州に宗教がない国は、計算した宗教（祖霊・精霊信仰）と混ぜず、独立のカテゴリにする
+      add('国教（首都の州の宗教で代理）', rel >= 0 ? RELIGION_KIND[h.religions[rel].kind] : NO_RELIGION);
       const cul = cap >= 0 ? snap.culture[cap] : -1;
       if (cul >= 0) {
         const ph = phonologyOf(h, cul);
@@ -147,8 +150,13 @@ export function quantile(xs: readonly number[], q: number): number {
 }
 
 const pct = (v: number, d: number) => `${((100 * v) / Math.max(1e-9, d)).toFixed(1)}%`;
-const list = (m: Record<string, number>, d: number, top = 12, label = (k: string) => k) =>
-  Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, top).map(([k, v]) => `${label(k)} ${pct(v, d)}`).join('、');
+/** 上位 top 件を並べる。省いたカテゴリがあれば、その数と割合の合計を添える（表示の割合の合計が 100% に満たない理由） */
+export const list = (m: Record<string, number>, d: number, top = 12, label = (k: string) => k) => {
+  const all = Object.entries(m).sort((a, b) => b[1] - a[1]);
+  const shown = all.slice(0, top).map(([k, v]) => `${label(k)} ${pct(v, d)}`).join('、');
+  const rest = all.slice(top);
+  return rest.length ? `${shown}（ほか ${rest.length} 分類・計 ${pct(rest.reduce((a, [, v]) => a + v, 0), d)} を省略）` : shown;
+};
 const sum = (m: Record<string, number>) => Object.values(m).reduce((a, b) => a + b, 0);
 
 /** 集計を読める文章にする（fix-report に貼る形） */
@@ -197,17 +205,24 @@ export const SIZE_CLASSES = [
   { key: '大（10 州以上）', min: 10, max: Infinity },
 ] as const;
 
+/**
+ * 規模別の行。母集団: 最終年に存続する国を、最終年の州の数で分類する（滅んだ国は含まない。過去の規模ではない）。
+ * 平均は該当する国がなければ null（「対象なし」と表示し、0 と区別する）
+ */
 export interface SizeRow {
   size: string;
   nations: number;
-  meanPopulation: number;
-  /** 魔石による戦力の上乗せ率（基礎戦力に対する増加率）の平均 */
-  meanMilBonus: number;
-  /** 交易の富の平均 */
-  meanTradeWealth: number;
-  /** 歴史全体で攻撃側か防衛側になった戦争の数の平均 */
-  meanWars: number;
+  meanPopulation: number | null;
+  /** 魔石による戦力の上乗せ率（基礎戦力に対する増加率）の平均（最終年の値） */
+  meanMilBonus: number | null;
+  /** 交易の富の平均（最終年の値） */
+  meanTradeWealth: number | null;
+  /** 建国から最終年までに攻撃側か防衛側になった戦争の数の平均 */
+  meanWars: number | null;
 }
+/** 規模別の表の母集団の注記（各指標に付ける） */
+export const SIZE_POPULATION_NOTE = (last: number) =>
+  `母集団: ${last} 年に存続する国を ${last} 年の州の数で分類（滅んだ国は含まない。規模は最終年のもので、過去を通じて同じだったとは限らない）。人口・魔石の上乗せ率・交易の富は ${last} 年の値、戦争の回数は建国から ${last} 年までの全期間（攻撃側か防衛側）`;
 
 export interface ManaRun {
   seed: string;
@@ -283,7 +298,7 @@ export function manaRun(h: History, manaOutput: number, years = [1000, 2000, 300
   const bySize: SizeRow[] = SIZE_CLASSES.map((c) => {
     const ps = politiesAt(h, last).filter((p) => p.provinces >= c.min && p.provinces <= c.max);
     const n = ps.length;
-    const mean = (f: (id: number, pop: number) => number) => (n ? ps.reduce((a, p) => a + f(p.id, p.population), 0) / n : 0);
+    const mean = (f: (id: number, pop: number) => number) => (n ? ps.reduce((a, p) => a + f(p.id, p.population), 0) / n : null);
     return {
       size: c.key, nations: n,
       meanPopulation: mean((_, pop) => pop),
@@ -304,6 +319,12 @@ export function manaRun(h: History, manaOutput: number, years = [1000, 2000, 300
   };
 }
 
+/** 規模別の 1 行。該当する国がなければ平均の代わりに「対象なし」 */
+export function formatSizeRow(s: SizeRow): string {
+  if (!s.nations || s.meanPopulation == null) return `    規模 ${s.size}: 0 国（対象なし。平均は出さない）`;
+  return `    規模 ${s.size}: ${s.nations} 国・平均人口 ${Math.round(s.meanPopulation).toLocaleString()}・魔石の戦力上乗せ率 ${(100 * s.meanMilBonus!).toFixed(1)}%・交易の富 ${s.meanTradeWealth!.toFixed(3)}・戦争（建国から最終年まで、攻撃側か防衛側）${s.meanWars!.toFixed(1)} 回`;
+}
+
 export function formatManaControl(runs: ManaRun[]): string {
   const lines: string[] = [];
   for (const r of runs) {
@@ -313,7 +334,8 @@ export function formatManaControl(runs: ManaRun[]): string {
     lines.push(`  主な動機: ${list(r.primaryMotives, r.wars, 20)}`);
     lines.push(`  動機に含まれた: ${list(r.anyMotives, r.wars, 20)}`);
     lines.push(`  成立時の政体: ${list(r.kinds, r.polities)}`);
-    for (const s of r.bySize) lines.push(`  規模 ${s.size}: ${s.nations} 国・平均人口 ${Math.round(s.meanPopulation).toLocaleString()}・魔石の戦力上乗せ率 ${(100 * s.meanMilBonus).toFixed(1)}%・交易の富 ${s.meanTradeWealth.toFixed(3)}・戦争（攻撃側か防衛側）${s.meanWars.toFixed(1)} 回`);
+    lines.push(`  規模別（${SIZE_POPULATION_NOTE(r.byYear[r.byYear.length - 1]?.year ?? HISTORY_YEARS)}）:`);
+    for (const s of r.bySize) lines.push(formatSizeRow(s));
   }
   return lines.join('\n');
 }

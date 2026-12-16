@@ -1,7 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
-import { contextToText, parseQuantities, quantitiesOf, SCOPE_LABEL, type Evidence, type EvidenceGroup, type PointContext, type QuantityRole } from './context';
+import { contextToText, meaningBefore, parseQuantities, quantitiesOf, SCOPE_LABEL, THRESHOLD_MARK, type Evidence, type EvidenceGroup, type PointContext, type Quantity, type QuantityRole } from './context';
 
 export interface Proposal {
   field: RecordField;
@@ -139,19 +139,35 @@ export function scopeMatches(ctx: PointContext, e: Evidence): string | null {
 /** 説明の数値の根拠になる数量の役割（閾値・番号は、その対象の値ではないので根拠にしない） */
 const SUPPORTING: ReadonlySet<QuantityRole> = new Set<QuantityRole>(['measured', 'probability', 'year']);
 /**
+ * 根拠のうち、説明の数値の根拠にできる数量。
+ *  - 役割が値（計算値・実測値・確率・年）のもの
+ *  - 役割未確認（生成時に数量を設定していない根拠から取り出したもの）は、根拠の文字列に閾値・条件の印がないときだけ
+ *    （印があれば、どの数が閾値かを区別できないので根拠にしない）
+ */
+export function supportingQuantities(e: Evidence): Quantity[] {
+  const unverifiedOk = !THRESHOLD_MARK.test(e.value);
+  return quantitiesOf(e).filter((q) => q.unit && (SUPPORTING.has(q.role) || (q.role === 'unverified' && unverifiedOk)));
+}
+/**
  * 説明に書かれた単位つきの量のうち、引用した根拠の数量に見当たらないもの。
  *  - 単位を正規化し（℃ → °C、万人 → 人 …）、同じ単位の数量とだけ比べる（12°C を 12 km の根拠にしない）
- *  - 根拠の数量のうち、役割が値（計算値・実測値・確率・年）のものだけと比べる（判定の閾値を地点の値として書いても通さない）
- *  - 同じ値とみなす幅は、説明と根拠の表示の丸めの幅の大きいほうの半分（「約 50 km」と 47 km は同じ。一律の 5% の幅は使わない）
- *  - 単位のない数は照合しない。数量の意味（何の量か）・大小関係（高い / 低い）は照合しない
+ *  - 根拠の数量のうち、根拠にできるもの（supportingQuantities）とだけ比べる（判定の閾値を地点の値として書いても通さない）
+ *  - 意味: 説明の数値の直前に量の名前（MEANING_TERMS）があり、根拠の数量にも意味 ID があるなら、同じ意味 ID の数量とだけ比べる
+ *    （年降水量 800 mm を「夏半年の降水量 800 mm」の根拠にしない）。どちらかに意味がなければ、単位と値だけで比べる
+ *  - 同じ値とみなす幅は、根拠の表示の丸めの幅（生成時に渡したもの）と説明の数の幅の大きいほうの半分。
+ *    説明の数の幅は小数の桁から決め、「約」と書いた数だけ末尾の 0 を丸めとして読む（約 1,200 → 100 の幅）
+ *  - 単位のない数は照合しない。大小関係（高い / 低い）は照合しない
  */
 export function unsupportedQuantities(why: string, cited: readonly Evidence[]): string[] {
-  const pool = cited.flatMap(quantitiesOf).filter((q) => SUPPORTING.has(q.role) && q.unit);
+  const pool = cited.flatMap(supportingQuantities);
   const out: string[] = [];
   for (const m of why.matchAll(QUANTITY_IN_TEXT)) {
-    const [q] = parseQuantities(m[0], 'why');
+    const approx = /(約|およそ|ほぼ)\s*$/.test(why.slice(0, m.index));
+    const [q] = parseQuantities(`${approx ? '約' : ''}${m[0]}`, 'why');
     if (!q || !q.unit || q.role === 'id') continue;
-    if (!pool.some((b) => b.unit === q.unit && Math.abs(q.value - b.value) <= Math.max(q.precision, b.precision) / 2 + 1e-9)) out.push(m[0].trim());
+    const meaning = meaningBefore(why, m.index!);
+    if (!pool.some((b) => b.unit === q.unit && Math.abs(q.value - b.value) <= Math.max(q.precision, b.precision) / 2 + 1e-9
+      && !(meaning && b.meaningId && b.meaningId !== meaning))) out.push(m[0].trim());
   }
   return out;
 }
@@ -161,7 +177,10 @@ const QUANTITY_IN_TEXT = /(?:#\s*)?-?\d[\d,]*(?:\.\d+)?\s*(?:百万人|万人|�
 /** 根拠検査が確かめること・確かめないこと（画面に出す） */
 export const CHECK_SCOPE_NOTE =
   '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点（過去の所属はその年にこの地点を含んでいた対象だけ。今の国・民族・宗教の成り立ちは「今の対象の成り立ち」として別扱い）・解釈だけでないか・説明の単位つきの数値が、引用した根拠の同じ単位の値（閾値・番号を除く）に表示の丸めの範囲で一致するかを機械的に確かめるだけ。' +
-  '数値が何の量か・大小関係（高い / 低いの逆転など）・因果の正しさは検査しないので、数値と単位が一致すれば意味が逆でも通りうる。';
+  '「今の対象の成り立ち」は今の国・民族・宗教の由来を示す根拠として引けるが、説明の文がある年にこの地点がどこに属したかを主張していても、その文を判定できない（引用の対象と時点は照合するが、文の中の所属の主張は照合しない。他の適切な根拠と一緒に引けば、誤った所属の文が通りうる）。所属の根拠には「過去にこの地点を支配した国」を引く。' +
+  '数値の意味は、数値の直前に書かれた量の名前（年降水量・最暖月など）と、根拠に付けた意味が両方あるときだけ照合する（どちらかになければ単位と値だけ）。' +
+  '根拠の文字列から取り出しただけの数（役割未確認）は、その文字列に閾値・条件の印があれば根拠にしない。末尾の 0 を丸めとして読むのは「約」と書いた数だけ。' +
+  '大小関係（高い / 低いの逆転など）・因果の正しさは検査しないので、数値・単位・量の名前が一致すれば意味が逆でも通りうる。';
 
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
  *  - 対象範囲・時点の合わない根拠（この地点を含まない対象・参照年より後・その年にこの地点を含んでいなかった対象）を

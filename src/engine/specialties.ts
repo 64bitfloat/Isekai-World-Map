@@ -573,6 +573,25 @@ function staticOf(h: History): Static {
   return st;
 }
 
+/**
+ * 集約の根拠: 領内の平均の環境適性を、州ごとの入力（適性・面積）から再計算できるように残す。
+ * value = Σ(適性 × 面積) / Σ面積（州の並び順に足す。aggregateSuitability と同じ計算）
+ */
+export interface SuitabilityAggregate {
+  /** 根拠 ID（`spec:<国>@<年>/<産物>/aggregate`。対象は国。代表の州の要因 `/env/<要因>` とは別） */
+  id: string;
+  formula: string;
+  rows: { province: number; suitability: number; areaKm2: number }[];
+  value: number;
+}
+export const AGGREGATE_FORMULA = 'Σ(州の環境適性 × 州の面積) / Σ州の面積（領内の全州）';
+/** 領内の平均の環境適性（面積加重平均）。特産の計算と、保存した集約の根拠からの再計算で同じ関数を使う */
+export function aggregateSuitability(rows: readonly { suitability: number; areaKm2: number }[]): number {
+  let s = 0, a = 0;
+  for (const r of rows) { s += r.suitability * r.areaKm2; a += r.areaKm2; }
+  return s / Math.max(1e-9, a);
+}
+
 export interface SpecialtyItem {
   id: string;
   name: string;
@@ -580,6 +599,8 @@ export interface SpecialtyItem {
   basis: 'earth' | 'mana';
   /** 領内の環境適性（面積加重平均 0..1） */
   suitability: number;
+  /** 領内の平均の集約の根拠（州ごとの適性・面積・式） */
+  aggregate: SuitabilityAggregate;
   /** 環境適性の、世界の陸の平均に対する比 */
   advantage: number;
   /** 利用できる州の数・利用できるようになった年（領内で最も早い） */
@@ -605,6 +626,7 @@ export interface SpecialtyPotential {
   name: string;
   category: SpecialtyCategory;
   suitability: number;
+  aggregate: SuitabilityAggregate;
   advantage: number;
   why: Claim[];
 }
@@ -681,7 +703,6 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
   const P = h.map.provinces;
   const mine: number[] = [];
   for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === id) mine.push(i);
-  const totA = mine.reduce((a, i) => a + P[i].areaKm2, 0);
   let myPop = 0;
   for (const i of mine) myPop += s.population[i];
   const popShare = myPop / Math.max(1, pr.pop);
@@ -690,9 +711,10 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
   const ref = (part: string, formula?: string) => ({ id: `spec:${id}@${s.year}/${part}`, target: `polity:${id}`, year: s.year, formula });
   DEFS.forEach((d, k) => {
     const subj = d.basis === 'mana' ? 'fictional' : 'earth';
-    let suit = 0;
-    for (const i of mine) suit += st.score[k][i] * P[i].areaKm2;
-    suit /= Math.max(1e-9, totA);
+    // 領内の平均: 州ごとの適性・面積を集約の根拠として残し、同じ関数で計算する
+    const rows = mine.map((i) => ({ province: i, suitability: st.score[k][i], areaKm2: P[i].areaKm2 }));
+    const suit = aggregateSuitability(rows);
+    const aggregate: SuitabilityAggregate = { id: `spec:${id}@${s.year}/${d.id}/aggregate`, formula: AGGREGATE_FORMULA, rows, value: suit };
     const bestEnv = [...mine].sort((a, b) => st.score[k][b] - st.score[k][a])[0];
     if (bestEnv == null || st.score[k][bestEnv] < SPECIALTY_MIN) return;
     const advantage = suit / Math.max(1e-6, st.worldMean[k]);
@@ -704,7 +726,9 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
     // 要因の値は代表の州（bestEnv）のもの。対象はその州、式は要因ごとの実際の導出（台形・一次式・有無など）
     const repT = provinceRef(bestEnv);
     const env: Claim[] = fs.map((f, j) => claim('model', f.subject ?? 'earth', `${f.why} → 適性 ${Math.max(0, Math.min(1, f.v)).toFixed(2)}`, { ...ref(envIds[j], f.formula), target: repT }));
-    env.push({ ...claim('computed', subj, `環境適性: 代表の州 ${st.score[k][bestEnv].toFixed(2)}（各要因の積）、領内の平均 ${suit.toFixed(3)}、世界の陸の平均の ${advantage.toFixed(1)} 倍`, ref(`${d.id}/env/score`, '代表の州: 各要因の値（0〜1 に切り詰め）の積。領内の平均: 州ごとの積の面積加重平均')), deps: envIds.map((x) => `spec:${id}@${s.year}/${x}`) });
+    // 領内の平均は代表の州の要因からは再計算できないので、州ごとの入力を持つ集約の根拠（aggregate）に依存させる
+    env.push({ ...claim('computed', subj, `領内の平均の集約: 領内 ${rows.length} 州の環境適性と面積から（州ごとの値は集約の根拠に保存）`, { ...ref(`${d.id}/aggregate`, AGGREGATE_FORMULA), members: rows.map((r) => provinceRef(r.province)) }) });
+    env.push({ ...claim('computed', subj, `環境適性: 代表の州 ${st.score[k][bestEnv].toFixed(2)}（各要因の積）、領内の平均 ${suit.toFixed(3)}（${rows.length} 州の面積加重平均）、世界の陸の平均の ${advantage.toFixed(1)} 倍`, ref(`${d.id}/env/score`, `代表の州: 各要因の値（0〜1 に切り詰め）の積。領内の平均: ${AGGREGATE_FORMULA}`)), deps: [...envIds.map((x) => `spec:${id}@${s.year}/${x}`), aggregate.id] });
     // 鉱床の豊度の根拠 ID は資源名だけでなく、代表の州と参照年を含める（豊度は年に依らない値だが、表示した時点を残す）
     if (d.genesis) env.push(...d.genesis(e).map((c) => (c.ref ? { ...c, ref: { ...c.ref, id: `${c.ref.id}@${repT}@${s.year}`, target: repT, year: s.year } } : c)));
     // 参照年までに起きた栽培化・発明だけを示す（将来の情報を使わない）
@@ -720,7 +744,7 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
       const speed = d.access.type === 'invention' ? d.access.kmPerYear : s.year >= TRADE_ERA ? TRADE_DIFFUSION_KM_PER_YEAR : DIFFUSION_KM_PER_YEAR;
       const settledMine = mine.filter((i) => st.settled[i] <= s.year).length;
       potential.push({
-        id: d.id, name: specialtyName(d.id), category: d.category, suitability: suit, advantage,
+        id: d.id, name: specialtyName(d.id), category: d.category, suitability: suit, aggregate, advantage,
         why: [
           claim('computed', subj, `環境適性は世界の陸の平均の ${advantage.toFixed(1)} 倍あるが、${s.year} 年の時点では利用できない`),
           claim('model', 'earth', ACCESS_TEXT(d)),
@@ -752,7 +776,7 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
       output.push(claim('model', 'earth', '遠くへ運んで売る産物は、交易路が多いほど産地として成り立つ（係数 = 0.35 + 0.65 × 通行量 / 0.3、上限 1。仮置き）'));
     }
     all.push({
-      id: d.id, name: specialtyName(d.id), category: d.category, basis: d.basis, suitability: suit, advantage,
+      id: d.id, name: specialtyName(d.id), category: d.category, basis: d.basis, suitability: suit, aggregate, advantage,
       available: { provinces: avail.length, since }, production: { share, lq }, provinces: top, summary: d.summary, summaryParts: summaryPartsOf(d),
       env, access, output, reasons: [...env, ...access, ...output],
     });

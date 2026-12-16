@@ -43,30 +43,82 @@ export interface EvidenceScope {
  *  - probability: 確率（% にした値も持つ）
  *  - year: 年（「1200年」など）
  *  - id: 番号（水系 #12 など）。数量ではない
+ *  - unverified: 根拠の文字列から取り出しただけで、役割を確かめていない量（生成時に数量を設定していない根拠）。
+ *    文字列に閾値・条件の印（> < ≥ ≤ 以上 以下 未満 超 条件 基準 〜）があれば根拠にしない
  */
-export type QuantityRole = 'measured' | 'threshold' | 'probability' | 'year' | 'id';
+export type QuantityRole = 'measured' | 'threshold' | 'probability' | 'year' | 'id' | 'unverified';
 export interface Quantity {
   value: number;
   /** 正規化した単位（°C・mm・km・m・km²・m³/s・人/km²・t/年・%・人・年・日・州・倍・か月・か国。単位のない数は ''） */
   unit: string;
   /** 何の量か（根拠のラベルなど） */
   meaning: string;
+  /** 意味の ID（MEANING_TERMS のキー。例: precip.annual = 年降水量）。あれば、説明の数値の前に書かれた量の名前と照合する */
+  meaningId?: string;
   role: QuantityRole;
-  /** 表示の丸めの幅（12.3 → 0.1、1,200 → 100） */
+  /** 表示の丸めの幅（生成時に表示の桁から渡す。例: 小数 1 桁 → 0.1、整数 → 1、万人の整数 → 10,000）。
+   *  末尾の 0 から推測しない（1,200 は 1 の幅。丸めた表示なら生成側が 100 を渡す） */
   precision: number;
 }
+
+/**
+ * 量の意味の語彙: 意味の ID → 説明文に書かれる量の名前。説明の数値の直前（QUANTITY_NAME_WINDOW 字以内）で最も近い名前を、
+ * その数値の意味とする（同じ位置なら長い名前。「夏半年降水量」は「年降水量」より優先）。
+ * 根拠の数量に meaningId があり、説明の数値の意味が別の ID なら、その数量は根拠にしない
+ */
+export const MEANING_TERMS: Record<string, readonly string[]> = {
+  'temp.annual': ['年平均気温', '平均気温'],
+  'temp.warmest': ['最暖月'],
+  'temp.coldest': ['最寒月'],
+  'precip.annual': ['年降水量'],
+  'precip.summer': ['夏半年の降水量', '夏半年降水量', '夏の降水量', '夏季の降水量'],
+  'precip.winter': ['冬半年の降水量', '冬半年降水量', '冬の降水量', '冬季の降水量'],
+  'elevation': ['標高'],
+  'slope': ['勾配'],
+  'ice': ['氷床'],
+  'flux': ['流量'],
+  'dist.sea': ['海までの距離', '海まで'],
+  'dist.lake': ['湖までの距離', '湖まで'],
+  'pop.province': ['州の人口'],
+  'capacity': ['人口収容力'],
+};
+export const QUANTITY_NAME_WINDOW = 16;
+/** 説明の index の位置の数値の直前に書かれた量の名前の意味 ID（なければ null） */
+export function meaningBefore(text: string, index: number): string | null {
+  const w = text.slice(Math.max(0, index - QUANTITY_NAME_WINDOW), index);
+  let best: { id: string; end: number; len: number } | null = null;
+  for (const [id, terms] of Object.entries(MEANING_TERMS)) {
+    for (const t of terms) {
+      const at = w.lastIndexOf(t);
+      if (at < 0) continue;
+      const end = at + t.length;
+      if (!best || end > best.end || (end === best.end && t.length > best.len)) best = { id, end, len: t.length };
+    }
+  }
+  return best?.id ?? null;
+}
+/** 生成側で数量を直接設定する（値・単位・意味 ID・役割・表示の丸めの幅） */
+export const qty = (value: number, unit: string, meaning: string, meaningId: string | undefined, precision: number, role: QuantityRole = 'measured'): Quantity =>
+  ({ value, unit, meaning, role, precision, ...(meaningId ? { meaningId } : {}) });
+/** 閾値・条件を含みうる文字列の印 */
+export const THRESHOLD_MARK = /[<>≤≥〜]|以上|以下|未満|超|条件|基準/;
 
 /** 数 + 単位（長い単位から先に照合する）。先頭の # は番号 */
 const QUANTITY_RE = /(#\s*)?(-?\d[\d,]*(?:\.\d+)?)\s*(百万人|万人|億人|人\/km²|m³\/s|km²|km|mm|m(?![a-zA-Z³²/])|°C|℃|t\/年|%|％|か月|か国|州|倍|年|人|日)?/g;
 const UNIT_SCALE: Record<string, [string, number]> = { 百万人: ['人', 1e6], 万人: ['人', 1e4], 億人: ['人', 1e8], '℃': ['°C', 1], '％': ['%', 1] };
-/** 書かれた数の丸めの幅（1200 → 100、47 → 1、12.3 → 0.1） */
-export function precisionOf(s: string): number {
+/** 書かれた数の丸めの幅。小数の桁だけから決める（12.3 → 0.1、47 → 1、1200 → 1）。
+ *  approx（説明に「約」「およそ」と書いた数）のときだけ、末尾の 0 を丸めとして読む（約 1,200 → 100） */
+export function precisionOf(s: string, approx = false): number {
   const t = s.replace(/[,-]/g, '');
   if (t.includes('.')) return 10 ** -t.split('.')[1].length;
+  if (!approx) return 1;
   const z = t.match(/0+$/);
   return z && z[0].length < t.length ? 10 ** z[0].length : 1;
 }
-/** 文字列から数量を取り出す（単位を正規化する）。役割は、# の付いた番号は id、年は year、ほかは role */
+/** 有効数字 sig 桁で表示した値の丸めの幅（toPrecision の表示側の桁） */
+export const sigPrecision = (v: number, sig: number) => (v === 0 ? 10 ** -(sig - 1) : 10 ** (Math.floor(Math.log10(Math.abs(v))) - (sig - 1)));
+/** 文字列から数量を取り出す（単位を正規化する）。役割は、# の付いた番号は id、年は year、ほかは role。
+ *  丸めの幅は小数の桁と単位の倍率から（「約」の直後の数だけ末尾の 0 を丸めとして読む） */
 export function parseQuantities(text: string, meaning: string, role: QuantityRole = 'measured'): Quantity[] {
   const out: Quantity[] = [];
   for (const m of text.matchAll(QUANTITY_RE)) {
@@ -74,7 +126,8 @@ export function parseQuantities(text: string, meaning: string, role: QuantityRol
     const v = Number(raw.replace(/,/g, ''));
     if (!Number.isFinite(v)) continue;
     const [unit, scale] = m[3] ? UNIT_SCALE[m[3]] ?? [m[3], 1] : ['', 1];
-    out.push({ value: v * scale, unit, meaning, role: m[1] ? 'id' : unit === '年' && role === 'measured' ? 'year' : role, precision: precisionOf(raw) * scale });
+    const approx = /(約|およそ|ほぼ)\s*$/.test(text.slice(0, m.index));
+    out.push({ value: v * scale, unit, meaning, role: m[1] ? 'id' : unit === '年' && (role === 'measured' || role === 'unverified') ? 'year' : role, precision: precisionOf(raw, approx) * scale });
   }
   return out;
 }
@@ -100,8 +153,8 @@ export interface Evidence {
    *  計算値（年代記の facts）は値と閾値を分けて持つ。省いた根拠は、値の文字列から同じ規則で取り出す（quantitiesOf） */
   quantities?: Quantity[];
 }
-/** 根拠の数量（構造化したものがなければ、値の文字列から単位つきで取り出す） */
-export const quantitiesOf = (e: Evidence): Quantity[] => e.quantities ?? parseQuantities(e.value, e.label);
+/** 根拠の数量（生成時に設定したものがなければ、値の文字列から単位つきで取り出し、役割は「未確認」にする） */
+export const quantitiesOf = (e: Evidence): Quantity[] => e.quantities ?? parseQuantities(e.value, e.label, 'unverified');
 
 /** 年代記の計算値の数量: 値は measured（確率は probability。0〜1 の確率・割合は % の値も持つ）、比較の条件の数は threshold */
 export function factQuantities(f: { label: string; value: number; unit?: string; test?: string; infinite?: 1 | -1 }): Quantity[] {
@@ -109,8 +162,8 @@ export function factQuantities(f: { label: string; value: number; unit?: string;
   const out: Quantity[] = [];
   if (!f.infinite && Number.isFinite(f.value)) {
     const role: QuantityRole = /確率/.test(f.label) ? 'probability' : unit === '年' ? 'year' : 'measured';
-    const shown = fmtFact(f.value);
-    out.push({ value: f.value, unit, meaning: f.label, role, precision: precisionOf(shown.replace(/,/g, '')) });
+    // 丸めの幅は表示の桁から渡す（fmtFact: 100 以上は整数、それ未満は有効数字 3 桁）
+    out.push({ value: f.value, unit, meaning: f.label, role, precision: fmtFactPrecision(f.value) });
     if (!unit && Math.abs(f.value) <= 1 && /確率|割合|充足率|上乗せ率|シェア/.test(f.label)) out.push({ value: f.value * 100, unit: '%', meaning: f.label, role, precision: 1 });
   }
   if (f.test) for (const q of parseQuantities(f.test, `${f.label} の条件`, 'threshold')) out.push({ ...q, unit: q.unit || unit, role: q.role === 'id' ? 'id' : 'threshold' });
@@ -141,12 +194,17 @@ const EVENTS_PER_POINT = 5;
 const FACTS_PER_EVENT = 8;
 const PAST_OWNERS = 3;
 const fmtFact = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : Number(v.toPrecision(3)).toString());
+/** fmtFact の表示の丸めの幅 */
+const fmtFactPrecision = (v: number) => (Math.abs(v) >= 100 ? 1 : sigPrecision(v, 3));
 /** 連鎖の各段をつなぐ（段の先頭に付いた → は取る） */
 const chainText = (chain: string[]) => chain.map((x) => x.replace(/^\s*→\s*/, '')).join(' → ');
 const f0 = (v: number) => Math.round(v).toLocaleString('ja-JP');
 const f1 = (v: number) => v.toFixed(1);
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const pop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : v >= 1e4 ? `${Math.round(v / 1e4)}万人` : `${Math.round(v)}人`);
+/** pop の表示の値と丸めの幅（百万人の小数 1 桁 → 10 万人、万人の整数 → 1 万人） */
+const popQty = (v: number): Quantity => (v >= 1e6 ? qty(Number((v / 1e6).toFixed(1)) * 1e6, '人', '州の人口', 'pop.province', 1e5)
+  : v >= 1e4 ? qty(Math.round(v / 1e4) * 1e4, '人', '州の人口', 'pop.province', 1e4) : qty(Math.round(v), '人', '州の人口', 'pop.province', 1));
 
 /** 最寄りの条件を満たすセルまでの距離 [km]（maxCells 以内になければ null） */
 function nearestKm(i: number, pred: (j: number) => boolean, maxCells: number): number | null {
@@ -190,21 +248,23 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const h = world.hydrology;
 
   add('位置', '緯度・経度', `${f1(g.latDeg(i))}°, ${f1(g.lonDeg(i))}°`);
-  add('地形', '標高', `${f0(e)} m`);
-  if (!ocean) add('地形', '最大勾配', `${f0(world.ecology.slope[i])} m/km`);
-  if (world.ice[i] > 0) add('地形', '氷床厚', `${f0(world.ice[i])} m`);
+  // 数量は生成時に直接設定する（値・単位・意味 ID・役割・表示の丸めの幅）。f0 は整数（幅 1）、f1 は小数 1 桁（幅 0.1）
+  const r0 = (v: number) => Math.round(v), r1 = (v: number) => Number(f1(v));
+  add('地形', '標高', `${f0(e)} m`, { quantities: [qty(r0(e), 'm', '標高', 'elevation', 1)] });
+  if (!ocean) add('地形', '最大勾配', `${f0(world.ecology.slope[i])} m/km`, { quantities: [] });
+  if (world.ice[i] > 0) add('地形', '氷床厚', `${f0(world.ice[i])} m`, { quantities: [qty(r0(world.ice[i]), 'm', '氷床厚', 'ice', 1)] });
 
-  add('気候', '年平均気温', `${f1(c.temperature[i])} °C`);
+  add('気候', '年平均気温', `${f1(c.temperature[i])} °C`, { quantities: [qty(r1(c.temperature[i]), '°C', '年平均気温', 'temp.annual', 0.1)] });
   if (!ocean) {
     const t = c.temperature[i], a = c.amplitude[i];
-    add('気候', '最暖月 / 最寒月', `${f1(t + a / 2)} / ${f1(t - a / 2)} °C`);
-    add('気候', '年降水量', `${f0(c.precipitation[i])} mm`);
+    add('気候', '最暖月 / 最寒月', `${f1(t + a / 2)} / ${f1(t - a / 2)} °C`, { quantities: [qty(r1(t + a / 2), '°C', '最暖月の平均気温', 'temp.warmest', 0.1), qty(r1(t - a / 2), '°C', '最寒月の平均気温', 'temp.coldest', 0.1)] });
+    add('気候', '年降水量', `${f0(c.precipitation[i])} mm`, { quantities: [qty(r0(c.precipitation[i]), 'mm', '年降水量', 'precip.annual', 1)] });
     add('気候', 'ケッペン気候区分', h.lake[i] ? '湖' : `${KOPPEN_INFO[c.koppen[i]].code}（${KOPPEN_INFO[c.koppen[i]].name}）`);
     add('気候', '大陸度', c.continentality[i].toFixed(2));
   }
 
   if (!ocean) {
-    add('水', '累積流量', `${f0(h.flux[i])} m³/s`);
+    add('水', '累積流量', `${f0(h.flux[i])} m³/s`, { quantities: [qty(r0(h.flux[i]), 'm³/s', '累積流量', 'flux', 1)] });
     const seg = h.rivers.find((s) => s.cells.includes(i));
     if (seg) {
       const sys = h.systems[seg.system];
@@ -218,9 +278,10 @@ export function buildPointContext(world: World, history: History | null, gx: num
     }
     add('水', '灌漑', world.ecology.irrigable[i] ? '川の水で灌漑できる' : '灌漑に使える川の水がない');
     const sea = nearestOceanKm(world, i, 12);
-    add('水', '海までの距離', sea === null ? '約 1,000 km 以上' : `${f0(sea)} km`);
+    // 「約 1,000 km 以上」は下限（閾値）で、その地点の値ではない
+    add('水', '海までの距離', sea === null ? '約 1,000 km 以上' : `${f0(sea)} km`, { quantities: sea === null ? [qty(1000, 'km', '海までの距離の下限', 'dist.sea', 1, 'threshold')] : [qty(r0(sea), 'km', '海までの距離', 'dist.sea', 1)] });
     const lake = h.lake[i] ? 0 : nearestKm(i, (j) => h.lake[j] === 1, 12);
-    add('水', '湖までの距離', lake === null ? '約 1,000 km 以上' : `${f0(lake)} km`);
+    add('水', '湖までの距離', lake === null ? '約 1,000 km 以上' : `${f0(lake)} km`, { quantities: lake === null ? [qty(1000, 'km', '湖までの距離の下限', 'dist.lake', 1, 'threshold')] : [qty(r0(lake), 'km', '湖までの距離', 'dist.lake', 1)] });
   }
 
   const idx = world.mana.index[i];
@@ -234,7 +295,12 @@ export function buildPointContext(world: World, history: History | null, gx: num
 
   if (!ocean) {
     const eco = world.ecology;
-    add('人の営み', '人口収容力', `${f1(eco.capacity[i])} 人/km²（農耕 ${f1(eco.agriculture[i])}・牧畜 ${f1(eco.pastoral[i])}・漁労 ${f1(eco.fishing[i])}）`);
+    add('人の営み', '人口収容力', `${f1(eco.capacity[i])} 人/km²（農耕 ${f1(eco.agriculture[i])}・牧畜 ${f1(eco.pastoral[i])}・漁労 ${f1(eco.fishing[i])}）`, { quantities: [
+      qty(r1(eco.capacity[i]), '人/km²', '人口収容力', 'capacity', 0.1),
+      qty(r1(eco.agriculture[i]), '人/km²', '人口収容力のうち農耕', 'capacity.farming', 0.1),
+      qty(r1(eco.pastoral[i]), '人/km²', '人口収容力のうち牧畜', 'capacity.herding', 0.1),
+      qty(r1(eco.fishing[i]), '人/km²', '人口収容力のうち漁労', 'capacity.fishing', 0.1),
+    ] });
     add('人の営み', '土壌肥沃度', eco.fertility[i].toFixed(2));
     const deposits = RESOURCE_TYPES.filter((r) => world.resources[r][i] >= DEPOSIT_THRESHOLD);
     add('資源', 'この地点の資源', deposits.length ? deposits.map((r) => RESOURCE_INFO[r].name).join('、') : 'なし（採算の取れる鉱床・資源はない）');
@@ -249,7 +315,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
       scopeNow = P_;
       anchor.province = p;
       add('資源', '州の資源', prov.resources.length ? prov.resources.map((r) => RESOURCE_INFO[r].name).join('、') : 'なし');
-      add('人の営み', '州の人口', `${pop(snap.population[p])}（${year}年）`);
+      add('人の営み', '州の人口', `${pop(snap.population[p])}（${year}年）`, { quantities: [popQty(snap.population[p]), qty(year, '年', '参照年', undefined, 1, 'year')] });
       const owner = snap.owner[p];
       const PO = { level: 'polity' as const, target: owner, year };
       anchor.polity = owner >= 0 ? owner : null;
@@ -366,7 +432,7 @@ export function anchorOf(history: History, p: number, year: number): Anchor {
   };
 }
 
-export const RELATION_LABEL = '今の対象の成り立ち（当時この地点を含んだとは限らない）';
+export const RELATION_LABEL = '今の対象の成り立ち（今の対象の由来の根拠。当時この地点を含んだとは限らず、当時の所属の根拠にならない。所属を主張する文は検査で判定しない）';
 export const scopeText = (s: EvidenceScope) =>
   `${SCOPE_LABEL[s.level]}${s.level === 'cell' ? '' : ` #${s.target}`}${s.year != null ? `・${s.year}年` : ''}${s.relation === 'currentEntityHistory' ? `・${RELATION_LABEL}` : ''}`;
 

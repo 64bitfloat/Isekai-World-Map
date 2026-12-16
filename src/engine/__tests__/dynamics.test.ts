@@ -82,11 +82,11 @@ describe('2. 歴史の興亡', () => {
       const won = h.diag.transfers.filter((x) => x > 0);
       expect(won.reduce((a, b) => a + b, 0) / won.length).toBeGreaterThan(2.5);
       expect(won.filter((x) => x >= 5).length).toBeGreaterThan(20);
-      // 移った州の数は根拠（講和の上限）を超えない（併合を除く）
+      // 講和で獲得した州の数は根拠（講和の上限）を超えない（併合で追加移転した州は別の計算値）
       for (const e of h.events.filter((x) => x.kind === 'war' && x.success)) {
         const cap = e.facts!.find((f) => f.label === '講和で取れる州の上限')!.value;
-        const got = e.facts!.find((f) => f.label.startsWith('講和で移った州'))!.value;
-        if (!e.chain.some((c) => c.includes('併合'))) expect(got).toBeLessThanOrEqual(cap);
+        const got = e.facts!.find((f) => f.label.startsWith('講和で獲得した州'))!.value;
+        expect(got).toBeLessThanOrEqual(cap);
       }
     }
   });

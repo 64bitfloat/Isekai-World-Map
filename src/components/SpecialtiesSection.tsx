@@ -65,6 +65,13 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
         <p><span className="text-slate-400">生産代理指数: </span>{x.summaryParts.output}。</p>
       </div>
       <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
+      <details className="mt-0.5 text-[10px] text-slate-400">
+        <summary className="cursor-pointer">領内の平均の集約の根拠（{x.aggregate.rows.length} 州・{x.aggregate.formula}）</summary>
+        <div className="max-h-32 overflow-y-auto font-mono">
+          {x.aggregate.rows.map((r) => <div key={r.province}>州 {r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
+          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}</div>
+        </div>
+      </details>
       <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />
       <Layer title="3. 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）" claims={x.output} />
       <p className="mt-1 text-[10px] text-slate-400">代理指数の大きい州: {x.provinces.map((i) => {
