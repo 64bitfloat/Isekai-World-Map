@@ -152,10 +152,12 @@ describe('魔石の共通収支（採掘能力・備蓄・産業と軍事への�
 
   it('軍事に回した魔石が戦力を上げ、戦争の根拠に上乗せの割合が入る（マナのない世界では 0）', () => {
     const wars = base.events.filter((e) => e.kind === 'war');
-    const share = (e: (typeof wars)[number]) => e.facts!.find((f) => f.label.startsWith('魔石による戦力の上乗せ（攻撃側'))!.value;
+    // ループ 2 P0-1: 上乗せ率（基礎戦力に対する増加率）と、総戦力に占める魔石分の割合は別の計算値
+    const share = (e: (typeof wars)[number]) => e.facts!.find((f) => f.label.startsWith('魔石による戦力の上乗せ率（攻撃側'))!.value;
     for (const e of wars) {
       const u = e.facts!.find((f) => f.label.startsWith('軍事への魔石の配分の充足率'))!.value;
-      expect(share(e)).toBeCloseTo((MIL_BONUS * u) / (1 + MIL_BONUS * u), 6);
+      expect(share(e)).toBeCloseTo(MIL_BONUS * u, 6);
+      expect(e.facts!.find((f) => f.label.startsWith('魔石分が総戦力に占める割合（攻撃側'))!.value).toBeCloseTo((MIL_BONUS * u) / (1 + MIL_BONUS * u), 6);
     }
     expect(wars.some((e) => share(e) > 0)).toBe(true);
     for (const e of none.events.filter((x) => x.kind === 'war')) expect(share(e)).toBe(0);

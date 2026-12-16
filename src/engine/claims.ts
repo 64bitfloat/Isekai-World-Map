@@ -20,6 +20,8 @@ export interface ClaimRef {
   test?: string;
   /** 導出の式（あれば。比較の条件とは別） */
   formula?: string;
+  /** 値が数える・並べる対象の ID 一覧（例: 加勢した国 `polity:3`）。あれば */
+  members?: string[];
 }
 
 export interface Claim {
@@ -64,7 +66,7 @@ export function eventClaims(h: History, index: number): { chain: Claim[]; facts:
   const facts = all.map((f, k) => ({
     ...claim('computed', f.subject ?? subject, f.label, {
       id: f.id ?? `ev:${index}/f${k}`, target: f.target ?? target, year: f.year ?? e.year,
-      ...(f.test ? { test: f.test } : {}), ...(f.formula ? { formula: f.formula } : {}),
+      ...(f.test ? { test: f.test } : {}), ...(f.formula ? { formula: f.formula } : {}), ...(f.members ? { members: f.members } : {}),
     }),
     fact: f,
   }));

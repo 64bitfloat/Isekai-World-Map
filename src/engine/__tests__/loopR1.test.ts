@@ -174,7 +174,7 @@ describe('P1-5 AI の根拠検査', () => {
       const y = years[0];
       const wrong = h.polities.find((p) => p.id !== ctx.anchorAt[y].polity && p.id !== ctx.anchor.polity)!.id;
       const e = base('PAST', { group: '因果', label: '過去にこの地点を支配した国: x', scope: { level: 'polity', target: wrong, year: y } });
-      expect(scopeMatches(withEv(e), e)).toMatch(/含まず/);
+      expect(scopeMatches(withEv(e), e)).toMatch(/含まない/);
     }
   });
   it('説明の数値は引用した根拠の値と照合する。項目に関係しない引用は除外する', () => {

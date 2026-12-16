@@ -58,7 +58,7 @@ export interface NationGeography {
 export type { Claim } from './claims';
 
 export type RegimeForm = 'chiefdom' | 'hydraulic' | 'feudal' | 'bureaucratic' | 'petty';
-const REGIME_LABEL: Record<RegimeForm, string> = { chiefdom: '首長国', hydraulic: '灌漑の集権王権', feudal: '封建的な分権', bureaucratic: '官僚による直接統治', petty: '小王国' };
+export const REGIME_LABEL: Record<RegimeForm, string> = { chiefdom: '首長国', hydraulic: '灌漑の集権王権', feudal: '封建的な分権', bureaucratic: '官僚による直接統治', petty: '小王国' };
 /** 前近代の直接統治の目安の距離（徒歩・騎馬で 2〜3 週間） */
 const FAR_KM = 600;
 /** 特化係数がこれ以上の部門を主要産業とする */
@@ -74,7 +74,8 @@ export interface NationTraits {
   claims: Claim[][];
   regime: TraitMaterial<RegimeForm>;
   specialties: NationSpecialties;
-  industry: TraitMaterial<IndustryKind> & { specialties: string[] };
+  /** category: 集計用の安定した分類 ID（特化部門がなければ 'none'）。topLq: 最大の特化係数（表示の文とは別に持つ） */
+  industry: TraitMaterial<IndustryKind> & { specialties: string[]; category: IndustryKind | 'none'; topLq: number };
   food: TraitMaterial<FoodBase> & { staple: string };
   monsters: TraitMaterial<MonsterRelation>;
   magic: TraitMaterial<MagicUse> & { scale: number; dependency: number; sacred: boolean };
@@ -94,14 +95,14 @@ export const INDUSTRY_LABEL: Record<IndustryKind, string> = {
   herding: '牧畜',
   fishing: '漁業',
 };
-const FOOD_LABEL: Record<FoodBase, string> = { farming: '農耕', herding: '牧畜', fishing: '漁業' };
-const MONSTER_LABEL: Record<MonsterRelation, string> = { conflict: '対立', wary: '警戒', coexist: '共存', indifferent: '無関心' };
+export const FOOD_LABEL: Record<FoodBase, string> = { farming: '農耕', herding: '牧畜', fishing: '漁業' };
+export const MONSTER_LABEL: Record<MonsterRelation, string> = { conflict: '対立', wary: '警戒', coexist: '共存', indifferent: '無関心' };
 /** 魔法の使われ方: 実際に測った量（魔石の充足率）に合わせた名前 */
 /** 魔石の実際の充足率の差がこれ以内なら「ほぼ同じ」。差の向きと分類の不等号が必ず一致する */
 export const MAGIC_MARGIN = 0.1;
-const MAGIC_LABEL: Record<MagicUse, string> = { industry: '魔石の充足は 産業 > 軍事', military: '魔石の充足は 軍事 > 産業', balanced: '魔石の充足は 軍事と産業がほぼ同じ（差 10 ポイント以内）', little: '魔石をほとんど使わない' };
-const OUTLOOK_LABEL: Record<Outlook, string> = { innovative: '革新的', middle: '中間', conservative: '保守的' };
-const TONE_LABEL: Record<NeighborTone, string> = { hostile: '敵対', tense: '緊張', friendly: '友好', distant: '疎遠' };
+export const MAGIC_LABEL: Record<MagicUse, string> = { industry: '魔石の充足は 産業 > 軍事', military: '魔石の充足は 軍事 > 産業', balanced: '魔石の充足は 軍事と産業がほぼ同じ（差 10 ポイント以内）', little: '魔石をほとんど使わない' };
+export const OUTLOOK_LABEL: Record<Outlook, string> = { innovative: '革新的', middle: '中間', conservative: '保守的' };
+export const TONE_LABEL: Record<NeighborTone, string> = { hostile: '敵対', tense: '緊張', friendly: '友好', distant: '疎遠' };
 
 export function nationTraits(h: History, id: number, year: number): NationTraits | null {
   const s = snapshotAt(h, year);
@@ -230,6 +231,8 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   const tradePerCap = pop > 0 ? w.trade / (pop / 1e6) : 0;
   const industry: NationTraits['industry'] = {
     kind: industryKind,
+    category: topLq.v >= LQ_SPECIAL ? industryKind : 'none',
+    topLq: topLq.v,
     label: industryKind === foodKind && topLq.v < LQ_SPECIAL ? `なし（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')}の特化係数 ${formatValue(topLq.v, [LQ_SPECIAL])}）` : `${INDUSTRY_LABEL[industryKind]}（特化係数 ${formatValue(topLq.v, [LQ_SPECIAL])}）`,
     specialties,
     facts: [
@@ -293,7 +296,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       fact('魔石が足りないときに軍事へ回す割合（配分の方針。分類には使わない）', w.crystalMilShare),
       fact('魔導産業の規模（魔導産業の富）', w.magi),
       fact('依存度（富のうち魔導産業の割合）', w.magiShare),
-      fact('魔石による戦力の上乗せ', MIL_BONUS * w.crystalMilUse),
+      fact('魔石による戦力の上乗せ率（魔石なしの基礎戦力に対する増加率）', MIL_BONUS * w.crystalMilUse),
       fact('国教がマナを崇める・研究する（泉の信仰・魔導の学派）', sacred ? 1 : 0),
     ],
     chain: [

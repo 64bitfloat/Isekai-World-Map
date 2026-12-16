@@ -1,7 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
-import { contextToText, SCOPE_LABEL, type Evidence, type EvidenceGroup, type PointContext } from './context';
+import { contextToText, parseQuantities, quantitiesOf, SCOPE_LABEL, type Evidence, type EvidenceGroup, type PointContext, type QuantityRole } from './context';
 
 export interface Proposal {
   field: RecordField;
@@ -76,7 +76,8 @@ export function systemPrompt(ctx: PointContext): string {
     '- すべての提案に「なぜここでそうなるのか」を付ける。引用する根拠 ID（E1 など）の値を挙げ、原因 → 結果の連鎖で説明する。',
     '- 根拠 ID は下の一覧にあるものだけを使う。根拠を示せない提案はしない。データから言えないことを聞かれたら、言えないと答え、代わりにデータから言えることを示す。',
     '- 推測を含むときは「推測」と明記する。',
-    '- 説明に数値を書くときは、引用した根拠の値をそのまま（丸めるなら書いた桁の範囲で）使う。引用していない値や計算していない値を書かない。',
+    '- 説明に数値を書くときは、引用した根拠の値をそのまま（丸めるなら書いた桁の範囲で）単位つきで使う。引用していない値や計算していない値を書かない。判定の条件（閾値）の数をその地点の値として書かない。',
+    '- 根拠の〔今の対象の成り立ち〕は、今この地点を含む国・民族・宗教の起こりで、当時この地点を含んでいたとは限らない。当時の所属の根拠に使わない。',
     '- 対象範囲や時点の合わない根拠（参照年より後の値、この地点を含まない対象の値）を 1 件でも引用した提案は採用されない。',
     '- 根拠の〔 〕は、対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・架空の対象かを示す。提案の項目に関係する分野の根拠を引用する（都市名なら民族・言語、宗教なら宗教・マナ・因果など）。解釈だけを根拠にしない。',
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
@@ -121,46 +122,46 @@ export function scopeMatches(ctx: PointContext, e: Evidence): string | null {
   if (s.level === 'cell') return s.target === ctx.cell ? null : `地点 #${s.target} はこの地点ではない`;
   const now = ctx.anchor[s.level];
   if (s.year != null && ctx.year != null && s.year < ctx.year) {
-    // 過去の値: その年のスナップショットでこの地点を含んでいた対象か、今この地点を含む対象の過去（成り立ち）なら使える
+    // 今の対象の成り立ち（relation で明示したものだけ）: 今この地点を含む対象なら使える。当時の所属の根拠にはならない
+    if (s.relation === 'currentEntityHistory') {
+      return s.target === now ? null : `${SCOPE_LABEL[s.level]} #${s.target} は今この地点を含む対象ではない（成り立ちは今の対象のものだけ引ける）`;
+    }
+    // 過去の状態・所属: その年のスナップショットでこの地点を含んでいた対象（anchorAt[year]）だけ。今の対象でも、当時含んでいなければ通さない
     const then = ctx.anchorAt?.[s.year]?.[s.level];
-    if (then === undefined && s.target !== now) return `${s.year} 年にこの地点を含んでいたかを照合できない（${SCOPE_LABEL[s.level]} #${s.target}）`;
-    if (s.target === then || s.target === now) return null;
-    return `${SCOPE_LABEL[s.level]} #${s.target} は ${s.year} 年にこの地点を含まず、今も含まない`;
+    if (then === undefined) return `${s.year} 年にこの地点を含んでいたかを照合できない（${SCOPE_LABEL[s.level]} #${s.target}）`;
+    if (s.target === then) return null;
+    return `${SCOPE_LABEL[s.level]} #${s.target} は ${s.year} 年にこの地点を含まない${s.target === now ? '（今の対象だが、当時の所属・状態の根拠にはならない）' : ''}`;
   }
   if (now == null || s.target !== now) return `${SCOPE_LABEL[s.level]} #${s.target} はこの地点を含まない`;
   return null;
 }
 
-/** 数値と単位（提案の説明の中の、環境データと照合する量） */
-const QUANTITY = /(-?\d[\d,]*(?:\.\d+)?)\s*(°C|℃|m³\/s|mm|km|m|人\/km²|t\/年|%)/g;
-const NUMBER = /-?\d[\d,]*(?:\.\d+)?/g;
-const num = (s: string) => Number(s.replace(/,/g, ''));
-/** 書かれた数の丸めの幅（1200 → 100、47 → 1、12.3 → 0.1） */
-function precisionOf(s: string): number {
-  const t = s.replace(/[,-]/g, '');
-  if (t.includes('.')) return 10 ** -t.split('.')[1].length;
-  const z = t.match(/0+$/);
-  return z && z[0].length < t.length ? 10 ** z[0].length : 1;
-}
+/** 説明の数値の根拠になる数量の役割（閾値・番号は、その対象の値ではないので根拠にしない） */
+const SUPPORTING: ReadonlySet<QuantityRole> = new Set<QuantityRole>(['measured', 'probability', 'year']);
 /**
- * 説明に書かれた量（数値 + 単位）のうち、引用した根拠の値に見当たらないもの。
- * 書かれた丸めの幅の半分か、根拠の値の 5% 以内なら同じ値とみなす（「約 50 km」と 47 km は同じ）
+ * 説明に書かれた単位つきの量のうち、引用した根拠の数量に見当たらないもの。
+ *  - 単位を正規化し（℃ → °C、万人 → 人 …）、同じ単位の数量とだけ比べる（12°C を 12 km の根拠にしない）
+ *  - 根拠の数量のうち、役割が値（計算値・実測値・確率・年）のものだけと比べる（判定の閾値を地点の値として書いても通さない）
+ *  - 同じ値とみなす幅は、説明と根拠の表示の丸めの幅の大きいほうの半分（「約 50 km」と 47 km は同じ。一律の 5% の幅は使わない）
+ *  - 単位のない数は照合しない。数量の意味（何の量か）・大小関係（高い / 低い）は照合しない
  */
 export function unsupportedQuantities(why: string, cited: readonly Evidence[]): string[] {
-  const values = cited.flatMap((e) => [...e.value.matchAll(NUMBER)].map((m) => num(m[0]))).filter(Number.isFinite);
+  const pool = cited.flatMap(quantitiesOf).filter((q) => SUPPORTING.has(q.role) && q.unit);
   const out: string[] = [];
-  for (const m of why.matchAll(QUANTITY)) {
-    const a = num(m[1]);
-    if (!Number.isFinite(a)) continue;
-    const tol = (b: number) => Math.max(precisionOf(m[1]) / 2, 0.05 * Math.abs(b));
-    if (!values.some((b) => Math.abs(a - b) <= tol(b))) out.push(m[0]);
+  for (const m of why.matchAll(QUANTITY_IN_TEXT)) {
+    const [q] = parseQuantities(m[0], 'why');
+    if (!q || !q.unit || q.role === 'id') continue;
+    if (!pool.some((b) => b.unit === q.unit && Math.abs(q.value - b.value) <= Math.max(q.precision, b.precision) / 2 + 1e-9)) out.push(m[0].trim());
   }
   return out;
 }
+/** 説明の中の単位つきの量（parseQuantities と同じ単位の並び。単位のない数は拾わない） */
+const QUANTITY_IN_TEXT = /(?:#\s*)?-?\d[\d,]*(?:\.\d+)?\s*(?:百万人|万人|億人|人\/km²|m³\/s|km²|km|mm|m(?![a-zA-Z³²/])|°C|℃|t\/年|%|％|か月|か国|州|倍|年|人|日)/g;
 
 /** 根拠検査が確かめること・確かめないこと（画面に出す） */
 export const CHECK_SCOPE_NOTE =
-  '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点・解釈だけでないか・説明の数値が引用した値にあるかを機械的に確かめるだけで、説明の因果や大小関係の意味が正しいかは保証しない。';
+  '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点（過去の所属はその年にこの地点を含んでいた対象だけ。今の国・民族・宗教の成り立ちは「今の対象の成り立ち」として別扱い）・解釈だけでないか・説明の単位つきの数値が、引用した根拠の同じ単位の値（閾値・番号を除く）に表示の丸めの範囲で一致するかを機械的に確かめるだけ。' +
+  '数値が何の量か・大小関係（高い / 低いの逆転など）・因果の正しさは検査しないので、数値と単位が一致すれば意味が逆でも通りうる。';
 
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
  *  - 対象範囲・時点の合わない根拠（この地点を含まない対象・参照年より後・その年にこの地点を含んでいなかった対象）を

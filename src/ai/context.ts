@@ -27,7 +27,61 @@ export interface EvidenceScope {
   target: number;
   /** 値の年（地形・気候など年に依らない値は null） */
   year: number | null;
+  /**
+   * 対象とこの地点の関係（過去の年の根拠で使う）。
+   *  - 省略（stateAtYear）: その年にこの地点を含んでいた対象の状態。その年のスナップショットの対象と一致するときだけ使える
+   *  - currentEntityHistory: 今（参照年）この地点を含む対象の成り立ち（建国・民族・宗教の起こり）。
+   *    当時この地点を含んでいたとは限らないので、当時の所属・領有の根拠にはならない
+   */
+  relation?: 'stateAtYear' | 'currentEntityHistory';
 }
+
+/**
+ * 根拠の数量（値・単位・意味・役割）。AI の説明の数値は、同じ単位で、役割が値（実測値・計算値・確率・年）の数量とだけ照合する。
+ *  - measured: その対象の計算値・実測値
+ *  - threshold: 判定の閾値（条件）。その地点の値ではないので、説明の数値の根拠にならない
+ *  - probability: 確率（% にした値も持つ）
+ *  - year: 年（「1200年」など）
+ *  - id: 番号（水系 #12 など）。数量ではない
+ */
+export type QuantityRole = 'measured' | 'threshold' | 'probability' | 'year' | 'id';
+export interface Quantity {
+  value: number;
+  /** 正規化した単位（°C・mm・km・m・km²・m³/s・人/km²・t/年・%・人・年・日・州・倍・か月・か国。単位のない数は ''） */
+  unit: string;
+  /** 何の量か（根拠のラベルなど） */
+  meaning: string;
+  role: QuantityRole;
+  /** 表示の丸めの幅（12.3 → 0.1、1,200 → 100） */
+  precision: number;
+}
+
+/** 数 + 単位（長い単位から先に照合する）。先頭の # は番号 */
+const QUANTITY_RE = /(#\s*)?(-?\d[\d,]*(?:\.\d+)?)\s*(百万人|万人|億人|人\/km²|m³\/s|km²|km|mm|m(?![a-zA-Z³²/])|°C|℃|t\/年|%|％|か月|か国|州|倍|年|人|日)?/g;
+const UNIT_SCALE: Record<string, [string, number]> = { 百万人: ['人', 1e6], 万人: ['人', 1e4], 億人: ['人', 1e8], '℃': ['°C', 1], '％': ['%', 1] };
+/** 書かれた数の丸めの幅（1200 → 100、47 → 1、12.3 → 0.1） */
+export function precisionOf(s: string): number {
+  const t = s.replace(/[,-]/g, '');
+  if (t.includes('.')) return 10 ** -t.split('.')[1].length;
+  const z = t.match(/0+$/);
+  return z && z[0].length < t.length ? 10 ** z[0].length : 1;
+}
+/** 文字列から数量を取り出す（単位を正規化する）。役割は、# の付いた番号は id、年は year、ほかは role */
+export function parseQuantities(text: string, meaning: string, role: QuantityRole = 'measured'): Quantity[] {
+  const out: Quantity[] = [];
+  for (const m of text.matchAll(QUANTITY_RE)) {
+    const raw = m[2];
+    const v = Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(v)) continue;
+    const [unit, scale] = m[3] ? UNIT_SCALE[m[3]] ?? [m[3], 1] : ['', 1];
+    out.push({ value: v * scale, unit, meaning, role: m[1] ? 'id' : unit === '年' && role === 'measured' ? 'year' : role, precision: precisionOf(raw) * scale });
+  }
+  return out;
+}
+const normUnit = (u: string | undefined) => {
+  const t = (u ?? '').trim();
+  return UNIT_SCALE[t]?.[0] ?? t;
+};
 
 export interface Evidence {
   id: string;
@@ -42,6 +96,25 @@ export interface Evidence {
   subject: ClaimSubject;
   /** 年代記などの根拠 ID（例: ev:812 = 812 番目の出来事） */
   ref?: string;
+  /** 値に含まれる数量（値・単位・意味・役割）。説明の数値はこれと照合する。
+   *  計算値（年代記の facts）は値と閾値を分けて持つ。省いた根拠は、値の文字列から同じ規則で取り出す（quantitiesOf） */
+  quantities?: Quantity[];
+}
+/** 根拠の数量（構造化したものがなければ、値の文字列から単位つきで取り出す） */
+export const quantitiesOf = (e: Evidence): Quantity[] => e.quantities ?? parseQuantities(e.value, e.label);
+
+/** 年代記の計算値の数量: 値は measured（確率は probability。0〜1 の確率・割合は % の値も持つ）、比較の条件の数は threshold */
+export function factQuantities(f: { label: string; value: number; unit?: string; test?: string; infinite?: 1 | -1 }): Quantity[] {
+  const unit = normUnit(f.unit);
+  const out: Quantity[] = [];
+  if (!f.infinite && Number.isFinite(f.value)) {
+    const role: QuantityRole = /確率/.test(f.label) ? 'probability' : unit === '年' ? 'year' : 'measured';
+    const shown = fmtFact(f.value);
+    out.push({ value: f.value, unit, meaning: f.label, role, precision: precisionOf(shown.replace(/,/g, '')) });
+    if (!unit && Math.abs(f.value) <= 1 && /確率|割合|充足率|上乗せ率|シェア/.test(f.label)) out.push({ value: f.value * 100, unit: '%', meaning: f.label, role, precision: 1 });
+  }
+  if (f.test) for (const q of parseQuantities(f.test, `${f.label} の条件`, 'threshold')) out.push({ ...q, unit: q.unit || unit, role: q.role === 'id' ? 'id' : 'threshold' });
+  return out;
 }
 
 export const SCOPE_LABEL: Record<EvidenceScope['level'], string> = { cell: '地点', province: '州', polity: '国', culture: '民族', religion: '宗教' };
@@ -102,12 +175,14 @@ export function buildPointContext(world: World, history: History | null, gx: num
   let scopeNow: EvidenceScope = { level: 'cell', target: i, year: null };
   const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
   // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject } = {}) =>
+  // 数量は、指定がなければ照合時に値の文字列から単位つきで取り出す（役割は値。番号・年は区別する）
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[] } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
       subject: opts.subject ?? (group === 'マナ・魔物' ? 'fictional' : 'earth'),
       ...(opts.ref ? { ref: opts.ref } : {}),
+      ...(opts.quantities ? { quantities: opts.quantities } : {}),
     });
   const e = world.elevation[i];
   const ocean = e < 0;
@@ -222,9 +297,11 @@ export function buildPointContext(world: World, history: History | null, gx: num
       add('交易', '州の立地', [prov.coastal ? '海岸' : '内陸', prov.riverMouth ? '大河の河口' : '', prov.lakeCells.length ? '湖岸' : ''].filter(Boolean).join('・'));
 
       // 歴史の説明（chain / facts）のうち、この州・支配国・民族・宗教に関係するもの
-      if (owner >= 0) add('因果', `国の成り立ち: ${polityTitle(history, owner, year)}`, chainText(history.polities[owner].origin), { nature: 'inference', scope: { ...PO, year: history.polities[owner].founded } });
-      if (cu >= 0 && history.cultures[cu].chain.length) add('因果', `民族の成り立ち: ${history.cultures[cu].name}`, chainText(history.cultures[cu].chain), { nature: 'inference', scope: { ...CU, year: history.cultures[cu].founded } });
-      if (re >= 0 && history.religions[re].chain.length) add('因果', `宗教の成り立ち: ${history.religions[re].name}`, chainText(history.religions[re].chain), { nature: 'inference', scope: { ...RE, year: history.religions[re].founded } });
+      // 今の対象の成り立ちは、当時この地点を含んでいたとは限らない（relation: currentEntityHistory。当時の所属の根拠にはならない）
+      const HIST = { relation: 'currentEntityHistory' as const };
+      if (owner >= 0) add('因果', `国の成り立ち: ${polityTitle(history, owner, year)}`, chainText(history.polities[owner].origin), { nature: 'inference', scope: { ...PO, year: history.polities[owner].founded, ...HIST } });
+      if (cu >= 0 && history.cultures[cu].chain.length) add('因果', `民族の成り立ち: ${history.cultures[cu].name}`, chainText(history.cultures[cu].chain), { nature: 'inference', scope: { ...CU, year: history.cultures[cu].founded, ...HIST } });
+      if (re >= 0 && history.religions[re].chain.length) add('因果', `宗教の成り立ち: ${history.religions[re].name}`, chainText(history.religions[re].chain), { nature: 'inference', scope: { ...RE, year: history.religions[re].founded, ...HIST } });
       // 過去にこの地点を支配した国（参照年の支配国を除く、新しい順に最大 PAST_OWNERS）。対象はその年のスナップショットで照合する
       const seen = new Set<number>([owner]);
       for (let k = Math.min(history.snapshots.length - 1, Math.round(year / 10)); k >= 0 && seen.size <= PAST_OWNERS; k--) {
@@ -244,7 +321,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
           const id = f.id ?? `ev:${k}/f${j}`;
           const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
-          add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj });
+          add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj, quantities: factQuantities(f) });
         });
       }
     }
@@ -289,7 +366,9 @@ export function anchorOf(history: History, p: number, year: number): Anchor {
   };
 }
 
-export const scopeText = (s: EvidenceScope) => `${SCOPE_LABEL[s.level]}${s.level === 'cell' ? '' : ` #${s.target}`}${s.year != null ? `・${s.year}年` : ''}`;
+export const RELATION_LABEL = '今の対象の成り立ち（当時この地点を含んだとは限らない）';
+export const scopeText = (s: EvidenceScope) =>
+  `${SCOPE_LABEL[s.level]}${s.level === 'cell' ? '' : ` #${s.target}`}${s.year != null ? `・${s.year}年` : ''}${s.relation === 'currentEntityHistory' ? `・${RELATION_LABEL}` : ''}`;
 
 export function contextToText(ctx: PointContext): string {
   const lines = [`地点 (${ctx.gx}, ${ctx.gy})${ctx.ocean ? ' — 海' : ''}${ctx.year !== null ? ` / 参照年 ${ctx.year}年` : ' / 歴史は未計算'}`];

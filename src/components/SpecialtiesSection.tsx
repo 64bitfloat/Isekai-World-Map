@@ -59,7 +59,11 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
           特化 {x.production.lq.toFixed(1)}・適性 {x.suitability.toFixed(2)}
         </span>
       </summary>
-      <p className="mt-1 text-[11px] leading-relaxed text-slate-200">{x.summary}。</p>
+      <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-200">
+        <p><span className="text-slate-400">環境要因: </span>{x.summaryParts.env}。</p>
+        <p><span className="text-slate-400">利用可能性: </span>{x.summaryParts.access}。</p>
+        <p><span className="text-slate-400">生産代理指数: </span>{x.summaryParts.output}。</p>
+      </div>
       <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
       <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />
       <Layer title="3. 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）" claims={x.output} />
