@@ -92,8 +92,12 @@ describe('P0-4 年代記の連鎖は生成時に型を決めた原子的な主�
   it('型は文章の中身では決まらない（同じ文でも、生成した箇所の型をそのまま持つ）', () => {
     expect(stepTexts(['a', { nature: 'computed', subject: 'earth', text: 'b' }])).toEqual(['a', 'b']);
     // 「仮置き」を含む解釈の段があっても、モデルに変えない
-    const e = h.events.find((x) => x.claims!.some((c) => c.nature === 'inference' && /仮置き|モデル/.test(c.text)));
-    if (e) expect(e.claims!.find((c) => /仮置き|モデル/.test(c.text))!.nature).toBe('inference');
+    // 同じ出来事に「モデルの仮定」の段が先にあることもあるので、見つけた解釈の段そのものを、年代記の型（eventClaims）でも確かめる
+    const isTarget = (c: { nature: string; text: string }) => c.nature === 'inference' && /仮置き|モデル/.test(c.text);
+    const k = h.events.findIndex((x) => x.claims!.some(isTarget));
+    expect(k).toBeGreaterThanOrEqual(0);
+    const j = h.events[k].claims!.findIndex(isTarget);
+    expect(eventClaims(h, k).chain[j].nature).toBe('inference');
   });
 });
 

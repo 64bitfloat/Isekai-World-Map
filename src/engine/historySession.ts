@@ -3,7 +3,7 @@
 // - 分岐点（アクションが起きそうな所）で、手動の対象なら止めてカードを出す。確率がほぼ確実・ほぼ 0 のものは止めずに進む
 // - 選択の履歴（根拠つき）を保存する。同じ大陸で、同じ履歴を再生すれば同じ歴史になる（乱数は年ごとに固定）
 import type { World } from '../types/world';
-import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, historyRun, type History, type HistoryYield } from './history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, historyRun, reviveFact, type History, type HistoryYield } from './history';
 import type { Decision, DecisionReply } from './factors';
 import { polityTiers, type PolityTier } from './mapStatus';
 import type { Phase1Spec } from './continentSpec';
@@ -75,10 +75,12 @@ export function parseSave(x: unknown): SessionSave | null {
   if (!o || typeof o !== 'object' || !o.phase1 || !Array.isArray(o.choices) || typeof o.year !== 'number') return null;
   // 地形の版の項目がない保存は、地形モデル 1 で作った大陸
   const phase1 = { ...o.phase1, params: { ...o.phase1.params, terrainVersion: o.phase1.params?.terrainVersion ?? 1 } };
-  if (o.version === 2) return { ...(o as SessionSave), phase1 };
+  // 根拠の無限大（到達不能など）は JSON で null になるので、infinite から戻す（数値の欠損と区別する）
+  const revive = (cs: ChoiceRecord[]) => cs.map((c) => ({ ...c, facts: (c.facts ?? []).map(reviveFact) }));
+  if (o.version === 2) return { ...(o as SessionSave), phase1, choices: revive((o as SessionSave).choices) };
   if (o.version === 1) {
     const v1 = o as SessionSaveV1;
-    return { version: 2, engine: 0, rng: 0, phase1, year: v1.year, pending: null, policy: v1.policy, choices: v1.choices };
+    return { version: 2, engine: 0, rng: 0, phase1, year: v1.year, pending: null, policy: v1.policy, choices: revive(v1.choices) };
   }
   return null;
 }

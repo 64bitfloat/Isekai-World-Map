@@ -113,7 +113,9 @@ describe('2. 主張の 2 軸と根拠 ID', () => {
       for (const c of chain) expect(['computed', 'inference', 'model']).toContain(c.nature);
       for (const f of facts) {
         expect(f.nature).toBe('computed');
-        expect(f.ref!.formula).toBe(f.fact.test);
+        // 比較の条件は test、導出の式は formula（ラウンド 1 で分けた）
+        expect(f.ref!.test).toBe(f.fact.test);
+        expect(f.ref!.formula).toBe(f.fact.formula);
       }
       for (const c of [...chain, ...facts]) {
         expect(ids.has(c.ref!.id)).toBe(false);

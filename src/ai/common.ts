@@ -12,6 +12,8 @@ export interface Proposal {
 export interface CheckedProposal extends Proposal {
   /** 採用できない理由（null = 採用可） */
   rejected: string | null;
+  /** 項目に関係しないので検査から除外した引用（あれば） */
+  excluded?: string[];
 }
 export interface AiTurn {
   reply: string;
@@ -74,6 +76,8 @@ export function systemPrompt(ctx: PointContext): string {
     '- すべての提案に「なぜここでそうなるのか」を付ける。引用する根拠 ID（E1 など）の値を挙げ、原因 → 結果の連鎖で説明する。',
     '- 根拠 ID は下の一覧にあるものだけを使う。根拠を示せない提案はしない。データから言えないことを聞かれたら、言えないと答え、代わりにデータから言えることを示す。',
     '- 推測を含むときは「推測」と明記する。',
+    '- 説明に数値を書くときは、引用した根拠の値をそのまま（丸めるなら書いた桁の範囲で）使う。引用していない値や計算していない値を書かない。',
+    '- 対象範囲や時点の合わない根拠（参照年より後の値、この地点を含まない対象の値）を 1 件でも引用した提案は採用されない。',
     '- 根拠の〔 〕は、対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・架空の対象かを示す。提案の項目に関係する分野の根拠を引用する（都市名なら民族・言語、宗教なら宗教・マナ・因果など）。解釈だけを根拠にしない。',
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
     '- 都市名は、その土地の民族・言語の響き（データの民族名・国名の音）に合わせる。',
@@ -114,19 +118,63 @@ export function scopeMatches(ctx: PointContext, e: Evidence): string | null {
     if (s.year > ctx.year) return `参照年 ${ctx.year} 年より後（${s.year} 年）の値`;
     if (e.group !== '因果' && s.level !== 'cell' && s.year !== ctx.year) return `${s.year} 年の値で、参照年 ${ctx.year} 年の状態ではない`;
   }
-  const want = s.level === 'cell' ? ctx.cell : ctx.anchor[s.level];
-  if (want == null || s.target !== want) return `${SCOPE_LABEL[s.level]} #${s.target} はこの地点を含まない`;
+  if (s.level === 'cell') return s.target === ctx.cell ? null : `地点 #${s.target} はこの地点ではない`;
+  const now = ctx.anchor[s.level];
+  if (s.year != null && ctx.year != null && s.year < ctx.year) {
+    // 過去の値: その年のスナップショットでこの地点を含んでいた対象か、今この地点を含む対象の過去（成り立ち）なら使える
+    const then = ctx.anchorAt?.[s.year]?.[s.level];
+    if (then === undefined && s.target !== now) return `${s.year} 年にこの地点を含んでいたかを照合できない（${SCOPE_LABEL[s.level]} #${s.target}）`;
+    if (s.target === then || s.target === now) return null;
+    return `${SCOPE_LABEL[s.level]} #${s.target} は ${s.year} 年にこの地点を含まず、今も含まない`;
+  }
+  if (now == null || s.target !== now) return `${SCOPE_LABEL[s.level]} #${s.target} はこの地点を含まない`;
   return null;
 }
 
+/** 数値と単位（提案の説明の中の、環境データと照合する量） */
+const QUANTITY = /(-?\d[\d,]*(?:\.\d+)?)\s*(°C|℃|m³\/s|mm|km|m|人\/km²|t\/年|%)/g;
+const NUMBER = /-?\d[\d,]*(?:\.\d+)?/g;
+const num = (s: string) => Number(s.replace(/,/g, ''));
+/** 書かれた数の丸めの幅（1200 → 100、47 → 1、12.3 → 0.1） */
+function precisionOf(s: string): number {
+  const t = s.replace(/[,-]/g, '');
+  if (t.includes('.')) return 10 ** -t.split('.')[1].length;
+  const z = t.match(/0+$/);
+  return z && z[0].length < t.length ? 10 ** z[0].length : 1;
+}
+/**
+ * 説明に書かれた量（数値 + 単位）のうち、引用した根拠の値に見当たらないもの。
+ * 書かれた丸めの幅の半分か、根拠の値の 5% 以内なら同じ値とみなす（「約 50 km」と 47 km は同じ）
+ */
+export function unsupportedQuantities(why: string, cited: readonly Evidence[]): string[] {
+  const values = cited.flatMap((e) => [...e.value.matchAll(NUMBER)].map((m) => num(m[0]))).filter(Number.isFinite);
+  const out: string[] = [];
+  for (const m of why.matchAll(QUANTITY)) {
+    const a = num(m[1]);
+    if (!Number.isFinite(a)) continue;
+    const tol = (b: number) => Math.max(precisionOf(m[1]) / 2, 0.05 * Math.abs(b));
+    if (!values.some((b) => Math.abs(a - b) <= tol(b))) out.push(m[0]);
+  }
+  return out;
+}
+
+/** 根拠検査が確かめること・確かめないこと（画面に出す） */
+export const CHECK_SCOPE_NOTE =
+  '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点・解釈だけでないか・説明の数値が引用した値にあるかを機械的に確かめるだけで、説明の因果や大小関係の意味が正しいかは保証しない。';
+
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
- *  実在する ID でも、項目に関係しない根拠だけ・対象範囲や時点の合わない根拠だけ・解釈だけを引いた提案は採用しない。
- *  解釈（計算していない仮説）は、計算値・モデルの根拠を補う説明としてだけ引ける（それだけでは根拠にならない） */
+ *  - 対象範囲・時点の合わない根拠（この地点を含まない対象・参照年より後・その年にこの地点を含んでいなかった対象）を
+ *    1 件でも引用した提案は採用しない（適切な根拠と一緒に引いても通さない）
+ *  - 項目に関係しない根拠は除外して（excluded に記録）、残りで検査する。関係する根拠がなければ採用しない
+ *  - 解釈（計算していない仮説）は、計算値・モデルの根拠を補う説明としてだけ引ける（それだけでは根拠にならない）
+ *  - 説明に書いた量（数値 + 単位）が、関係する引用の値に見当たらなければ採用しない
+ *  意味（因果・大小関係）の正しさは検査しない（CHECK_SCOPE_NOTE） */
 export function checkProposals(ctx: PointContext, proposals: Proposal[]): CheckedProposal[] {
   const ids = new Set(ctx.evidence.map((e) => e.id));
   const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
   return proposals.map((p) => {
     let rejected: string | null = null;
+    let excluded: string[] = [];
     if (!RECORD_FIELDS.includes(p.field)) rejected = `未知の項目 ${p.field}`;
     else if (!p.value.trim()) rejected = '内容が空';
     else if (!p.why.trim()) rejected = '理由の説明がない';
@@ -135,15 +183,20 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
       const bad = p.evidence.filter((id) => !ids.has(id));
       if (bad.length) rejected = `存在しない根拠 ID を引用: ${bad.join(', ')}`;
       else {
-        const cited = p.evidence.map((id) => byId.get(id)!);
+        const cited = [...new Set(p.evidence)].map((id) => byId.get(id)!);
+        const out = cited.filter((e) => scopeMatches(ctx, e));
         const rel = cited.filter((e) => relevant(p.field, e));
-        const inScope = rel.filter((e) => !scopeMatches(ctx, e));
-        if (!rel.length) rejected = `引用した根拠が項目「${RECORD_FIELD_LABEL[p.field]}」に関係しない: ${cited.map((e) => `${e.id}（${e.group}: ${e.label}）`).join(', ')}`;
-        else if (!inScope.length) rejected = `引用した根拠の対象範囲・時点がこの地点・参照年と合わない: ${rel.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}`;
-        else if (inScope.every((e) => e.nature === 'inference')) rejected = `解釈だけを根拠にしている: ${inScope.map((e) => e.id).join(', ')}（解釈は計算値の根拠にならない。計算値かモデルの根拠を引用する）`;
+        excluded = cited.filter((e) => !relevant(p.field, e)).map((e) => e.id);
+        if (out.length) rejected = `対象範囲・時点の合わない根拠を引用している（1 件でも含む提案は採用しない）: ${out.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}`;
+        else if (!rel.length) rejected = `引用した根拠が項目「${RECORD_FIELD_LABEL[p.field]}」に関係しない: ${cited.map((e) => `${e.id}（${e.group}: ${e.label}）`).join(', ')}`;
+        else if (rel.every((e) => e.nature === 'inference')) rejected = `解釈だけを根拠にしている: ${rel.map((e) => e.id).join(', ')}（解釈は計算値の根拠にならない。計算値かモデルの根拠を引用する）`;
+        else {
+          const unsupported = unsupportedQuantities(p.why, rel);
+          if (unsupported.length) rejected = `説明の数値が、引用した根拠の値に見当たらない: ${unsupported.join('、')}`;
+        }
       }
     }
-    return { ...p, rejected };
+    return { ...p, rejected, ...(excluded.length ? { excluded } : {}) };
   });
 }
 

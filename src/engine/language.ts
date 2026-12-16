@@ -37,7 +37,7 @@ export interface Phonology {
   /** 魔族との接触（交易・共住・魔族主体。接触がない・敵対なら null） */
   contact: DemonContact | null;
   /** 接触の主体の種族ごとの対応規則（merged = 共通語で合流した。false なら魔族の側の発音の違いだけ） */
-  rules: { species: SpeciesId; from: string; to: string; how: string; merged: boolean }[];
+  rules: { species: SpeciesId; from: string; to: string; how: string; merged: boolean; approx?: boolean }[];
   /** 親の言語から受け継いだ合流 */
   inherited?: string[];
   /** 共通語が第六感の言語（マナの揺らぎで意図を伝える。架空） */
@@ -106,39 +106,49 @@ export function applyContact(ph: Phonology, dc: DemonContact): Phonology {
   if (dc.mode === 'none' || dc.mode === 'hostile') {
     return dc.mode === 'hostile' ? { ...ph, reasons: [...ph.reasons, ...dc.reasons, claim('model', 'earth', '敵対する相手とは言葉を交わす場がなく、音は変わらない')] } : ph;
   }
-  let cons = [...ph.consonants], vow = [...ph.vowels];
-  const rules: Phonology['rules'] = [];
   const changes = [...ph.changes];
   // 魔族主体で第六感の言語を使う社会では、人の言葉は少数の側の言葉として残り、合流は起きない
   const spokenCommon = dc.register === 'spoken';
-  for (let pass = 0; pass < 2; pass++) {
-    for (const sp of dc.partners) {
-      const share = dc.demonShare * (dc.species.find((x) => x.id === sp)?.share ?? 0);
-      const merge = spokenCommon && share >= MERGE_SHARE;
-      for (const r of speciesDef(sp).rules) {
-        const inV = isVowel(r.from);
-        const inv = inV ? vow : cons;
-        if (!inv.includes(r.from)) continue;
-        if (rules.some((x) => x.species === sp && x.from === r.from)) continue;
-        rules.push({ species: sp, from: r.from, to: r.to, how: r.how, merged: merge });
-        if (!merge) continue;
-        inv.splice(inv.indexOf(r.from), 1);
-        if (!inv.includes(r.to)) inv.push(r.to);
-        changes.push(`${r.from}→${r.to}`);
-      }
+  // 規則は、接触前の目録に対して全種族ぶんを同時に当てる（種族を処理する順番に依らない。合流の結果にさらに規則を当てて連鎖させない）。
+  // 同じ音を複数の種族が別の音にするときは、話者の割合が大きい種族の音に合流し、他の種族の規則は発音の違いとして残す
+  const shareOf = (sp: SpeciesId) => dc.demonShare * (dc.species.find((x) => x.id === sp)?.share ?? 0);
+  const partners = [...new Set(dc.partners)].sort((a, b) => shareOf(b) - shareOf(a) || (a < b ? -1 : a > b ? 1 : 0));
+  const rules: Phonology['rules'] = [];
+  const winner = new Map<string, string>();
+  for (const sp of partners) {
+    const merge = spokenCommon && shareOf(sp) >= MERGE_SHARE;
+    for (const r of speciesDef(sp).rules) {
+      const inv = isVowel(r.from) ? ph.vowels : ph.consonants;
+      if (!inv.includes(r.from) || rules.some((x) => x.species === sp && x.from === r.from)) continue;
+      const m = merge && !winner.has(r.from);
+      if (m) winner.set(r.from, r.to);
+      rules.push({ species: sp, from: r.from, to: r.to, how: r.how, merged: m, ...(r.approx ? { approx: true } : {}) });
     }
-    cons = [...new Set(cons)]; vow = [...new Set(vow)];
   }
+  const mapInv = (inv: string[]) => {
+    const out: string[] = [];
+    for (const s of inv) { const t = winner.get(s) ?? s; if (!out.includes(t)) out.push(t); }
+    return out;
+  };
+  const cons = mapInv(ph.consonants), vow = mapInv(ph.vowels);
+  for (const [f, t] of winner) changes.push(`${f}→${t}`);
+  // 表示と比較のために順番を正規化する（種族・音の順）
+  rules.sort((a, b) => (a.species < b.species ? -1 : a.species > b.species ? 1 : a.from < b.from ? -1 : a.from > b.from ? 1 : 0));
   const merged = rules.filter((r) => r.merged), kept = rules.filter((r) => !r.merged);
   const reasons: Claim[] = [...ph.reasons, ...dc.reasons];
   if (dc.partners.length) {
     reasons.push(claim('premise', 'fictional', `接触の主体: ${dc.partners.map((s) => `${speciesName(s)}（${speciesDef(s).form}）`).join('・')}`));
   }
+  const sym = (r: Phonology['rules'][number]) => (r.approx ? `${r.to}（人の音声記号で近い音を仮に写したもの。同じ音ではない）` : r.to);
   if (merged.length) {
-    reasons.push(claim('model', 'earth', `出せない種族が話者の ${Math.round(MERGE_SHARE * 100)}% 以上を占める音は、共通語の中で合流する: ${merged.map((r) => `${r.from}→${r.to}`).join(' ')}（地球の例: ピュージェット湾のサリシュ諸語の鼻音の消失 m n → b d、バントゥー諸語が接触で吸着音を取り込んだ例）`));
+    const analogs = [...new Set(merged.map((r) => speciesDef(r.species).analog).filter((x): x is string => !!x))];
+    reasons.push(claim('model', 'earth', `出せない種族が話者の ${Math.round(MERGE_SHARE * 100)}% 以上を占める音は、共通語の中で合流する: ${merged.map((r) => `${r.from}→${sym(r)}`).join(' ')}（接触前の目録に全種族の規則を同時に当てる。同じ音を複数の種族が変えるときは話者の多い種族の音。${analogs.length ? `地球の類例: ${analogs.join('、')}` : ''}）`));
   }
   if (kept.length) {
-    reasons.push(claim('model', 'earth', `少数の側の発音の違いは、同じ音素の対応として残る（聞き手は同じ音と受け取る。側音化構音に似る）: ${kept.map((r) => `${speciesName(r.species)}は ${r.from} を ${r.to}（${r.how}）`).join('、')}`));
+    reasons.push(claim('model', 'earth', `少数の側の発音の違いは、同じ音素の対応として残る（聞き手は同じ音と受け取る。側音化構音に似る）: ${kept.map((r) => `${speciesName(r.species)}は ${r.from} を ${sym(r)}（${r.how}）`).join('、')}`));
+  }
+  if (dc.partners.length) {
+    reasons.push(claim('model', 'fictional', `話者の割合は、魔物の生息密度と攻撃性から作った代理値（魔族の ${Math.round(dc.demonShare * 100)}%）。魔族の人口や接触の歴史を計算した値ではない`));
   }
   if (!rules.length && dc.partners.length) reasons.push(claim('model', 'earth', '接触の主体の種族は人の言語の音をすべて出せるので、音は変わらない'));
   return { ...ph, consonants: cons, vowels: vow, contact: dc, rules, manaSense: dc.register === 'manaSense', changes, reasons };

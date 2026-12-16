@@ -56,12 +56,17 @@ export interface PointContext {
   year: number | null;
   ocean: boolean;
   /** この地点を含む州・国・民族・宗教（参照年の時点。歴史が未計算・海なら null）。根拠の対象範囲の照合に使う */
-  anchor: { province: number | null; polity: number | null; culture: number | null; religion: number | null };
+  anchor: Anchor;
+  /** 過去の年ごとの、この地点を含んでいた州・国・民族・宗教（その年のスナップショット）。過去の根拠の対象の照合に使う */
+  anchorAt: Record<number, Anchor>;
   evidence: Evidence[];
 }
+export interface Anchor { province: number | null; polity: number | null; culture: number | null; religion: number | null }
 
-/** 渡す出来事の数（新しい順） */
+/** 渡す出来事の数（新しい順）、出来事ごとの計算値の数、過去の支配国の数 */
 const EVENTS_PER_POINT = 5;
+const FACTS_PER_EVENT = 8;
+const PAST_OWNERS = 3;
 const fmtFact = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : Number(v.toPrecision(3)).toString());
 /** 連鎖の各段をつなぐ（段の先頭に付いた → は取る） */
 const chainText = (chain: string[]) => chain.map((x) => x.replace(/^\s*→\s*/, '')).join(' → ');
@@ -220,14 +225,27 @@ export function buildPointContext(world: World, history: History | null, gx: num
       if (owner >= 0) add('因果', `国の成り立ち: ${polityTitle(history, owner, year)}`, chainText(history.polities[owner].origin), { nature: 'inference', scope: { ...PO, year: history.polities[owner].founded } });
       if (cu >= 0 && history.cultures[cu].chain.length) add('因果', `民族の成り立ち: ${history.cultures[cu].name}`, chainText(history.cultures[cu].chain), { nature: 'inference', scope: { ...CU, year: history.cultures[cu].founded } });
       if (re >= 0 && history.religions[re].chain.length) add('因果', `宗教の成り立ち: ${history.religions[re].name}`, chainText(history.religions[re].chain), { nature: 'inference', scope: { ...RE, year: history.religions[re].founded } });
+      // 過去にこの地点を支配した国（参照年の支配国を除く、新しい順に最大 PAST_OWNERS）。対象はその年のスナップショットで照合する
+      const seen = new Set<number>([owner]);
+      for (let k = Math.min(history.snapshots.length - 1, Math.round(year / 10)); k >= 0 && seen.size <= PAST_OWNERS; k--) {
+        const s = history.snapshots[k];
+        const o = s.owner[p];
+        if (o < 0 || seen.has(o)) continue;
+        seen.add(o);
+        add('因果', `過去にこの地点を支配した国: ${history.polities[o].name}（#${o}）`, `${s.year}年の時点で支配（${history.polities[o].founded}年建国${history.polities[o].fell !== null && history.polities[o].fell! <= year ? `・${history.polities[o].fell}年滅亡` : ''}）`, { scope: { level: 'polity', target: o, year: s.year } });
+      }
       const events = history.events.filter((x) => x.province === p && x.year <= year).slice(-EVENTS_PER_POINT);
-      // 出来事の連鎖（解釈）と計算値（facts）は別の根拠にする。連鎖の段の型は年代記の生成時に決めたもの
+      // 出来事の連鎖（解釈）と計算値（facts）は別の根拠にする。連鎖の段の型は年代記の生成時に決めたもの。
+      // 計算値は 1 件ずつ根拠にする（年代記の根拠 ID・対象の由来を個別に持つ。束ねると架空の対象が 1 つあるだけで全体が架空になる）
       for (const x of events) {
         const k = history.events.indexOf(x);
         const subj = x.subject ?? 'earth';
         add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj });
-        const facts = (x.facts ?? []).slice(0, 4).map((f) => `${f.label} ${fmtFact(f.value)}${f.unit ?? ''}`).join('、');
-        if (facts) add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title}`, facts, { nature: 'computed', ref: `ev:${k}/f`, scope: { ...P_, year: x.year }, subject: (x.facts ?? []).some((f) => (f.subject ?? subj) === 'fictional') ? 'fictional' : 'earth' });
+        (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
+          const id = f.id ?? `ev:${k}/f${j}`;
+          const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
+          add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj });
+        });
       }
     }
   }
@@ -247,7 +265,28 @@ export function buildPointContext(world: World, history: History | null, gx: num
     .map((x, k) => ({ x, k }))
     .sort((a, b) => GROUP_ORDER.indexOf(a.x.group) - GROUP_ORDER.indexOf(b.x.group) || a.k - b.k)
     .map(({ x }, k) => ({ ...x, id: `E${k + 1}` }));
-  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, anchor, evidence: sorted };
+  // 過去の年の根拠は、その年のスナップショットでこの地点を含んでいた州・国・民族・宗教と照合する
+  const anchorAt: Record<number, Anchor> = {};
+  const p = history && !ocean ? history.map.cellProvince[i] : -1;
+  if (history && p >= 0) {
+    for (const x of sorted) {
+      const y = x.scope.year;
+      if (y == null || y >= year || anchorAt[y]) continue;
+      anchorAt[y] = anchorOf(history, p, y);
+    }
+  }
+  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, anchor, anchorAt, evidence: sorted };
+}
+
+/** その年のスナップショットで、州 p を含む州・国・民族・宗教 */
+export function anchorOf(history: History, p: number, year: number): Anchor {
+  const s = snapshotAt(history, year);
+  return {
+    province: p,
+    polity: s.owner[p] >= 0 ? s.owner[p] : null,
+    culture: s.culture[p] >= 0 ? s.culture[p] : null,
+    religion: s.religion[p] >= 0 ? s.religion[p] : null,
+  };
 }
 
 export const scopeText = (s: EvidenceScope) => `${SCOPE_LABEL[s.level]}${s.level === 'cell' ? '' : ` #${s.target}`}${s.year != null ? `・${s.year}年` : ''}`;

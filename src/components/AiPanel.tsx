@@ -5,7 +5,7 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, ERROR_TITLE, type AiErrorKind, type CheckedProposal } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, type AiErrorKind, type CheckedProposal } from '../ai/common';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
@@ -370,6 +370,8 @@ function ProposalCard({ p, ctx, done, onAdopt }: { p: CheckedProposal; ctx: Poin
         <EvidenceChips ids={p.evidence} ctx={ctx} />
       </div>
       {p.rejected && <div className="mt-0.5 text-rose-300">採用できません: {p.rejected}</div>}
+      {p.excluded?.length ? <div className="mt-0.5 text-slate-500">項目に関係しないので検査から除いた引用: {p.excluded.join(', ')}</div> : null}
+      {!p.rejected && <div className="mt-0.5 text-[10px] text-slate-500">{CHECK_SCOPE_NOTE}</div>}
     </div>
   );
 }

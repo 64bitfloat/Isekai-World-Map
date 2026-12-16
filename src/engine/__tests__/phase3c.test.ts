@@ -264,7 +264,9 @@ describe('文化と宗教', () => {
   });
 
   it('言葉も信仰も違う地方は民族として独立する（いずれかのシードで起きる）', () => {
-    const any = SEEDS.some((seed) => hist(seed).events.some((e) => e.kind === 'secession' && e.chain.some((c) => c.includes('言葉も信仰も違い'))));
+    // 文言ではなく、独立の出来事が保存する分岐（secession.reason）で判定する。文はその分岐から作る
+    const any = SEEDS.some((seed) => hist(seed).events.some((e) => e.kind === 'secession' && e.secession?.reason === 'identityDistance'
+      && e.chain.some((c) => c.includes('民族も信仰も違う'))));
     expect(any).toBe(true);
   });
 });

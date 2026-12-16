@@ -66,7 +66,12 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
   const eff = KIND_EFFECT[h.polities[polity].kind];
   const kindNote: string[] = [];
   if (eff.trade !== 1) kindNote.push(`辺境伯領は戦士団を養い、魔物の出る街道を抱えるので交易の富 ×${eff.trade}（仮置きの係数）`);
-  if (eff.portTrade !== 1) kindNote.push(`商業共和国は港の商人組合が関税と仲介を握るので、沿岸・河口の州の交易の富 ×${eff.portTrade}（仮置きの係数）`);
+  if (eff.portTrade !== 1) {
+    const inland = (h.polities[polity].basis ?? []).includes('inlandHub');
+    kindNote.push(inland
+      ? `商業共和国（内陸の水運で成立）の制度の効果として、沿岸・河口の州と、大河が流れるか湖に面する州の交易の富 ×${eff.portTrade}（仮置きの係数。商人組合の取り分は計算していない）`
+      : `商業共和国（港で成立）の制度の効果として、沿岸・河口の州の交易の富 ×${eff.portTrade}（仮置きの係数。商人組合の取り分は計算していない）`);
+  }
   if (eff.magi !== 1) kindNote.push(`魔導国は学院が魔道具の技術を集めるので、魔導産業の富 ×${eff.magi}（仮置きの係数）`);
   const chain: string[] = [`交易路の通行量（領内の合計 ${traffic.toFixed(2)}）から通行税・関税を取る → 交易の富 ${trade.toFixed(2)}`, ...kindNote.map((x) => `→ ${x}`)];
   if (aptitude < 0.02) {

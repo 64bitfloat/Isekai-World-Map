@@ -14,7 +14,7 @@ import { Soil, SOIL_INFO } from './ecology';
 import { DEPOSIT_THRESHOLD, oreSetting, RESOURCE_INFO, type OreSetting, type ResourceType } from './resources';
 import { getGrid } from './sphere';
 import { IRON_START, snapshotAt, tradeAt, type History } from './history';
-import { claim, type Claim } from './claims';
+import { claim, type Claim, type ClaimSubject } from './claims';
 
 export type SpecialtyCategory = 'crop' | 'livestock' | 'forest' | 'marine' | 'mineral' | 'craft' | 'mana';
 export const CATEGORY_LABEL: Record<SpecialtyCategory, string> = {
@@ -67,7 +67,11 @@ export interface ProvinceEnv {
   geo: OreSetting;
 }
 
-interface Factor { v: number; why: string }
+/**
+ * 環境適性の要因 1 つ。key は根拠 ID の部分（気温・降水・土壌などを別の ID にする）、subject は対象の由来
+ * （マナ・魔物の量は架空、気温・降水・土壌・海は地球。1 つの要因に両方を混ぜない）
+ */
+interface Factor { v: number; why: string; key?: string; subject?: ClaimSubject }
 interface SpecialtyDef {
   id: string;
   name: string;
@@ -96,20 +100,27 @@ const soilName = (e: ProvinceEnv) => {
 const good = (e: ProvinceEnv, ...soils: number[]) => soils.reduce((a, s) => a + (e.soilShare[s] ?? 0), 0);
 /** 雨だけの適性と、灌漑した畑（灌漑できる土地の割合まで）の適性の大きいほう */
 const water = (e: ProvinceEnv, a: number, b: number, c: number, d: number) => Math.max(band(e.P, a, b, c, d), Math.min(1, e.irrigable * 1.5) * band(e.P + e.irrMm, a, b, c, d));
-const tw = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string): Factor => ({ v: band(e.Tw, a, b, c, d), why: `最暖月 ${f1(e.Tw)}°C（${what}の適温 ${b}〜${c}°C）` });
-const tc = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string): Factor => ({ v: band(e.Tc, a, b, c, d), why: `最寒月 ${f1(e.Tc)}°C（${what}: ${a}°C を下回ると育たない）` });
+const tw = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string): Factor => ({ key: 'tempWarm', v: band(e.Tw, a, b, c, d), why: `最暖月 ${f1(e.Tw)}°C（${what}の適温 ${b}〜${c}°C）` });
+const tc = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string): Factor => ({ key: 'tempCold', v: band(e.Tc, a, b, c, d), why: `最寒月 ${f1(e.Tc)}°C（${what}: ${a}°C を下回ると育たない）` });
 const pr = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string, irrig = false): Factor => ({
+  key: irrig ? 'precipIrrigation' : 'precip',
   v: irrig ? water(e, a, b, c, d) : band(e.P, a, b, c, d),
   why: `年降水量 ${Math.round(e.P)} mm（${what}の適域 ${b}〜${c} mm${irrig ? `。灌漑: 川の水 ${Math.round(e.irrMm)} mm/年を灌漑できる土地 ${Math.round(e.irrigable * 100)}% に` : ''}）`,
 });
+/** 生育期: 月平均 th°C 以上の月数。a か月以下で 0、b か月以上で 1（要約の月数はこの b と同じにする） */
 const season = (e: ProvinceEnv, th: 5 | 10 | 15 | 20, a: number, b: number, what: string): Factor => {
   const m = th === 5 ? e.grow5 : th === 10 ? e.grow10 : th === 15 ? e.grow15 : e.grow20;
-  return { v: band(m, a - 0.01, b, 13, 14), why: `月平均 ${th}°C 以上の月 ${m} か月（${what}には ${b} か月以上）` };
+  return { key: `season${th}`, v: band(m, a - 0.01, b, 13, 14), why: `月平均 ${th}°C 以上の月 ${m} か月（${what}には ${b} か月以上、${a} か月以下では育たない。月平均は年平均と年較差からの正弦近似）` };
 };
-const frost = (e: ProvinceEnv, max: number, what: string): Factor => ({ v: band(e.frostMonths, -1, -0.5, max, max + 2), why: `0°C 未満の月 ${e.frostMonths} か月（${what}は ${max} か月まで）` });
-const summerRain = (e: ProvinceEnv, c: number, d: number, what: string): Factor => ({ v: band(e.Psummer, -1, 0, c, d), why: `夏半年の降水 ${Math.round(e.Psummer)} mm（${what}: ${c} mm 以下が適す）` });
-const sea = (e: ProvinceEnv): Factor => ({ v: e.hasSea ? 1 : 0, why: e.hasSea ? '海に面する' : '海に面していない' });
-const ore = (e: ProvinceEnv, r: ResourceType): Factor => ({ v: Math.min(1, Math.max(0, (e.res[r] - 0.3) / 0.4)), why: `${RESOURCE_INFO[r].name}のモデル上の豊度 ${e.res[r].toFixed(2)}` });
+const frost = (e: ProvinceEnv, max: number, what: string): Factor => ({ key: 'frost', v: band(e.frostMonths, -1, -0.5, max, max + 2), why: `月平均 0°C 未満の月 ${e.frostMonths} か月（霜の代理。日々の霜は計算していない。${what}は ${max} か月まで）` });
+const summerRain = (e: ProvinceEnv, c: number, d: number, what: string): Factor => ({ key: 'precipSummer', v: band(e.Psummer, -1, 0, c, d), why: `夏半年の降水 ${Math.round(e.Psummer)} mm（${what}: ${c} mm 以下が適す）` });
+const sea = (e: ProvinceEnv): Factor => ({ key: 'sea', v: e.hasSea ? 1 : 0, why: e.hasSea ? '海に面する' : '海に面していない' });
+/** 沿岸の水温は、接する海のセルの気温で代用している（海面水温そのものは計算していない） */
+const seaTemp = (e: ProvinceEnv, a: number, b: number, c: number, d: number, what: string): Factor => ({ key: 'seaTemp', v: band(e.seaT, a, b, c, d), why: `沿岸の水温（海の気温で代用）${f1(e.seaT)}°C（${what} ${b}〜${c}°C）` });
+const shelf = (e: ProvinceEnv, what = '大陸棚（水深 200 m 以浅）'): Factor => ({ key: 'shelf', v: Math.min(1, e.shelf * 2), why: `${what}の割合 ${Math.round(e.shelf * 100)}%` });
+const ore = (e: ProvinceEnv, r: ResourceType): Factor => ({ key: `res:${r}`, subject: r === 'manaCrystal' ? 'fictional' : 'earth', v: Math.min(1, Math.max(0, (e.res[r] - 0.3) / 0.4)), why: `${RESOURCE_INFO[r].name}のモデル上の豊度 ${e.res[r].toFixed(2)}` });
+/** 架空の対象（マナ・魔物）の要因 */
+const fict = (key: string, v: number, why: string): Factor => ({ key, v, why, subject: 'fictional' });
 
 /** 成因の場の説明 */
 const SETTING_TEXT: Record<'arc' | 'volcanicFront' | 'collision' | 'oldOrogen' | 'craton' | 'sedBasin', string> = {
@@ -132,7 +143,7 @@ const genesis = (keys: SettingKey[], res?: ResourceType) => (e: ProvinceEnv): Cl
   if (res) {
     const v = e.res[res];
     out.push(v >= DEPOSIT_THRESHOLD
-      ? claim('computed', 'earth', `モデル上の豊度: ${RESOURCE_INFO[res].name} ${v.toFixed(2)} ≥ 鉱床の閾値 ${DEPOSIT_THRESHOLD}（資源モデルの値。実際の鉱床や成因は確かめていない）`, { id: `res:${res}`, target: 'province', formula: `豊度 ≥ ${DEPOSIT_THRESHOLD}` })
+      ? claim('computed', res === 'manaCrystal' ? 'fictional' : 'earth', `モデル上の豊度: ${RESOURCE_INFO[res].name} ${v.toFixed(2)} ≥ 鉱床の閾値 ${DEPOSIT_THRESHOLD}（資源モデルの値。実際の鉱床や成因は確かめていない）`, { id: `res:${res}`, target: 'province', test: `豊度 ≥ ${DEPOSIT_THRESHOLD}` })
       : claim('computed', 'earth', `モデル上の豊度は鉱床の閾値未満（${RESOURCE_INFO[res].name} ${v.toFixed(2)} < ${DEPOSIT_THRESHOLD}）`));
   } else {
     out.push(claim('model', 'earth', 'この鉱物の豊度は計算していない（成因候補の地質の場だけ）'));
@@ -153,7 +164,7 @@ const DEFS: SpecialtyDef[] = [
     { v: band(e.slope, -1, 0, 8, 25), why: `平均勾配 ${f1(e.slope)} m/km（水田は平地）` },
     { v: 0.6 + 0.4 * good(e, Soil.Alluvial), why: `土壌は主に${soilName(e)}（沖積土 ${Math.round(good(e, Soil.Alluvial) * 100)}%）` },
   ] },
-  { id: 'wheat', name: '小麦', category: 'crop', basis: 'earth', access: DOM, summary: '条件: 冬を越せる程度の寒さと、5°C 以上の生育期 4 か月以上、中程度の降水（多すぎると病気が出る）、肥沃な黒土・褐色土', factors: (e) => [
+  { id: 'wheat', name: '小麦', category: 'crop', basis: 'earth', access: DOM, summary: '条件: 冬を越せる程度の寒さと、月平均 5°C 以上の生育期 5 か月以上（3 か月以下では育たない）、中程度の降水（多すぎると病気が出る）、肥沃な黒土・褐色土', factors: (e) => [
     tw(e, 12, 16, 24, 30, '小麦'), tc(e, -25, -10, 10, 16, '冬小麦の越冬'), season(e, 5, 3, 5, '小麦の生育'), pr(e, 250, 400, 900, 1600, '小麦', true),
     { v: 0.5 + 0.5 * Math.min(1, good(e, Soil.Chernozem, Soil.Cambisol, Soil.Alluvial) * 1.5), why: `土壌は主に${soilName(e)}（草原黒土・褐色土・沖積土 ${Math.round(good(e, Soil.Chernozem, Soil.Cambisol, Soil.Alluvial) * 100)}%）` },
   ] },
@@ -233,24 +244,25 @@ const DEFS: SpecialtyDef[] = [
   // ---- 林産物
   { id: 'timber', name: '木材', category: 'forest', basis: 'earth', access: WILD, summary: '条件: 一次生産の高い森林が広がる', factors: (e) => [ore(e, 'timber')] },
   // ---- 海産物
-  { id: 'cod', name: 'タラ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 冷たい海の広い大陸棚', factors: (e) => [
-    sea(e), { v: band(e.seaT, -3, 0, 8, 13), why: `沿岸の水温（気温で代用）${f1(e.seaT)}°C（タラの適温 0〜8°C）` }, { v: Math.min(1, e.shelf * 2), why: `大陸棚（水深 200 m 以浅）の割合 ${Math.round(e.shelf * 100)}%` },
+  // 海産物: 沿岸の水温は海の気温で代用、寒流・暖流は海面水温偏差で代用する。湧昇・栄養塩・透明度・貝の分布は計算していない
+  { id: 'cod', name: 'タラ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 冷たい海（海の気温で代用）の広い大陸棚', factors: (e) => [
+    sea(e), seaTemp(e, -3, 0, 8, 13, 'タラの適温'), shelf(e),
   ] },
-  { id: 'herring', name: 'ニシン', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 冷たい大陸棚の海（春に浅瀬へ産卵に来る）', factors: (e) => [
-    sea(e), { v: band(e.seaT, -1, 3, 12, 16), why: `沿岸の水温 ${f1(e.seaT)}°C（ニシンの適温 3〜12°C）` }, { v: Math.min(1, e.shelf * 2), why: `大陸棚の割合 ${Math.round(e.shelf * 100)}%` },
+  { id: 'herring', name: 'ニシン', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 冷たい大陸棚の海（地球では春に浅瀬へ産卵に来る）', factors: (e) => [
+    sea(e), seaTemp(e, -1, 3, 12, 16, 'ニシンの適温'), shelf(e),
   ] },
-  { id: 'sardine', name: 'イワシ・カタクチイワシ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 寒流の湧昇で栄養塩が上がり、プランクトンが増える海', factors: (e) => [
-    sea(e), { v: band(-e.seaAnom, 0, 0.8, 4, 8), why: `水温偏差 ${e.seaAnom.toFixed(1)}°C（寒流・湧昇ほど負）` }, { v: band(e.seaT, 8, 12, 22, 27), why: `沿岸の水温 ${f1(e.seaT)}°C（適温 12〜22°C）` },
+  { id: 'sardine', name: 'イワシ・カタクチイワシ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 海面水温偏差が負（寒流の影響）で、適温の海（地球では寒流の湧昇域に多い。湧昇・栄養塩・プランクトンは計算していない）', factors: (e) => [
+    sea(e), { key: 'seaAnomaly', v: band(-e.seaAnom, 0, 0.8, 4, 8), why: `海面水温偏差 ${e.seaAnom.toFixed(1)}°C（負ほど寒流の影響が強い。湧昇は計算していない）` }, seaTemp(e, 8, 12, 22, 27, '適温'),
   ] },
-  { id: 'tuna', name: 'マグロ・カツオ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 暖流に乗って回遊する大型魚が沿岸に近づく', factors: (e) => [
-    sea(e), { v: band(e.seaT, 15, 19, 29, 32), why: `沿岸の水温 ${f1(e.seaT)}°C（回遊の適温 19〜29°C）` }, { v: band(e.seaAnom, -1, 0.3, 5, 8), why: `水温偏差 ${e.seaAnom.toFixed(1)}°C（暖流ほど正）` },
+  { id: 'tuna', name: 'マグロ・カツオ', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 海面水温偏差が正（暖流の影響）で、回遊の適温の海（回遊そのものは計算していない）', factors: (e) => [
+    sea(e), seaTemp(e, 15, 19, 29, 32, '回遊の適温'), { key: 'seaAnomaly', v: band(e.seaAnom, -1, 0.3, 5, 8), why: `海面水温偏差 ${e.seaAnom.toFixed(1)}°C（正ほど暖流の影響が強い）` },
   ] },
-  { id: 'oyster', name: '牡蠣と海藻', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 川が栄養を運ぶ浅い内湾・河口で、温和な水温の海', factors: (e) => [
-    sea(e), { v: band(e.seaT, 4, 10, 22, 28), why: `沿岸の水温 ${f1(e.seaT)}°C（適温 10〜22°C）` }, { v: Math.min(1, e.shelf * 2), why: `浅い海（大陸棚）の割合 ${Math.round(e.shelf * 100)}%` },
-    { v: e.riverMouth ? 1 : 0.4, why: e.riverMouth ? '大河の河口がある（川が栄養塩を運ぶ）' : '大河の河口はない' },
+  { id: 'oyster', name: '牡蠣と海藻', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 浅い海（大陸棚）と大河の河口があり、温和な水温の海（地球では川が栄養塩を運ぶ。栄養塩は計算していない）', factors: (e) => [
+    sea(e), seaTemp(e, 4, 10, 22, 28, '適温'), shelf(e, '浅い海（大陸棚）'),
+    { key: 'riverMouth', v: e.riverMouth ? 1 : 0.4, why: e.riverMouth ? '大河の河口がある（栄養塩は計算していない）' : '大河の河口はない' },
   ] },
-  { id: 'pearl', name: '真珠', category: 'marine', basis: 'earth', access: WILD, market: true, summary: '条件: 暖かく澄んだ浅い海に真珠貝が育つ', factors: (e) => [
-    sea(e), { v: band(e.seaT, 21, 24, 30, 33), why: `沿岸の水温 ${f1(e.seaT)}°C（真珠貝の適温 24〜30°C）` }, { v: Math.min(1, e.shelf * 2), why: `浅い海の割合 ${Math.round(e.shelf * 100)}%` },
+  { id: 'pearl', name: '真珠', category: 'marine', basis: 'earth', access: WILD, market: true, summary: '条件: 暖かい（海の気温で代用）浅い海（大陸棚）。水の透明度と真珠貝の分布は計算していない', factors: (e) => [
+    sea(e), seaTemp(e, 21, 24, 30, 33, '地球の真珠貝の適温'), shelf(e, '浅い海（大陸棚）'),
   ] },
   { id: 'seasalt', name: '海塩', category: 'marine', basis: 'earth', access: WILD, summary: '条件: 雨が少なく日差しの強い海岸で、海水を干して塩をとる', factors: (e) => [
     sea(e), { v: band(e.P, -1, 0, 600, 1300), why: `年降水量 ${Math.round(e.P)} mm（少ないほど塩田が乾く）` }, { v: band(e.Psummer, -1, 0, 250, 600), why: `夏半年の降水 ${Math.round(e.Psummer)} mm（塩田を干す季節の雨）` }, tw(e, 16, 22, 40, 46, '塩田の蒸発'),
@@ -282,8 +294,8 @@ const DEFS: SpecialtyDef[] = [
     { v: band(e.slope, 5, 20, 400, 800), why: `平均勾配 ${f1(e.slope)} m/km（山地で岩が露出する）` },
   ], genesis: genesis(['collision', 'oldOrogen']) },
   // ---- 加工品（原料 + 燃料 + 技術 + 交易路）
-  { id: 'ironware', name: '鉄器・刀剣', category: 'craft', basis: 'earth', market: true, access: { type: 'tech', from: IRON_START, why: '製鉄の技術（鉄器時代）' }, summary: '条件: 鉄鉱石と、炉を焚く木炭か石炭がそろい、製品を売る交易路がある', factors: (e) => [
-    ore(e, 'iron'), { v: Math.min(1, Math.max(e.res.timber, e.res.coal) * 1.5), why: `燃料（木材 ${e.res.timber.toFixed(2)}・石炭 ${e.res.coal.toFixed(2)}）` },
+  { id: 'ironware', name: '鉄器・刀剣', category: 'craft', basis: 'earth', market: true, access: { type: 'tech', from: IRON_START, why: '製鉄の技術（鉄器時代）' }, summary: '条件: 鉄鉱石と、炉を焚く木炭（森林）がそろい、製品を売る交易路がある（環境適性は年に依らない値なので、石炭を燃料に使う技術の年より前の時代と矛盾しないよう、燃料は木炭だけを数える）', factors: (e) => [
+    ore(e, 'iron'), { key: 'fuel', v: Math.min(1, e.res.timber * 1.5), why: `燃料: 木炭にする木材 ${e.res.timber.toFixed(2)}（石炭は数えない: 燃料に使えるのは石炭の技術の年から）` },
   ] },
   { id: 'silk', name: '絹', category: 'craft', basis: 'earth', market: true, access: { type: 'invention', after: 800, kmPerYear: 0.4, why: '養蚕と製糸の技術（桑の育つ土地で農耕が長く続いた所で発明され、秘伝としてゆっくり伝わる。地球では中国から地中海まで数千年）' }, summary: '条件: 温暖湿潤で桑がよく育ち、養蚕の技術があり、遠くへ売る交易路がある', factors: (e) => [
     tw(e, 20, 24, 30, 35, '桑と養蚕'), tc(e, -10, 0, 12, 18, '桑'), season(e, 15, 4, 6, '桑の葉を摘む期間'), pr(e, 700, 1000, 2000, 3000, '桑'),
@@ -294,16 +306,16 @@ const DEFS: SpecialtyDef[] = [
   ], genesis: genesis(['collision', 'oldOrogen']) },
   // ---- マナ由来（架空の要素。地球ではありえない産物はマナが担う）
   { id: 'manacrystal', name: '魔石', category: 'mana', basis: 'mana', market: true, access: WILD, summary: '雨で落ちたマナが川に運ばれ、湖・塩原・三角州で結晶化する', factors: (e) => [ore(e, 'manaCrystal')] },
-  { id: 'manaherb', name: '霊草（マナを蓄える薬草）', category: 'mana', basis: 'mana', market: true, access: WILD, summary: 'マナの濃い土地で、植物が根や葉にマナを取り込む（生物による吸収量で計算）', factors: (e) => [
-    { v: Math.min(1, Math.max(0, (e.mana - 1) / 2)), why: `マナ指数 ${e.mana.toFixed(2)}（陸の中央値 = 1）` },
-    { v: Math.min(1, e.npp / 1000), why: `一次生産 ${Math.round(e.npp)} g/m²/年（植物がよく育つ）` },
+  { id: 'manaherb', name: '霊草（マナを蓄える薬草）', category: 'mana', basis: 'mana', market: true, access: WILD, summary: 'マナの濃い土地で、植物が根や葉にマナを取り込むと仮定する（マナ指数と一次生産から計算）', factors: (e) => [
+    fict('mana', Math.min(1, Math.max(0, (e.mana - 1) / 2)), `マナ指数 ${e.mana.toFixed(2)}（陸の中央値 = 1）`),
+    { key: 'npp', v: Math.min(1, e.npp / 1000), why: `一次生産 ${Math.round(e.npp)} g/m²/年（植物がよく育つ）` },
   ] },
   { id: 'beastparts', name: '魔獣の角・皮・魔核', category: 'mana', basis: 'mana', market: true, access: WILD, summary: 'マナを取り込んだ生き物（魔性生物）が多く、狩れば素材になる', factors: (e) => [
-    { v: Math.min(1, Math.max(0, (e.magicBiomass - 1) / 2)), why: `魔性生物量 ${e.magicBiomass.toFixed(2)}（陸の中央値 = 1）` },
-    { v: 1 - 0.5 * e.aggression, why: `魔物の攻撃性 ${e.aggression.toFixed(2)}（狂暴なほど狩りは危険）` },
+    fict('magicBiomass', Math.min(1, Math.max(0, (e.magicBiomass - 1) / 2)), `魔性生物量 ${e.magicBiomass.toFixed(2)}（陸の中央値 = 1）`),
+    fict('aggression', 1 - 0.5 * e.aggression, `魔物の攻撃性 ${e.aggression.toFixed(2)}（狂暴なほど狩りは危険）`),
   ] },
-  { id: 'springwater', name: '地脈の泉水', category: 'mana', basis: 'mana', market: true, access: WILD, summary: '地脈からマナが噴き出す泉の水を、治癒や儀式に用いる（効き目は計算していない）', factors: (e) => [
-    { v: Math.min(1, Math.max(0, (e.sanctuary - 0.3) / 0.5)), why: `聖地度 ${e.sanctuary.toFixed(2)}` },
+  { id: 'springwater', name: '地脈の泉水', category: 'mana', basis: 'mana', market: true, access: WILD, summary: '聖地度（地脈のマナが地表に出る強さ）の高い州で、泉の水を治癒や儀式に用いると仮定する（泉の数・効き目は計算していない）', factors: (e) => [
+    fict('sanctuary', Math.min(1, Math.max(0, (e.sanctuary - 0.3) / 0.5)), `聖地度 ${e.sanctuary.toFixed(2)}`),
   ] },
 ];
 
@@ -498,7 +510,8 @@ function staticOf(h: History): Static {
         const b = byFam.get(f);
         if (b == null || settled[i] < settled[b] || (settled[i] === settled[b] && score[k][i] > score[k][b])) byFam.set(f, i);
       }
-      const hs = [...byFam.values()];
+      // 州の番号順（語族が最初に現れる順は後の時代の定住で変わりうるので、それに依らない並びにする）
+      const hs = [...byFam.values()].sort((a, b) => a - b);
       for (const hp of hs) {
         const y0 = settled[hp] + DOMESTICATION_LAG;
         hl.push({ province: hp, year: y0 });
@@ -611,11 +624,13 @@ function productionAt(h: History, year: number) {
   return r;
 }
 
+/** 伝播の経路の説明: 州のつながり（隣り合う州の中心どうしの距離）の最短経路で、実際の交易路（交易網の経路）は参照しない */
+const SPREAD_ROUTE = `州のつながり（隣り合う州の中心どうしの距離、海を渡る区間は ${SEA_FACTOR} 倍）の最短経路を、仮定した速さで伝わる。実際の交易路は参照しない`;
 const ACCESS_TEXT = (d: SpecialtyDef) =>
   d.access.type === 'wild' ? '人が住めば採れる（栽培化・特別な技術は要らない）'
-  : d.access.type === 'domesticated' ? `農耕の伝統（語族）ごとに、野生の祖先が育つ土地で栽培化・家畜化され、約 ${DIFFUSION_KM_PER_YEAR} km/年（地球の新石器の拡散の速さ）、${TRADE_ERA} 年からは交易路で約 ${TRADE_DIFFUSION_KM_PER_YEAR} km/年で伝わる（海を渡る区間は距離を ${SEA_FACTOR} 倍に数える）`
+  : d.access.type === 'domesticated' ? `農耕の伝統（語族）ごとに、最も早く人が住んだ環境適性 ${HEARTH_MIN} 以上の州で栽培化・家畜化されると仮定する（野生の祖先の分布は計算していない）。${SPREAD_ROUTE}: 約 ${DIFFUSION_KM_PER_YEAR} km/年（地球の新石器の拡散の速さ）、${TRADE_ERA} 年からは約 ${TRADE_DIFFUSION_KM_PER_YEAR} km/年（州リンク上の仮定速度）`
   : d.access.type === 'tech' ? `${d.access.why}: ${d.access.from} 年から`
-  : `${d.access.why}。${d.access.after} 年以降に最も適した土地で生まれ、約 ${d.access.kmPerYear} km/年で伝わる（仮置き）`;
+  : `${d.access.why}。${d.access.after} 年以降に、その年までに人が住んでいた最も適した州で生まれると仮定する。${SPREAD_ROUTE}: 約 ${d.access.kmPerYear} km/年（州リンク上の仮定速度）`;
 
 export function specialtiesOf(h: History, id: number, year: number): NationSpecialties {
   const st = staticOf(h);
@@ -642,12 +657,16 @@ export function specialtiesOf(h: History, id: number, year: number): NationSpeci
     const advantage = suit / Math.max(1e-6, st.worldMean[k]);
     const avail = mine.filter((i) => s.year >= st.availFrom[k][i]);
     const e = st.env[bestEnv];
-    const env: Claim[] = d.factors(e).map((f) => claim('model', subj, `${f.why} → 適性 ${Math.max(0, Math.min(1, f.v)).toFixed(2)}`, ref(`${d.id}/env`)));
-    env.push(claim('computed', subj, `環境適性: 代表の州 ${st.score[k][bestEnv].toFixed(2)}（各要因の積）、領内の平均 ${suit.toFixed(3)}、世界の陸の平均の ${advantage.toFixed(1)} 倍`, ref(`${d.id}/env`, '各要因の台形の値の積')));
+    // 要因ごとに別の根拠 ID（気温・降水・土壌…）。対象の由来は要因ごと（マナ由来の産物でも、一次生産は地球の量）
+    const fs = d.factors(e);
+    const envIds = fs.map((f, j) => `${d.id}/env/${j}-${f.key ?? 'factor'}`);
+    const env: Claim[] = fs.map((f, j) => claim('model', f.subject ?? 'earth', `${f.why} → 適性 ${Math.max(0, Math.min(1, f.v)).toFixed(2)}`, ref(envIds[j], '地球の生育範囲の台形（絶対下限・適域・絶対上限）')));
+    env.push({ ...claim('computed', subj, `環境適性: 代表の州 ${st.score[k][bestEnv].toFixed(2)}（各要因の積）、領内の平均 ${suit.toFixed(3)}、世界の陸の平均の ${advantage.toFixed(1)} 倍`, ref(`${d.id}/env/score`, '各要因の台形の値の積')), deps: envIds.map((x) => `spec:${id}@${s.year}/${x}`) });
     if (d.genesis) env.push(...d.genesis(e));
     // 参照年までに起きた栽培化・発明だけを示す（将来の情報を使わない）
     const seen = st.hearths[k].filter((x) => x.year <= s.year);
-    const hz = seen.reduce((m, x) => (m.province < 0 || x.year < m.year ? x : m), { province: -1, year: -1 });
+    // 同じ年の起源が複数あるときは州の番号の小さい方（語族の並び順＝後の時代の定住に依らない）
+    const hz = seen.reduce((m, x) => (m.province < 0 || x.year < m.year || (x.year === m.year && x.province < m.province) ? x : m), { province: -1, year: -1 });
     const hc = seen.length;
     const hearthText = hz.province >= 0 ? `${s.year} 年までに${d.access.type === 'domesticated' ? `栽培化・家畜化された地は世界に ${hc} か所、最も早いのは` : '発明された地は'}${P[hz.province].riverMouth ? '河口' : P[hz.province].coastal ? '沿岸' : '内陸'}の州（${Math.round(hz.year)} 年）` : '';
     if (!avail.length) {

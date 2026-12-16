@@ -32,5 +32,6 @@ export function formatValue(v: number, thresholds: number[] = []): string {
 }
 
 export function formatFact(f: Fact): string {
+  if (f.infinite) return f.infinite > 0 ? '∞' : '−∞';
   return formatValue(f.value, thresholdsOf(f.test));
 }

@@ -23,6 +23,8 @@ export interface Correspondence {
   to: string;
   /** どう発音するか */
   how: string;
+  /** to は人の音声記号で近い音を仮に写したもので、同じ音ではない（くちばしの音など） */
+  approx?: boolean;
 }
 
 /** 種族の形態の選択肢（設定）。どの音を出せないかは形態で決まる */
@@ -34,6 +36,8 @@ export interface FormOption {
   voiced: boolean;
   /** 出せない人の音素と、その代わりの発音（対応規則） */
   rules: Correspondence[];
+  /** 地球の類例（音が合流するときの説明に使う。言語接触の例か、調音の似た例か） */
+  analog?: string;
 }
 
 export interface SpeciesDef {
@@ -43,6 +47,7 @@ export interface SpeciesDef {
   form: string;
   voiced: boolean;
   rules: Correspondence[];
+  analog?: string;
   /** 生息地の好み（地球の動物の分布に倣う） */
   habitat: string;
 }
@@ -55,11 +60,24 @@ interface SpeciesBase {
   forms: FormOption[];
 }
 
+/** 鼻腔がない（鼻に息を抜けない）形態: 鼻音が出せず、同じ場所の口の音になる */
 const NASAL_STOP: Correspondence[] = [
-  { from: 'm', to: 'b', how: '鼻に抜かずに破裂させる' },
-  { from: 'n', to: 'd', how: '鼻に抜かずに破裂させる' },
-  { from: 'ŋ', to: 'g', how: '鼻に抜かずに破裂させる' },
-  { from: 'ɲ', to: 'j', how: '鼻に抜かない' },
+  { from: 'm', to: 'b', how: '鼻腔がないので鼻に抜けず、唇で破裂させる' },
+  { from: 'n', to: 'd', how: '鼻腔がないので鼻に抜けず、舌先で破裂させる' },
+  { from: 'ŋ', to: 'g', how: '鼻腔がないので鼻に抜けず、舌の奥で破裂させる' },
+  { from: 'ɲ', to: 'j', how: '鼻腔がないので鼻に抜けない' },
+];
+/**
+ * 軟口蓋が閉じない（鼻への通り道を塞げない）形態: 口の中に息を溜められないので破裂音が作れず、
+ * 息が鼻に抜けて同じ場所の鼻音になる（鼻音は出せる。NASAL_STOP とは逆向き）
+ */
+const ORAL_TO_NASAL: Correspondence[] = [
+  { from: 'b', to: 'm', how: '鼻への通り道を塞げず、息が鼻に抜けて唇の鼻音になる' },
+  { from: 'p', to: 'm', how: '鼻への通り道を塞げず、息が鼻に抜けて唇の鼻音になる（有声・無声の区別は残らない）' },
+  { from: 'd', to: 'n', how: '鼻への通り道を塞げず、息が鼻に抜けて舌先の鼻音になる' },
+  { from: 't', to: 'n', how: '鼻への通り道を塞げず、息が鼻に抜けて舌先の鼻音になる（有声・無声の区別は残らない）' },
+  { from: 'g', to: 'ŋ', how: '鼻への通り道を塞げず、息が鼻に抜けて舌の奥の鼻音になる' },
+  { from: 'k', to: 'ŋ', how: '鼻への通り道を塞げず、息が鼻に抜けて舌の奥の鼻音になる（有声・無声の区別は残らない）' },
 ];
 const UNROUNDED: Correspondence[] = [
   { from: 'u', to: 'ɯ', how: '唇を丸めない「う」（日本語の「う」に近い）' },
@@ -72,9 +90,9 @@ export const SPECIES_BASE: SpeciesBase[] = [
   {
     id: 'avian', name: '翼人（鳥型の魔族）', habitat: '急な山地と崖（猛禽・海鳥の営巣地に倣う）',
     forms: [
-      { id: 'beak', form: 'くちばしを持ち、唇がない', voiced: true, rules: [
-        { from: 'p', to: 'ǃ', how: 'くちばしを打ち合わせる音（人は吸着音 ǃ で写す）' },
-        { from: 'b', to: 'ǃ', how: 'くちばしを打ち合わせる音（有声と無声の区別はない）' },
+      { id: 'beak', form: 'くちばしを持ち、唇がない', voiced: true, analog: 'バントゥー諸語が接触で吸着音を取り込んだ例（くちばしの音そのものの地球の例はない）', rules: [
+        { from: 'p', to: 'ǃ', approx: true, how: 'くちばしを打ち合わせる音。人の音声記号に同じ音はないので、近い吸着音 ǃ で仮に写す' },
+        { from: 'b', to: 'ǃ', approx: true, how: 'くちばしを打ち合わせる音（有声と無声の区別はない。ǃ は仮の表記）' },
         { from: 'm', to: 'ŋ', how: '舌の奥で鼻に抜く' },
         { from: 'w', to: 'ɰ', how: '唇を丸めない半母音' },
         { from: 'f', to: 'x', how: '喉の奥の摩擦' },
@@ -88,7 +106,7 @@ export const SPECIES_BASE: SpeciesBase[] = [
   {
     id: 'serpent', name: '蛇身族（爬虫類型の魔族）', habitat: '温暖湿潤な低地と湿地（爬虫類の分布に倣う）',
     forms: [
-      { id: 'openVelum', form: '鼻と口を仕切る軟口蓋が閉じない', voiced: true, rules: [...NASAL_STOP].map((r) => ({ ...r })) },
+      { id: 'openVelum', form: '鼻と口を仕切る軟口蓋が閉じない（破裂音が鼻に抜ける）', voiced: true, analog: '口蓋裂の発話の開鼻声（破裂音が鼻に抜ける。言語接触ではなく調音の似た例）', rules: ORAL_TO_NASAL.map((r) => ({ ...r })) },
       { id: 'forkedTongue', form: '軟口蓋は閉じるが、舌先が二股に分かれている', voiced: true, rules: [
         { from: 'θ', to: 's', how: '二股の舌先を歯の間に出せない' },
         { from: 'r', to: 'l', how: '舌先を震わせられない' },
@@ -110,7 +128,7 @@ export const SPECIES_BASE: SpeciesBase[] = [
     id: 'insect', name: '甲蟲族（節足動物型の魔族）', habitat: '暑く乾いた土地（乾燥地の節足動物に倣う）',
     forms: [
       { id: 'mute', form: '大顎を持ち、声帯も声の共鳴腔もない', voiced: false, rules: [] },
-      { id: 'spiracle', form: '気門の膜を震わせて声を出すが、鼻腔がない', voiced: true, rules: [...NASAL_STOP].map((r) => ({ ...r })) },
+      { id: 'spiracle', form: '気門の膜を震わせて声を出すが、鼻腔がない', voiced: true, analog: 'ピュージェット湾のサリシュ諸語の鼻音の消失 m n → b d', rules: NASAL_STOP.map((r) => ({ ...r })) },
     ],
   },
   {
@@ -134,9 +152,9 @@ export function setDemonSettings(s: DemonSettings): void {
 export const demonSettings = (): DemonSettings => SETTINGS;
 const formOf = (b: SpeciesBase): FormOption => b.forms.find((f) => f.id === SETTINGS.forms[b.id]) ?? b.forms[0];
 /** 今の設定での種族（形態は選んだもの） */
-export const SPECIES_LIST = (): SpeciesDef[] => SPECIES_BASE.map((b) => { const f = formOf(b); return { id: b.id, name: b.name, habitat: b.habitat, form: f.form, voiced: f.voiced, rules: f.rules }; });
+export const SPECIES_LIST = (): SpeciesDef[] => SPECIES_BASE.map((b) => { const f = formOf(b); return { id: b.id, name: b.name, habitat: b.habitat, form: f.form, voiced: f.voiced, rules: f.rules, analog: f.analog }; });
 /** 既定の形態の種族（設定を変えない参照用） */
-export const SPECIES: SpeciesDef[] = SPECIES_BASE.map((b) => ({ id: b.id, name: b.name, habitat: b.habitat, form: b.forms[0].form, voiced: b.forms[0].voiced, rules: b.forms[0].rules }));
+export const SPECIES: SpeciesDef[] = SPECIES_BASE.map((b) => ({ id: b.id, name: b.name, habitat: b.habitat, form: b.forms[0].form, voiced: b.forms[0].voiced, rules: b.forms[0].rules, analog: b.forms[0].analog }));
 
 let NAMES: Record<string, string> = {};
 /** 種族名の上書き（キー: 種族 id） */
@@ -272,7 +290,7 @@ export function contactWith(h: History, province: number, prm: ContactParams, ex
   if (!explain) return { mode, demonShare, species, partners, density, aggression, mana: manaIdx, sanctuary: p.sanctuary, register, settings, reasons: [] };
   const reasons: Claim[] = [
     claim('computed', 'fictional', `故地の魔物の生息密度 ${density.toFixed(2)}・攻撃性 ${aggression.toFixed(2)}・マナ指数 ${manaIdx.toFixed(2)}`, { ...ref, formula: '州のセルの面積加重平均' }),
-    claim('model', 'fictional', `話者のうち魔族の割合 ${pc(demonShare)}（人を 1 とした魔族の数 = ${DEMON_COEF} × (生息密度 × (1 − 攻撃性 / ${HOSTILE_AGGRESSION}))^${DEMON_EXP}。係数は仮置き）`, { ...ref, formula: `≥ ${TRADE_SHARE} 交易 / ≥ ${COEXIST_SHARE} 共住 / ≥ ${MAJORITY_SHARE} 魔族主体、攻撃性 ≥ ${HOSTILE_AGGRESSION} は敵対` }),
+    claim('model', 'fictional', `話者のうち魔族の割合（代理値）${pc(demonShare)}: 魔物の生息密度と攻撃性から作る代理値で、魔族の人口や接触の歴史は計算していない（人を 1 とした魔族の数 = ${DEMON_COEF} × (生息密度 × (1 − 攻撃性 / ${HOSTILE_AGGRESSION}))^${DEMON_EXP}。係数は仮置き）`, { ...ref, formula: `${DEMON_COEF} × (生息密度 × (1 − 攻撃性 / ${HOSTILE_AGGRESSION}))^${DEMON_EXP}`, test: `≥ ${TRADE_SHARE} 交易 / ≥ ${COEXIST_SHARE} 共住 / ≥ ${MAJORITY_SHARE} 魔族主体、攻撃性 ≥ ${HOSTILE_AGGRESSION} は敵対` }),
   ];
   if (mode !== 'none') {
     reasons.push(claim('premise', 'fictional', `種族構成（生息地の好みによる）: ${species.filter((s) => s.share >= 0.05).map((s) => `${speciesName(s.id)} ${pc(s.share)}`).join('・')}`));

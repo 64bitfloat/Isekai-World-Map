@@ -92,6 +92,8 @@ export function Chain({ chain }: { chain: string[] }) {
 }
 
 function fmtVal(f: Fact): string {
+  // 無限大（到達不能など）は保存すると value が null になるので infinite で見る。欠損（未計算）とは別に表示する
+  if (f.infinite) return f.infinite > 0 ? '∞（到達不能）' : '−∞';
   if (!Number.isFinite(f.value)) return '未計算';
   const v = formatFact(f);
   return f.unit ? `${v} ${term(f.unit)}` : v;
@@ -103,7 +105,7 @@ export function Facts({ facts }: { facts: Fact[] }) {
     <table className="mt-0.5 w-full text-[10px] leading-snug">
       <tbody>
         {facts.map((f, k) => (
-          <tr key={k} className="align-top">
+          <tr key={k} className="align-top" title={f.id ? `根拠 ID ${f.id}${f.target ? `・対象 ${f.target}` : ''}${f.year != null ? `・${f.year}年` : ''}${f.formula ? `・式 ${f.formula}` : ''}` : undefined}>
             <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
             <td className="pr-1 text-slate-400">{term(f.label)}</td>
             <td className="whitespace-nowrap pr-1 text-right font-mono text-slate-200">{fmtVal(f)}</td>
@@ -245,7 +247,7 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
       </div>
       {ph.contact && (
         <div className="text-slate-300">
-          <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族
+          <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族<span className="text-[10px] text-slate-500">（魔物の生息密度と攻撃性からの代理値）</span>
           {ph.contact.partners.length > 0 && <>（主体: {ph.contact.partners.map(speciesName).join('・')}）</>}
           {ph.contact.register !== 'none' && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">共通の言葉は{REGISTER_LABEL[ph.contact.register]}</span>}
         </div>
@@ -261,7 +263,7 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
               {ph.rules.map((r, k) => (
                 <tr key={k} className="align-top">
                   <td className="pr-1 text-slate-400">{speciesName(r.species)}</td>
-                  <td className="whitespace-nowrap pr-1 font-mono text-slate-200">{r.from} → {r.to}</td>
+                  <td className="whitespace-nowrap pr-1 font-mono text-slate-200" title={r.approx ? '人の音声記号で近い音を仮に写したもの（同じ音ではない）' : undefined}>{r.from} → {r.approx ? `≈${r.to}` : r.to}</td>
                   <td className="text-slate-500">{r.how}{r.merged ? '（共通語で合流）' : '（同じ音素の別の発音）'}</td>
                 </tr>
               ))}
@@ -527,7 +529,7 @@ const NATURE_STYLE: Record<ClaimNature, string> = {
 };
 const SUBJECT_STYLE: Record<ClaimSubject, string> = { earth: '', fictional: 'ring-1 ring-fuchsia-500' };
 function ClaimBadge({ c }: { c: Claim }) {
-  const title = `${NATURE_LABEL[c.nature]}（${NATURE_DESC[c.nature]}）・対象: ${SUBJECT_LABEL[c.subject]}${c.ref ? `・根拠 ID ${c.ref.id}・対象 ${c.ref.target}${c.ref.year != null ? `・${c.ref.year}年` : ''}${c.ref.formula ? `・式 ${c.ref.formula}` : ''}` : ''}`;
+  const title = `${NATURE_LABEL[c.nature]}（${NATURE_DESC[c.nature]}）・対象: ${SUBJECT_LABEL[c.subject]}${c.ref ? `・根拠 ID ${c.ref.id}・対象 ${c.ref.target}${c.ref.year != null ? `・${c.ref.year}年` : ''}${c.ref.test ? `・条件 ${c.ref.test}` : ''}${c.ref.formula ? `・式 ${c.ref.formula}` : ''}` : ''}${c.deps?.length ? `・依存する根拠 ${c.deps.join(', ')}` : ''}`;
   return (
     <span title={title} className={`mr-0.5 rounded px-0.5 align-[1px] text-[9px] ${NATURE_STYLE[c.nature]} ${SUBJECT_STYLE[c.subject]}`}>
       {NATURE_LABEL[c.nature]}{c.subject === 'fictional' ? '・架空' : ''}
