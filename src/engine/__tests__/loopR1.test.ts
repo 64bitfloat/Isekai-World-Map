@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
 import {
   SECESSION_ALIEN, SECESSION_FAR, SECESSION_POP, STATE_POP, fact, merchantWater, politiesAt, reviveFact,
-  secessionBasis, secessionDistanceText, secessionReasons, simulateHistory, toDays, type History,
+  secessionBasis, secessionDistanceText, secessionReasons, secessionRuleText, simulateHistory, toDays, type History,
 } from '../history';
 import { eventClaims } from '../claims';
 import { parseSave } from '../historySession';
@@ -26,7 +26,9 @@ describe('P0-1 独立の分岐と閾値を構造化して保存する', () => {
       const b = secessionBasis(r, d, 192);
       expect(b.threshold).toBeCloseTo(192 * SECESSION_ALIEN, 9);
       const t = secessionDistanceText(b);
-      expect(t).toContain(`${SECESSION_ALIEN} 倍 = 153.6 日`);
+      // ループ 4: 倍率は規則の段（secessionRuleText）に書き、計算値の段は閾値の計算値（丸める前の到達範囲 × 倍率）を書く
+      expect(t).toContain('民族も信仰も違う州の基準 153.60 日');
+      expect(secessionRuleText(b)).toContain(`${SECESSION_ALIEN} 倍`);
       expect(t).toContain('到達範囲そのものは超えていない');
       expect(t).not.toMatch(/到達範囲（約|到達範囲を超え/);
       // 同じ距離でも民族・信仰が同じなら候補にならない
@@ -43,7 +45,8 @@ describe('P0-1 独立の分岐と閾値を構造化して保存する', () => {
     // 遠すぎて異民族でもある州: 分岐はすべて残り、文は遠すぎる州の基準から作る
     const both = secessionReasons({ distance: 400, reach, alien: true, pop: BIG, rebel: false });
     expect(both).toEqual(['distance', 'identityDistance']);
-    expect(secessionDistanceText(secessionBasis(both, 400, reach))).toContain(`${SECESSION_FAR} 倍`);
+    expect(secessionDistanceText(secessionBasis(both, 400, reach))).toContain('遠すぎる州の基準');
+    expect(secessionRuleText(secessionBasis(both, 400, reach))).toContain(`${SECESSION_FAR} 倍`);
     // 反乱の分岐は距離を使わない
     const reb = secessionBasis(['conqueredRebellion'], 50, reach, 120);
     expect(reb.threshold).toBeNull();

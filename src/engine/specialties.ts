@@ -591,6 +591,27 @@ export function aggregateSuitability(rows: readonly { suitability: number; areaK
   for (const r of rows) { s += r.suitability * r.areaKm2; a += r.areaKm2; }
   return s / Math.max(1e-9, a);
 }
+/** 集約の根拠の通常表示の桁（適性は小数 3 桁、面積は整数 km²）。完全精度の値は rows と value に持つ（監査値） */
+export const AGGREGATE_DISPLAY = { suitabilityDigits: 3, areaDigits: 0 } as const;
+/** 通常表示の丸め値の行（画面の一覧と同じ桁） */
+export function displayedAggregateRows(rows: readonly { suitability: number; areaKm2: number }[]): { suitability: number; areaKm2: number }[] {
+  return rows.map((r) => ({ suitability: Number(r.suitability.toFixed(AGGREGATE_DISPLAY.suitabilityDigits)), areaKm2: Math.round(r.areaKm2) }));
+}
+/**
+ * 表示した丸め値の行から再計算した平均と、完全精度の値との差の上限（ループ 4 の P1-6）。
+ * 適性の丸めの誤差 ≤ 0.0005、面積の丸めの誤差 ≤ 0.5 km² から:
+ *   |再計算 − 完全精度| ≤ 0.0005 + (最大の適性 − 最小の適性) × 0.5 × 州の数 / 表示の面積の合計
+ * （重みの変化の総和 ≤ 2 × Σ|面積の誤差| / 面積の合計、適性の中央からの差 ≤ 幅 / 2 による）
+ */
+export function aggregateRoundingCheck(rows: readonly { suitability: number; areaKm2: number }[]): { fromDisplayed: number; bound: number } {
+  const shown = displayedAggregateRows(rows);
+  const fromDisplayed = aggregateSuitability(shown);
+  const ss = rows.map((r) => r.suitability);
+  const span = ss.length ? Math.max(...ss) - Math.min(...ss) : 0;
+  const area = shown.reduce((s, r) => s + r.areaKm2, 0);
+  const bound = 0.5 * 10 ** -AGGREGATE_DISPLAY.suitabilityDigits + (span * 0.5 * rows.length) / Math.max(1e-9, area);
+  return { fromDisplayed, bound };
+}
 
 export interface SpecialtyItem {
   id: string;

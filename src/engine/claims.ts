@@ -31,6 +31,120 @@ export interface Claim {
   ref?: ClaimRef;
   /** この主張が依存する計算値の根拠 ID（同じ出来事の facts の id）。年代記の計算値の段は必ず持つ */
   deps?: string[];
+  /** 文中の数量ごとの根拠（ループ 4 の P1-3）。計算値の段の数はすべてここに対応を持つ */
+  quantities?: ClaimQuantity[];
+}
+
+// ------------------------------------------------------------------ 数量の構造化（ループ 4 の P1-3）
+/**
+ * 数量の表示の仕方。文の数は、指定した計算値の値（か閾値）からこの仕方で作る（renderQuantity）。
+ *  - fixed: 小数 digits 桁 / int: 整数（digits が負なら 10^(−digits) の位に丸める） / sep: 3 桁区切りの整数 / pct: 割合を % で（digits は % の小数桁）
+ *  - pop: 人口（万・百万） / mana: マナ量（100 以上は整数、未満は有効数字 3 桁） / sig: 有効数字 digits 桁
+ */
+export type QuantityForm = 'fixed' | 'int' | 'sep' | 'pct' | 'pop' | 'mana' | 'sig';
+/** 数量が計算値のどの値か: 値そのもの（value）か、比較の閾値（threshold） */
+export type QuantityRole = 'value' | 'threshold';
+
+/** 文中の 1 つの数量と、その根拠の計算値の対応 */
+export interface ClaimQuantity {
+  /** 根拠の計算値の ID（段の deps に含まれる） */
+  factId: string;
+  /** 意味 ID（計算値の meaning、なければラベル） */
+  meaning: string;
+  /** 単位（計算値の単位。割合を % で書くなら '%'） */
+  unit: string;
+  /** 主体・対象（計算値の対象） */
+  target: string;
+  /** 時点（年） */
+  year: number;
+  role: QuantityRole;
+  form: QuantityForm;
+  digits: number;
+  /** 表示の精度（最後の桁の 1 単位。例: 小数 2 桁なら 0.01、「17万」なら 1 万） */
+  precision: number;
+  /** 文中の表示（text の at 文字目から） */
+  display: string;
+  at: number;
+  /** 文がこの数量を誰のものとして書いたか（例: 攻撃側 `polity:3`）。あれば計算値の対象に含まれ、文の直前の国名と一致する */
+  about?: string;
+}
+
+const fmtPopQ = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万` : `${Math.round(v / 1e4)}万`);
+const fmtManaQ = (v: number) => (v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toPrecision(3));
+
+/** 数量の表示（生成と監査で共通） */
+export function renderQuantity(form: QuantityForm, v: number, digits: number): string {
+  switch (form) {
+    case 'fixed': return v.toFixed(digits);
+    // digits が負なら 10^(−digits) の位に丸める（例: −2 → 100 の位）
+    case 'int': return digits < 0 ? String(Math.round(v / 10 ** -digits) * 10 ** -digits) : String(Math.round(v));
+    case 'sep': return Math.round(v).toLocaleString('en-US');
+    case 'pct': return digits === 0 ? `${Math.round(v * 100)}%` : `${(v * 100).toFixed(digits)}%`;
+    case 'pop': return fmtPopQ(v);
+    case 'mana': return fmtManaQ(v);
+    case 'sig': return v.toPrecision(digits);
+  }
+}
+/** 表示の精度（最後の桁の 1 単位。値の単位で） */
+export function quantityPrecision(form: QuantityForm, v: number, digits: number): number {
+  switch (form) {
+    case 'fixed': return 10 ** -digits;
+    case 'int': return 10 ** Math.max(0, -digits);
+    case 'sep': return 1;
+    case 'pct': return 10 ** -(digits + 2);
+    case 'pop': return v >= 1e6 ? 1e5 : 1e4;
+    case 'mana': return v >= 100 ? 1 : 10 ** (Math.floor(Math.log10(Math.abs(v) || 1)) - 2);
+    case 'sig': return 10 ** (Math.floor(Math.log10(Math.abs(v) || 1)) - digits + 1);
+  }
+}
+
+/** 主張の文に埋め込む数量（生成側）。表示は計算値の値から作る（数を手で渡さない） */
+export interface QuantityToken {
+  readonly kind: 'quantity';
+  fact: Fact;
+  form: QuantityForm;
+  digits: number;
+  role: QuantityRole;
+  about?: string;
+  display: string;
+}
+/** 数量のトークン。role = 'threshold' なら計算値の閾値（Fact.threshold）を表示する */
+export function q(fact: Fact, form: QuantityForm = 'fixed', digits = 2, opt: { role?: QuantityRole; about?: string } = {}): QuantityToken {
+  const role = opt.role ?? 'value';
+  const v = role === 'threshold' ? fact.threshold : fact.value;
+  return { kind: 'quantity', fact, form, digits, role, ...(opt.about ? { about: opt.about } : {}), display: v === undefined ? '?' : renderQuantity(form, v, digits) };
+}
+/** 数量つきの文（qt`…${q(f)}…`）。qs は文中の位置つきの数量 */
+export interface QuantityText { text: string; qs: (QuantityToken & { at: number })[] }
+export function qt(strings: TemplateStringsArray, ...vals: (string | QuantityToken)[]): QuantityText {
+  let text = strings[0];
+  const qs: QuantityText['qs'] = [];
+  vals.forEach((v, k) => {
+    if (typeof v === 'string') text += v;
+    else { qs.push({ ...v, at: text.length }); text += v.display; }
+    text += strings[k + 1];
+  });
+  return { text, qs };
+}
+/** 数量つきの文をつなぐ（位置をずらす） */
+export function qcat(...parts: (string | QuantityText)[]): QuantityText {
+  let text = '';
+  const qs: QuantityText['qs'] = [];
+  for (const p of parts) {
+    if (typeof p === 'string') { text += p; continue; }
+    for (const x of p.qs) qs.push({ ...x, at: x.at + text.length });
+    text += p.text;
+  }
+  return { text, qs };
+}
+/** 記録した計算値（ID・対象・時点を振ったもの）から、文中の数量の根拠を作る */
+export function toClaimQuantity(t: QuantityToken & { at: number }, stamped: Fact): ClaimQuantity {
+  const v = t.role === 'threshold' ? stamped.threshold ?? NaN : stamped.value;
+  return {
+    factId: stamped.id!, meaning: stamped.meaning ?? stamped.label, unit: t.form === 'pct' ? '%' : stamped.unit ?? '',
+    target: stamped.target ?? '', year: stamped.year ?? NaN, role: t.role, form: t.form, digits: t.digits,
+    precision: quantityPrecision(t.form, v, t.digits), display: t.display, at: t.at, ...(t.about ? { about: t.about } : {}),
+  };
 }
 
 export const NATURE_LABEL: Record<ClaimNature, string> = { computed: '計算値', model: 'モデル', inference: '解釈', premise: '設定' };
@@ -60,7 +174,10 @@ export function eventClaims(h: History, index: number): { chain: Claim[]; facts:
   const subject = e.subject ?? 'earth';
   // 型のない出来事（古い保存）は、連鎖をすべて解釈とする
   const typed = e.claims && e.claims.length === e.chain.length ? e.claims : e.chain.map((t) => claim('inference', subject, t));
-  const chain = typed.map((c, k) => ({ ...claim(c.nature, c.subject, c.text, { id: `ev:${index}/c${k}`, target, year: e.year }), ...(c.deps ? { deps: c.deps } : {}) }));
+  const chain = typed.map((c, k) => ({
+    ...claim(c.nature, c.subject, c.text, { id: `ev:${index}/c${k}`, target, year: e.year }),
+    ...(c.deps ? { deps: c.deps } : {}), ...(c.quantities ? { quantities: c.quantities } : {}),
+  }));
   const all = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
   // 計算値の ID は record が振ったもの（古い保存は並び順から振る）。比較の条件（test）と導出の式（formula）は別に持つ
   const facts = all.map((f, k) => ({

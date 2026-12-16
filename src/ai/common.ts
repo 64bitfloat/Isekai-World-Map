@@ -3,10 +3,30 @@
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
 import { contextToText, meaningBefore, parseQuantities, quantitiesOf, SCOPE_LABEL, THRESHOLD_MARK, type Evidence, type EvidenceGroup, type PointContext, type Quantity, type QuantityRole } from './context';
 
+/**
+ * 構造化した所属の主張（ループ 4 の P1-4）: 「year 年に、この地点は level の target に属していた」。
+ * 地点は文脈の地点。照合は当時のスナップショット（参照年なら anchor、過去なら anchorAt）で行い、
+ * 一致したものだけを照合済みの文（checkAffiliations の text）にする
+ */
+export interface AffiliationClaim {
+  year: number;
+  level: 'polity' | 'culture' | 'religion';
+  target: number;
+}
 export interface Proposal {
   field: RecordField;
   value: string;
   why: string;
+  evidence: string[];
+  /** 説明が主張する過去・現在の所属（なければ空か省略） */
+  affiliations?: AffiliationClaim[];
+}
+/** 所属の主張の検査結果: verified = 構造化した所属をすべて照合した / unverified = 説明に所属の文があるが構造化していない（自動では保証しない） */
+export interface AffiliationCheck {
+  status: 'verified' | 'unverified';
+  /** 照合済みの所属の文（verified）か、人が確認するための注意（unverified） */
+  text: string[];
+  /** 人が確認するための、所属の根拠（今と過去の支配国など）の ID */
   evidence: string[];
 }
 export interface CheckedProposal extends Proposal {
@@ -14,6 +34,8 @@ export interface CheckedProposal extends Proposal {
   rejected: string | null;
   /** 項目に関係しないので検査から除外した引用（あれば） */
   excluded?: string[];
+  /** 所属の主張の検査結果（所属を主張していなければ省略） */
+  affiliation?: AffiliationCheck;
 }
 export interface AiTurn {
   reply: string;
@@ -55,8 +77,22 @@ export const SCHEMA = {
           value: { type: 'string', description: '提案の内容' },
           why: { type: 'string', description: 'なぜこの地点でそうなるか。引用した環境データの値を挙げて因果で説明する' },
           evidence: { type: 'array', items: { type: 'string' }, description: '引用した根拠 ID（E1 など）' },
+          affiliations: {
+            type: 'array',
+            description: '説明の中で、この地点がある年にどの国・民族・宗教に属したかを主張するなら、その年・種類・対象 ID（根拠の〔国 #5・1500年〕などの番号）をすべて書く。主張しないなら空',
+            items: {
+              type: 'object',
+              properties: {
+                year: { type: 'integer' },
+                level: { type: 'string', enum: ['polity', 'culture', 'religion'] },
+                target: { type: 'integer' },
+              },
+              required: ['year', 'level', 'target'],
+              additionalProperties: false,
+            },
+          },
         },
-        required: ['field', 'value', 'why', 'evidence'],
+        required: ['field', 'value', 'why', 'evidence', 'affiliations'],
         additionalProperties: false,
       },
     },
@@ -78,6 +114,7 @@ export function systemPrompt(ctx: PointContext): string {
     '- 推測を含むときは「推測」と明記する。',
     '- 説明に数値を書くときは、引用した根拠の値をそのまま（丸めるなら書いた桁の範囲で）単位つきで使う。引用していない値や計算していない値を書かない。判定の条件（閾値）の数をその地点の値として書かない。',
     '- 根拠の〔今の対象の成り立ち〕は、今この地点を含む国・民族・宗教の起こりで、当時この地点を含んでいたとは限らない。当時の所属の根拠に使わない。',
+    '- 「○年にこの地点は△に属していた」のような所属を説明に書くときは、affiliations に年・種類（polity / culture / religion）・対象 ID を必ず書く。当時の所有者と照合し、違えば採用されない。照合できる年は【所属を照合できる年】だけ。',
     '- 対象範囲や時点の合わない根拠（参照年より後の値、この地点を含まない対象の値）を 1 件でも引用した提案は採用されない。',
     '- 根拠の〔 〕は、対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・架空の対象かを示す。提案の項目に関係する分野の根拠を引用する（都市名なら民族・言語、宗教なら宗教・マナ・因果など）。解釈だけを根拠にしない。',
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
@@ -178,9 +215,45 @@ const QUANTITY_IN_TEXT = /(?:#\s*)?-?\d[\d,]*(?:\.\d+)?\s*(?:百万人|万人|�
 export const CHECK_SCOPE_NOTE =
   '根拠検査は、引用した ID の実在・項目との関係・対象範囲と時点（過去の所属はその年にこの地点を含んでいた対象だけ。今の国・民族・宗教の成り立ちは「今の対象の成り立ち」として別扱い）・解釈だけでないか・説明の単位つきの数値が、引用した根拠の同じ単位の値（閾値・番号を除く）に表示の丸めの範囲で一致するかを機械的に確かめるだけ。' +
   '「今の対象の成り立ち」は今の国・民族・宗教の由来を示す根拠として引けるが、説明の文がある年にこの地点がどこに属したかを主張していても、その文を判定できない（引用の対象と時点は照合するが、文の中の所属の主張は照合しない。他の適切な根拠と一緒に引けば、誤った所属の文が通りうる）。所属の根拠には「過去にこの地点を支配した国」を引く。' +
+  '所属は、提案が年・種類・対象 ID を構造化して渡したもの（affiliations）だけを当時のスナップショットと照合し、違えば採用しない。照合した所属は「照合済み」として別に表示する。構造化せずに説明の文で所属を書いた提案は「所属は未照合」と表示し、人が確かめるための所属の根拠（今と過去の支配国）を添える（自動では保証しない）。' +
   '数値の意味は、数値の直前に書かれた量の名前（年降水量・最暖月など）と、根拠に付けた意味が両方あるときだけ照合する（どちらかになければ単位と値だけ）。' +
   '根拠の文字列から取り出しただけの数（役割未確認）は、その文字列に閾値・条件の印があれば根拠にしない。末尾の 0 を丸めとして読むのは「約」と書いた数だけ。' +
   '大小関係（高い / 低いの逆転など）・因果の正しさは検査しないので、数値・単位・量の名前が一致すれば意味が逆でも通りうる。';
+
+/** 説明の文に所属の主張がありそうか（「〜に属していた」「〜の領土」「〜の支配下」など）。自由文の所属は照合せず、未照合として表示するのに使う */
+export const AFFILIATION_IN_TEXT = /に属|の領(?:土|内|地|域)|の支配(?:下|を受け)|が支配|に支配され|の版図|の一部だった|の国だった/;
+/** 所属の根拠（人が確認するためのもの）: 今の支配国・過去にこの地点を支配した国・民族・宗教 */
+const AFFILIATION_EVIDENCE = /^(支配する国|過去にこの地点を支配した国|民族|宗教)/;
+const LEVEL_LABEL: Record<AffiliationClaim['level'], string> = { polity: '国', culture: '民族', religion: '宗教' };
+
+/**
+ * 所属の主張を照合する（ループ 4 の P1-4）。
+ *  - 構造化した所属（affiliations）: 年が参照年か根拠に出る過去の年で、その年のスナップショットでこの地点を含んでいた対象と一致するか。
+ *    1 件でも違えば・照合できなければ、その理由を返す（採用しない）。すべて一致すれば照合済みの文を作る（文は照合した値から作る）
+ *  - 構造化していないが説明の文に所属の主張がありそうなら、未照合として所属の根拠の ID を添える（自動では保証しない）
+ */
+export function checkAffiliations(ctx: PointContext, p: Pick<Proposal, 'why' | 'affiliations'>): { error: string | null; check?: AffiliationCheck } {
+  const list = p.affiliations ?? [];
+  const evidence = ctx.evidence.filter((e) => AFFILIATION_EVIDENCE.test(e.label)).map((e) => e.id);
+  if (!list.length) {
+    if (!AFFILIATION_IN_TEXT.test(p.why)) return { error: null };
+    return { error: null, check: { status: 'unverified', evidence, text: ['説明に所属の主張があるが、年・対象を構造化していないので自動では照合していない。下の所属の根拠で確かめること'] } };
+  }
+  const text: string[] = [];
+  const nameOf = (level: AffiliationClaim['level'], id: number): string => ctx.names?.[level]?.[id] ?? '';
+  for (const a of list) {
+    const anchor = a.year === ctx.year ? ctx.anchor : ctx.anchorAt[a.year];
+    const label = LEVEL_LABEL[a.level] ?? a.level;
+    if (!anchor || !(a.level in LEVEL_LABEL)) return { error: `所属の主張（${a.year} 年・${label} #${a.target}）を照合できない（照合できるのは参照年と、根拠に出る過去の年だけ）` };
+    const then = anchor[a.level];
+    if (then !== a.target) {
+      const was = then == null ? 'なし' : `#${then}${nameOf(a.level, then) ? `（${nameOf(a.level, then)}）` : ''}`;
+      return { error: `所属の主張が当時の記録と違う: ${a.year} 年にこの地点を含んでいた${label}は ${was}で、#${a.target} ではない` };
+    }
+    text.push(`${a.year} 年、この地点は${label}「${nameOf(a.level, a.target) || `#${a.target}`}」（#${a.target}）に属していた（その年のスナップショットと照合済み）`);
+  }
+  return { error: null, check: { status: 'verified', text, evidence } };
+}
 
 /** 提案の根拠を検査する: 引用がない・存在しない ID を引用した・説明が空の提案は採用しない。
  *  - 対象範囲・時点の合わない根拠（この地点を含まない対象・参照年より後・その年にこの地点を含んでいなかった対象）を
@@ -216,7 +289,10 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
         }
       }
     }
-    return { ...p, rejected, ...(excluded.length ? { excluded } : {}) };
+    // 所属の主張: 構造化したものは当時の記録と照合し、違えば採用しない。自由文の所属は未照合と表示する
+    const aff = checkAffiliations(ctx, p);
+    if (!rejected && aff.error) rejected = aff.error;
+    return { ...p, rejected, ...(excluded.length ? { excluded } : {}), ...(aff.check && !aff.error ? { affiliation: aff.check } : {}) };
   });
 }
 
@@ -236,11 +312,19 @@ export function parseTurn(ctx: PointContext, text: string): AiTurn {
   const list = Array.isArray(o.proposals) ? o.proposals : [];
   const proposals: Proposal[] = list.map((p) => {
     const q = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
+    const affiliations: AffiliationClaim[] = Array.isArray(q.affiliations)
+      ? q.affiliations.flatMap((a) => {
+          const o = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
+          return typeof o.year === 'number' && typeof o.target === 'number' && typeof o.level === 'string'
+            ? [{ year: o.year, level: o.level as AffiliationClaim['level'], target: o.target }] : [];
+        })
+      : [];
     return {
       field: str(q.field) as RecordField,
       value: str(q.value),
       why: str(q.why),
       evidence: Array.isArray(q.evidence) ? q.evidence.filter((x): x is string => typeof x === 'string') : [],
+      ...(affiliations.length ? { affiliations } : {}),
     };
   });
   return { reply: str(o.reply), proposals: checkProposals(ctx, proposals) };

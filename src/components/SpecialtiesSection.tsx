@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { History } from '../engine/history';
 import { getGrid } from '../engine/sphere';
-import { CATEGORY_LABEL, SPECIALTY_LQ, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
+import { CATEGORY_LABEL, SPECIALTY_LQ, aggregateRoundingCheck, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
 import { ClaimLegend, ClaimLine } from './NationTab';
 import { SectionTitle } from './ui';
 
@@ -69,7 +69,11 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
         <summary className="cursor-pointer">領内の平均の集約の根拠（{x.aggregate.rows.length} 州・{x.aggregate.formula}）</summary>
         <div className="max-h-32 overflow-y-auto font-mono">
           {x.aggregate.rows.map((r) => <div key={r.province}>州 {r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
-          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}</div>
+          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}（完全精度の州ごとの値から計算した監査値）</div>
+          {(() => {
+            const rc = aggregateRoundingCheck(x.aggregate.rows);
+            return <div className="text-slate-500">上の表示（適性は小数 3 桁・面積は整数に丸めた値）から計算し直すと {rc.fromDisplayed.toFixed(4)}。丸めによる差は最大 ±{rc.bound.toPrecision(2)} の範囲</div>;
+          })()}
         </div>
       </details>
       <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />

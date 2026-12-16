@@ -186,6 +186,8 @@ export interface PointContext {
   /** 過去の年ごとの、この地点を含んでいた州・国・民族・宗教（その年のスナップショット）。過去の根拠の対象の照合に使う */
   anchorAt: Record<number, Anchor>;
   evidence: Evidence[];
+  /** anchor・anchorAt に出る国・民族・宗教の名前（構造化した所属の主張を、照合した後に文章にするため。古い文脈にはない） */
+  names?: Partial<Record<'polity' | 'culture' | 'religion', Record<number, string>>>;
 }
 export interface Anchor { province: number | null; polity: number | null; culture: number | null; religion: number | null }
 
@@ -418,7 +420,16 @@ export function buildPointContext(world: World, history: History | null, gx: num
       anchorAt[y] = anchorOf(history, p, y);
     }
   }
-  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, anchor, anchorAt, evidence: sorted };
+  // 所属の照合に使う年（参照年と anchorAt の年）に出る国・民族・宗教の名前
+  const names: NonNullable<PointContext['names']> = { polity: {}, culture: {}, religion: {} };
+  if (history) {
+    for (const a of [anchor, ...Object.values(anchorAt)]) {
+      if (a.polity != null) names.polity![a.polity] = history.polities[a.polity]?.name ?? '';
+      if (a.culture != null) names.culture![a.culture] = history.cultures[a.culture]?.name ?? '';
+      if (a.religion != null) names.religion![a.religion] = history.religions[a.religion]?.name ?? '';
+    }
+  }
+  return { world: worldKey(world), cell: i, gx, gy, year: history ? year : null, ocean, anchor, anchorAt, evidence: sorted, names };
 }
 
 /** その年のスナップショットで、州 p を含む州・国・民族・宗教 */
@@ -446,5 +457,13 @@ export function contextToText(ctx: PointContext): string {
     }
     lines.push(`${e.id} ${e.label}: ${e.value} 〔${scopeText(e.scope)}・${NATURE_LABEL[e.nature]}${e.subject === 'fictional' ? '・架空の対象' : ''}${e.ref ? `・${e.ref}` : ''}〕`);
   }
+  const years = affiliationYears(ctx);
+  if (years.length) lines.push(`【所属を照合できる年】${years.join('・')}年（この年の所属だけ affiliations に書ける）`);
   return lines.join('\n');
+}
+/** 構造化した所属の主張（affiliations）を照合できる年: 参照年と、根拠に出る過去の年（anchorAt） */
+export function affiliationYears(ctx: PointContext): number[] {
+  const ys = Object.keys(ctx.anchorAt).map(Number);
+  if (ctx.year != null) ys.push(ctx.year);
+  return [...new Set(ys)].sort((a, b) => a - b);
 }

@@ -371,6 +371,17 @@ function ProposalCard({ p, ctx, done, onAdopt }: { p: CheckedProposal; ctx: Poin
       </div>
       {p.rejected && <div className="mt-0.5 text-rose-300">採用できません: {p.rejected}</div>}
       {p.excluded?.length ? <div className="mt-0.5 text-slate-500">項目に関係しないので検査から除いた引用: {p.excluded.join(', ')}</div> : null}
+      {!p.rejected && p.affiliation?.status === 'verified' && (
+        <div className="mt-0.5 text-emerald-300">
+          所属（照合済み）: {p.affiliation.text.join(' / ')}
+        </div>
+      )}
+      {!p.rejected && p.affiliation?.status === 'unverified' && (
+        <div className="mt-0.5 text-amber-300">
+          所属は未照合（自動では保証していない）: {p.affiliation.text.join(' ')}
+          {p.affiliation.evidence.length ? <> 所属の根拠: <EvidenceChips ids={p.affiliation.evidence} ctx={ctx} /></> : null}
+        </div>
+      )}
       {!p.rejected && <div className="mt-0.5 text-[10px] text-slate-500">{CHECK_SCOPE_NOTE}</div>}
     </div>
   );

@@ -1,17 +1,27 @@
 // 計算値の文章の監査: 年代記の各段の数値・主体・対象・時点が、その段の依存する計算値（deps）から再現できるか
-// （Codex ループ 3 の P0-2）。テストと監査表の出力で共通に使う
-import { eventClaims, type Claim } from './claims';
+// （Codex ループ 3 の P0-2、ループ 4 の P0-2・P1-3）。テストと監査表の出力で共通に使う
+//
+// ループ 4 から、計算値の段の数は「数量の根拠」（ClaimQuantity）で 1 つずつ計算値に結ぶ。監査は
+// 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
+// 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
+import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity } from './claims';
 import type { Fact, History } from './history';
+
+/** 監査の結果を表示するときに添える範囲の注記 */
+export const AUDIT_SCOPE_NOTE =
+  '監査の範囲: 数値候補・対象の機械照合。計算値の段の数ごとに、根拠の計算値（ID）・意味 ID・単位・対象・時点・表示の桁を照合し、' +
+  '文中の数がその計算値の値（か閾値）から作られていること、主体として書いた国が計算値の対象にあることを確かめる。' +
+  '因果・大小関係・解釈の正しさは照合しない（0 件は「この規則で検出できる問題が 0 件」の意味）';
 
 /** 州の名前の一部（緯度）。州の名前は対象（province:）の表示名で、計算値ではない */
 const REGION_LAT = /（\d+°[NS]）/g;
 
-/** 文中の数値（州の名前の緯度を除く） */
+/** 文中の数値（州の名前の緯度を除く）。負号（- か −）も数に含める（英字・数字の直後のハイフンは除く） */
 export function numbersIn(text: string): string[] {
-  return text.replace(REGION_LAT, '').match(/\d+(?:\.\d+)?/g) ?? [];
+  return [...text.replace(REGION_LAT, '').matchAll(/(?:(?<![\w\d.])[-−])?\d+(?:\.\d+)?/g)].map((m) => m[0].replace('−', '-'));
 }
 
-/** 計算値の値を、年代記で使う表示の仕方（整数・小数 1〜3 桁・%・一覧の件数）で並べる */
+/** 計算値の値を、年代記で使う表示の仕方（整数・小数 1〜3 桁・%・一覧の件数）で並べる（構造化前の候補照合。参考） */
 export function displayForms(f: Fact): Set<string> {
   const out = new Set<string>();
   const v = f.value;
@@ -27,19 +37,26 @@ export function displayForms(f: Fact): Set<string> {
 
 /** 文中に名前が出る国（長い名前から当て、短い名前が長い名前の一部として数えられないようにする） */
 export function namedPolities(text: string, polities: readonly number[], nameOf: (p: number) => string, mask: readonly string[] = []): number[] {
+  return namedPolitiesAt(text, polities, nameOf, mask).map((x) => x.polity).filter((p, k, a) => a.indexOf(p) === k);
+}
+/** 文中の国名と位置（長い名前から当てる）。位置の順に並べる */
+export function namedPolitiesAt(text: string, polities: readonly number[], nameOf: (p: number) => string, mask: readonly string[] = []): { polity: number; at: number }[] {
   const ps = [...new Set(polities)].sort((x, y) => nameOf(y).length - nameOf(x).length);
-  // 国以外の名前（宗教・民族）に国名が含まれる場合（「スロ」と「スロ教」）は、先にその名前を伏せる
+  // 国以外の名前（宗教・民族）に国名が含まれる場合（「スロ」と「スロ教」）は、先にその名前を伏せる（長さを保つ）
   const pn = new Set(ps.map(nameOf));
   let rest = text;
-  for (const m of [...mask].filter((x) => x && !pn.has(x)).sort((x, y) => y.length - x.length)) rest = rest.split(m).join('\u0001');
-  const out: number[] = [];
+  const blank = (s: string, m: string, ch: string) => s.split(m).join(ch.repeat(m.length));
+  for (const m of [...mask].filter((x) => x && !pn.has(x)).sort((x, y) => y.length - x.length)) rest = blank(rest, m, '\u0001');
+  const out: { polity: number; at: number }[] = [];
   for (const p of ps) {
     const nm = nameOf(p);
-    if (!nm || !rest.includes(nm)) continue;
-    out.push(p);
-    rest = rest.split(nm).join('\u0000');
+    if (!nm) continue;
+    let at = rest.indexOf(nm);
+    if (at < 0) continue;
+    while (at >= 0) { out.push({ polity: p, at }); at = rest.indexOf(nm, at + 1); }
+    rest = blank(rest, nm, '\u0000');
   }
-  return out;
+  return out.sort((x, y) => x.at - y.at);
 }
 
 /**
@@ -70,42 +87,105 @@ export interface AuditIssue {
   problem: string;
 }
 
-/** 段の依存する計算値に、文中の数値がすべて表示の仕方で現れるか（固定の係数は文に入れない） */
+const refsOf = (f: Fact) => new Set([...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])]);
+
+/**
+ * 1 つの数量の根拠を点検する（文中の位置・計算値からの再表示・意味・単位・対象・時点）。問題の一覧を返す。
+ * 主体（about）の国名の照合は auditClaimQuantities が文全体で行う
+ */
+export function auditQuantity(c: Pick<Claim, 'text' | 'deps'>, x: ClaimQuantity, byId: Map<string, Fact>): string[] {
+  const out: string[] = [];
+  const f = byId.get(x.factId);
+  if (!f) return [`数量 ${x.display} の根拠 ${x.factId} がない`];
+  if (!(c.deps ?? []).includes(x.factId)) out.push(`数量 ${x.display} の根拠 ${x.factId} が段の依存にない`);
+  if (c.text.slice(x.at, x.at + x.display.length) !== x.display) out.push(`数量 ${x.display} が文中の位置 ${x.at} にない`);
+  const v = x.role === 'threshold' ? f.threshold : f.value;
+  if (v === undefined || !Number.isFinite(v)) out.push(`数量 ${x.display} の根拠 ${f.label} に${x.role === 'threshold' ? '閾値' : '値'}がない`);
+  else {
+    const again = renderQuantity(x.form, v, x.digits);
+    if (again !== x.display) out.push(`数量 ${x.display} は根拠 ${f.label} の${x.role === 'threshold' ? '閾値' : '値'}（${again}）と違う`);
+  }
+  if (x.meaning !== (f.meaning ?? f.label)) out.push(`数量 ${x.display} の意味 ${x.meaning} が根拠 ${f.label} の意味と違う`);
+  if (x.form === 'pct') {
+    // 割合として書く数は、件数・人数などの単位を持つ計算値から作らない
+    if (f.unit && f.unit !== '%') out.push(`数量 ${x.display} は割合の表示だが、根拠 ${f.label} は単位「${f.unit}」の量`);
+  } else if ((f.unit ?? '') !== x.unit) out.push(`数量 ${x.display} の単位「${x.unit}」が根拠 ${f.label} の単位「${f.unit ?? ''}」と違う`);
+  if (!f.target || f.year === undefined) out.push(`数量 ${x.display} の根拠 ${f.label} に対象か時点がない`);
+  else if (x.target !== f.target || x.year !== f.year) out.push(`数量 ${x.display} の対象・時点（${x.target}@${x.year}）が根拠（${f.target}@${f.year}）と違う`);
+  if (x.about && !refsOf(f).has(x.about)) out.push(`数量 ${x.display} の主体 ${x.about} が根拠 ${f.label} の対象にない`);
+  return out;
+}
+
+/**
+ * 段の数量をすべて点検する: 各数量の根拠、文中の数がすべて数量の根拠を持つこと（構造化されていない数がない）、
+ * 主体を書いた数量は、文中でその数の直前にある国名が主体と同じ（攻撃側と防衛側の取り違えを検出する）
+ */
+export function auditClaimQuantities(c: Pick<Claim, 'text' | 'deps' | 'quantities'>, byId: Map<string, Fact>, names?: { polities: readonly number[]; nameOf: (p: number) => string; mask?: readonly string[] }): string[] {
+  const out: string[] = [];
+  const qs = c.quantities ?? [];
+  for (const x of qs) out.push(...auditQuantity(c, x, byId));
+  // 数量の表示を伏せて、残りに数がないか
+  let rest = c.text;
+  for (const x of [...qs].sort((a, b) => b.at - a.at)) {
+    if (rest.slice(x.at, x.at + x.display.length) === x.display) rest = rest.slice(0, x.at) + ' '.repeat(x.display.length) + rest.slice(x.at + x.display.length);
+  }
+  const loose = numbersIn(rest);
+  if (loose.length) out.push(`根拠に結んでいない数値: ${loose.join(', ')}`);
+  if (names) {
+    const named = namedPolitiesAt(c.text, names.polities, names.nameOf, names.mask);
+    for (const x of qs) {
+      if (!x.about?.startsWith('polity:')) continue;
+      const before = named.filter((n) => n.at < x.at).pop();
+      if (before && `polity:${before.polity}` !== x.about && names.nameOf(before.polity) !== names.nameOf(Number(x.about.slice(7)))) {
+        out.push(`数量 ${x.display} の直前の国名 ${names.nameOf(before.polity)} が主体 ${x.about} と違う`);
+      }
+    }
+  }
+  return out;
+}
+
+/** 構造化前の候補照合: 段の依存する計算値に、文中の数値がすべて表示の仕方で現れるか（参考。新しい監査は auditClaimQuantities） */
 export function auditClaimNumbers(c: Claim, byId: Map<string, Fact>): string[] {
   const deps = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f);
   const forms = new Set<string>();
   for (const f of deps) {
     for (const s of displayForms(f)) forms.add(s);
-    // 比較の条件（閾値）は計算値の一部（例: 「聖地度 0.68（> 0.5）」の 0.5）
     for (const s of f.test?.match(/\d+(?:\.\d+)?/g) ?? []) forms.add(s);
   }
   return numbersIn(c.text).filter((n) => !forms.has(n));
 }
 
+/** 出来事の計算値を ID で引く（対象・時点は record が振ったもの） */
+export function factsById(h: History, index: number): Map<string, Fact> {
+  const { facts } = eventClaims(h, index);
+  return new Map(facts.map((f) => [f.ref!.id, { ...f.fact, target: f.ref!.target, year: f.ref!.year }]));
+}
+
 /**
  * 出来事の連鎖を点検する:
- *  - 計算値の段: 依存があり、文中の数値はすべて依存先の値の表示、依存先は対象（target）と時点（year）を持つ
+ *  - 計算値の段: 依存があり、文中の数はすべて数量の根拠（ClaimQuantity）を持ち、各数量は根拠の計算値から再現できる
  *  - 文中に出る国名は、依存先の対象（target）か一覧（members）にある国
- *  - 計算値でない段（解釈・モデル・設定）に計算値の数値を書くなら、モデル（固定の係数）か、依存を持つ段にする
+ *  - 解釈の段に数値を書かない（モデルの段の数は固定の係数）
  */
 export function auditEvent(h: History, index: number, nameOf: (polity: number) => string): AuditIssue[] {
   const e = h.events[index];
-  const { chain, facts } = eventClaims(h, index);
-  const byId = new Map(facts.map((f) => [f.ref!.id, { ...f.fact, target: f.ref!.target, year: f.ref!.year }]));
+  const { chain } = eventClaims(h, index);
+  const byId = factsById(h, index);
   const out: AuditIssue[] = [];
   const issue = (k: number, problem: string) => out.push({ event: index, year: e.year, kind: e.kind, step: k, text: chain[k].text, problem });
+  const mask = [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name)];
   chain.forEach((c, k) => {
     if (c.nature === 'computed') {
       if (!c.deps?.length) { issue(k, '計算値の段に依存がない'); return; }
-      const missing = auditClaimNumbers(c, byId);
-      if (missing.length) issue(k, `依存先にない数値: ${missing.join(', ')}`);
-      const deps = c.deps.map((d) => byId.get(d)!);
+      const deps = c.deps.map((d) => byId.get(d)).filter((f): f is Fact => !!f);
+      if (deps.length !== c.deps.length) issue(k, '依存先の計算値がない');
       for (const f of deps) if (!f.target || f.year === undefined) issue(k, `依存先 ${f.label} に対象か時点がない`);
-      const refs = new Set(deps.flatMap((f) => [...(f.target ?? '').split(','), ...(f.members ?? [])]));
+      const refs = new Set(deps.flatMap((f) => [...refsOf(f)]));
       // 候補の国: 出来事の国と、依存先が参照する国（服属した国など。長い名前から当てるため）
       const referenced = [...refs].filter((r) => r.startsWith('polity:')).map((r) => Number(r.slice(7)));
       const cands = [...e.polities, ...referenced];
-      for (const p of namedPolities(c.text, cands, nameOf, [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name)])) {
+      for (const p of auditClaimQuantities(c, byId, { polities: cands, nameOf, mask })) issue(k, p);
+      for (const p of namedPolities(c.text, cands, nameOf, mask)) {
         // 同名の国（分裂後に同じ名前を持つ国など）は文から区別できないので、どれかが依存先にあればよい
         const same = cands.filter((q) => nameOf(q) === nameOf(p));
         if (!same.some((q) => refs.has(`polity:${q}`))) issue(k, `国名 ${nameOf(p)} が依存先の対象にない`);
@@ -115,4 +195,81 @@ export function auditEvent(h: History, index: number, nameOf: (polity: number) =
     }
   });
   return out;
+}
+
+/** 計算値の文の棚卸しの 1 行（数を含む段・計算値の段すべて） */
+export interface InventoryRow {
+  event: number;
+  kind: string;
+  year: number;
+  step: number;
+  nature: ClaimNature;
+  text: string;
+  /** 文中の数 */
+  numbers: string[];
+  /** 依存する計算値（ID: ラベル） */
+  deps: string[];
+  /** 依存先の対象 */
+  targets: string[];
+  /** 数量の根拠（表示 → 計算値 ID・意味・単位・対象・時点） */
+  quantities: ClaimQuantity[];
+  /** ok = 問題なし / issue = 監査の問題あり / unclassified = 型のない段（古い保存） */
+  status: 'ok' | 'issue' | 'unclassified';
+  problems: string[];
+}
+
+/**
+ * 全出来事の段の棚卸し（ループ 4 の P0-2）: 数を含む段と計算値の段を、性質・文・数・依存・対象・年・数量の根拠と
+ * 監査の結果つきで一覧にする。未分類・根拠欠落は status に残す
+ */
+export function claimInventory(h: History, nameOf: (polity: number) => string = (p) => h.polities[p]?.name ?? ''): InventoryRow[] {
+  const rows: InventoryRow[] = [];
+  h.events.forEach((e, index) => {
+    const { chain } = eventClaims(h, index);
+    const byId = factsById(h, index);
+    const typed = !!e.claims && e.claims.length === e.chain.length;
+    const issues = auditEvent(h, index, nameOf);
+    chain.forEach((c, k) => {
+      const numbers = numbersIn(c.text);
+      if (!numbers.length && c.nature !== 'computed') return;
+      const deps = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f);
+      const problems = issues.filter((x) => x.step === k).map((x) => x.problem);
+      rows.push({
+        event: index, kind: e.kind, year: e.year, step: k, nature: c.nature, text: c.text, numbers,
+        deps: deps.map((f) => `${f.id}: ${f.label}`), targets: [...new Set(deps.map((f) => f.target ?? ''))],
+        quantities: c.quantities ?? [],
+        status: !typed ? 'unclassified' : problems.length ? 'issue' : 'ok', problems,
+      });
+    });
+  });
+  return rows;
+}
+
+/** 棚卸しの件数（出来事の種類 × 状態） */
+export function inventorySummary(rows: readonly InventoryRow[]): Record<string, { ok: number; issue: number; unclassified: number }> {
+  const out: Record<string, { ok: number; issue: number; unclassified: number }> = {};
+  for (const r of rows) {
+    const s = (out[r.kind] ??= { ok: 0, issue: 0, unclassified: 0 });
+    s[r.status]++;
+  }
+  return out;
+}
+
+/** 棚卸しの表（テキスト）。問題のある行は全件、問題のない行は種類ごとに limit 件まで */
+export function formatInventory(rows: readonly InventoryRow[], limit = 3): string {
+  const sum = inventorySummary(rows);
+  const lines = [AUDIT_SCOPE_NOTE, '', '| 出来事 | 問題なし | 問題あり | 未分類 |', '|---|---|---|---|'];
+  for (const [k, s] of Object.entries(sum).sort()) lines.push(`| ${k} | ${s.ok} | ${s.issue} | ${s.unclassified} |`);
+  lines.push('', '| 状態 | 種類 | 年 | 性質 | 文 | 数 | 依存 | 対象 | 数量の根拠 | 問題 |', '|---|---|---|---|---|---|---|---|---|---|');
+  const shown = new Map<string, number>();
+  for (const r of rows) {
+    if (r.status === 'ok') {
+      const n = shown.get(r.kind) ?? 0;
+      if (n >= limit) continue;
+      shown.set(r.kind, n + 1);
+    }
+    const qs = r.quantities.map((x) => `${x.display} → ${x.factId}（${x.meaning}・${x.unit || '無次元'}・${x.target}@${x.year}・精度 ${x.precision}${x.role === 'threshold' ? '・閾値' : ''}）`).join('<br>');
+    lines.push(`| ${r.status} | ${r.kind} | ${r.year} | ${r.nature} | ${r.text.replace(/\|/g, '｜')} | ${r.numbers.join(', ')} | ${r.deps.join('<br>')} | ${r.targets.join(' ')} | ${qs} | ${r.problems.join(' / ')} |`);
+  }
+  return lines.join('\n');
 }
