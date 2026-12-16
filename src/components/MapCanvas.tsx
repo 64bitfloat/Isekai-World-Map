@@ -30,6 +30,7 @@ import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
 import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
+import { saltFlows } from '../engine/goodsFlow';
 import { politicalCanvas, polityLabels, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
 import { visiblePolities } from '../engine/mapStatus';
 import { polityTiers } from '../engine/mapStatus';
@@ -98,6 +99,9 @@ export function MapCanvas() {
   modeRef.current = politicalMode;
   const showTradeRef = useRef(showTrade);
   showTradeRef.current = showTrade;
+  const showGoods = useWorldStore((s) => s.showGoods);
+  const showGoodsRef = useRef(showGoods);
+  showGoodsRef.current = showGoods;
   const historyRef = useRef<History | null>(null);
   const yearRef = useRef(year);
   const polityRef = useRef<number | null>(null);
@@ -529,6 +533,48 @@ export function MapCanvas() {
       }
     }
 
+    // 交易品（塩）の流れ: 区間ごとの流量を矢印で（トグルで表示。計算値の経路に受け取った量を載せた近似: goodsFlow.ts）
+    if (lyr === 'political' && hist && showGoodsRef.current) {
+      const fl = saltFlows(hist, yearRef.current);
+      if (fl && fl.edges.length) {
+        const k = tw / RENDER_W;
+        const maxT = fl.edges[0].tons;
+        ctx.lineCap = 'round';
+        for (const e of fl.edges.slice(0, 400)) {
+          const r = e.tons / maxT;
+          if (r < 0.01) break;
+          const [ax, ay] = provincePixel(hist, e.from);
+          let [bx, by] = provincePixel(hist, e.to);
+          if (bx - ax > RENDER_W / 2) bx -= RENDER_W;
+          else if (ax - bx > RENDER_W / 2) bx += RENDER_W;
+          const lw = (0.8 + 4 * Math.sqrt(r)) * Math.max(1, Math.sqrt(k));
+          for (const x0 of [tiles[0] - tw, ...tiles]) {
+            const sx = x0 + ax * k, ex = x0 + bx * k, sy = top + ay * k, ey = top + by * k;
+            if (Math.max(sx, ex) < 0 || Math.min(sx, ex) > w) continue;
+            ctx.beginPath();
+            ctx.moveTo(sx, sy);
+            ctx.lineTo(ex, ey);
+            ctx.lineWidth = lw + 2;
+            ctx.strokeStyle = 'rgba(30,30,40,0.55)';
+            ctx.stroke();
+            ctx.lineWidth = lw;
+            ctx.strokeStyle = `rgba(250,250,255,${0.55 + 0.4 * r})`;
+            ctx.stroke();
+            // 矢じり（区間の中ほど、流れの向き）
+            const a = Math.atan2(ey - sy, ex - sx);
+            const mx = (sx + ex) / 2, my = (sy + ey) / 2, al = 3 + lw * 1.5;
+            ctx.beginPath();
+            ctx.moveTo(mx + al * Math.cos(a), my + al * Math.sin(a));
+            ctx.lineTo(mx - al * Math.cos(a - 0.6), my - al * Math.sin(a - 0.6));
+            ctx.lineTo(mx - al * Math.cos(a + 0.6), my - al * Math.sin(a + 0.6));
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(250,250,255,0.95)';
+            ctx.fill();
+          }
+        }
+      }
+    }
+
     // 国名と首都
     if (lyr === 'political' && hist) {
       const yr = yearRef.current;
@@ -691,7 +737,7 @@ export function MapCanvas() {
   const mapFilter = useWorldStore((s) => s.mapFilter);
   const sessionRev = useWorldStore((s) => s.sessionRev);
   const focus = useWorldStore((s) => s.focus);
-  useEffect(() => requestDraw(), [history, year, polity, showTrade, politicalMode, mapFilter, sessionRev, requestDraw]);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, requestDraw]);
   // 「対象地域を見る」: その地点を中心に拡大する
   useEffect(() => {
     if (!focus) return;

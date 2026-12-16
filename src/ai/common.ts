@@ -37,9 +37,22 @@ export interface CheckedProposal extends Proposal {
   /** 所属の主張の検査結果（所属を主張していなければ省略） */
   affiliation?: AffiliationCheck;
 }
+/** 物語（年代記の語り直し）の 1 文と、その文が引用した根拠 ID */
+export interface NarrativeSentence {
+  text: string;
+  evidence: string[];
+}
+/** 物語の文の検査結果: ok = 根拠つきで通った / story = 数値を含まない語り（計算値の主張ではない）/ rejected = 根拠が不足・不適切 */
+export interface CheckedSentence extends NarrativeSentence {
+  status: 'ok' | 'story' | 'rejected';
+  /** rejected の理由、または注意（所属が未照合など） */
+  note: string | null;
+}
 export interface AiTurn {
   reply: string;
   proposals: CheckedProposal[];
+  /** 物語として語った文（求められていなければ空） */
+  narrative: CheckedSentence[];
 }
 
 /** エラーの種類。画面ではこれで表示を分ける */
@@ -68,6 +81,19 @@ export const SCHEMA = {
   type: 'object',
   properties: {
     reply: { type: 'string', description: '利用者への返答（日本語）' },
+    narrative: {
+      type: 'array',
+      description: '「物語として語って」と頼まれたときだけ、物語を 1 文ずつ入れる（それ以外は空）。数値・年・出来事を書く文は、その根拠 ID を evidence に必ず入れる',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: '物語の 1 文（日本語）' },
+          evidence: { type: 'array', items: { type: 'string' }, description: 'この文が拠る根拠 ID（E1 など）' },
+        },
+        required: ['text', 'evidence'],
+        additionalProperties: false,
+      },
+    },
     proposals: {
       type: 'array',
       items: {
@@ -120,6 +146,7 @@ export function systemPrompt(ctx: PointContext): string {
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
     '- 都市名は、その土地の民族・言語の響き（データの民族名・国名の音）に合わせる。',
     '- reply は簡潔な日本語で。提案の中身は proposals に入れ、reply で繰り返さない。',
+    '- 「この国の歴史を物語として語って」のように物語を求められたら、narrative に 1 文ずつ入れる（reply には前置きだけ）。物語でも、年・数値・出来事を書く文は根拠 ID（【この国の年代記】の計算値・出来事など）を evidence に入れる。数値の根拠には計算値を引き、解釈（因果の連鎖）だけを数値の根拠にしない。根拠のない文は数値・年を含まない語りだけにする。',
     '',
     '# この地点の環境データ',
     contextToText(ctx),
@@ -296,6 +323,39 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
   });
 }
 
+/**
+ * 物語の文の検査（年代記の語り直し）。提案と同じく、物語でも計算値の主張は根拠必須:
+ *  - 引用した ID が実在し、対象範囲・時点が合う（scopeMatches）。1 件でも合わなければ不採用
+ *  - 単位つきの数値（年を含む）は、引用した根拠のうち解釈でないもの（計算値・モデル）の数量と照合する。解釈は計算値の根拠にしない
+ *  - 根拠のない文は、単位つきの数値を含まない語り（story）だけ通す
+ *  - 所属の文（「〜の領土だった」など）は照合しないので、注意を付ける
+ */
+export function checkNarrative(ctx: PointContext, items: NarrativeSentence[]): CheckedSentence[] {
+  const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
+  return items.map((it) => {
+    // 単位つきの数（年・人・州・% など）を含むか（search は g フラグの lastIndex に影響されない）
+    const hasNumber = it.text.search(QUANTITY_IN_TEXT) >= 0;
+    const affNote = AFFILIATION_IN_TEXT.test(it.text) ? '所属の文は未照合（自動では保証していない）' : null;
+    if (!it.evidence.length) {
+      return hasNumber
+        ? { ...it, status: 'rejected' as const, note: '数値・年を書いた文に根拠 ID がない（物語でも計算値の主張は根拠が要る）' }
+        : { ...it, status: 'story' as const, note: affNote };
+    }
+    const missing = it.evidence.filter((id) => !byId.has(id));
+    if (missing.length) return { ...it, status: 'rejected' as const, note: `存在しない根拠 ID: ${missing.join(', ')}` };
+    const cited = it.evidence.map((id) => byId.get(id)!);
+    const out = cited.filter((e) => scopeMatches(ctx, e));
+    if (out.length) return { ...it, status: 'rejected' as const, note: `対象範囲・時点の合わない根拠: ${out.map((e) => `${e.id}（${scopeMatches(ctx, e)}）`).join(', ')}` };
+    // 解釈は計算値の根拠にならない: 数量の照合は解釈以外の根拠だけで行う
+    const grounds = cited.filter((e) => e.nature !== 'inference');
+    const bad = unsupportedQuantities(it.text, grounds);
+    if (bad.length) {
+      return { ...it, status: 'rejected' as const, note: `引用した計算値・モデルの根拠に見当たらない数値: ${bad.join(', ')}${grounds.length < cited.length ? '（解釈の根拠は数値の根拠にしない）' : ''}` };
+    }
+    return { ...it, status: 'ok' as const, note: affNote };
+  });
+}
+
 const str = (x: unknown) => (typeof x === 'string' ? x : '');
 
 /** モデルが返した JSON テキストを内部形式に正規化し、根拠検査を通す。
@@ -308,7 +368,7 @@ export function parseTurn(ctx: PointContext, text: string): AiTurn {
     throw new AiError('応答を解釈できませんでした。');
   }
   if (!raw || typeof raw !== 'object') throw new AiError('応答を解釈できませんでした。');
-  const o = raw as { reply?: unknown; proposals?: unknown };
+  const o = raw as { reply?: unknown; proposals?: unknown; narrative?: unknown };
   const list = Array.isArray(o.proposals) ? o.proposals : [];
   const proposals: Proposal[] = list.map((p) => {
     const q = (p && typeof p === 'object' ? p : {}) as Record<string, unknown>;
@@ -327,7 +387,11 @@ export function parseTurn(ctx: PointContext, text: string): AiTurn {
       ...(affiliations.length ? { affiliations } : {}),
     };
   });
-  return { reply: str(o.reply), proposals: checkProposals(ctx, proposals) };
+  const narrative: NarrativeSentence[] = (Array.isArray(o.narrative) ? o.narrative : []).map((x) => {
+    const q = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    return { text: str(q.text), evidence: Array.isArray(q.evidence) ? q.evidence.filter((y): y is string => typeof y === 'string') : [] };
+  }).filter((x) => x.text);
+  return { reply: str(o.reply), proposals: checkProposals(ctx, proposals), narrative: checkNarrative(ctx, narrative) };
 }
 
 /** エラー文からキーを取り除く（念のため。キーを画面やログに出さない） */

@@ -16,7 +16,7 @@ export interface Selection {
   gy: number;
 }
 
-export type DrawerTab = 'nation' | 'point' | 'stats' | 'history' | 'settings';
+export type DrawerTab = 'nation' | 'language' | 'religion' | 'point' | 'stats' | 'history' | 'settings';
 
 interface WorldState {
   params: WorldParams;
@@ -45,6 +45,9 @@ interface WorldState {
   /** 政治レイヤーに交易路を重ねる */
   showTrade: boolean;
   setShowTrade: (v: boolean) => void;
+  /** 交易品（塩）の流れの矢印を地図に描くか（既定は描かない。常時表示にしない） */
+  showGoods: boolean;
+  setShowGoods: (v: boolean) => void;
   /** 政治レイヤーの塗り分け: 国家 / 民族 / 宗教 */
   politicalMode: PoliticalMode;
   setPoliticalMode: (m: PoliticalMode) => void;
@@ -57,6 +60,11 @@ interface WorldState {
   resolveCard: (keys: string[]) => void;
   /** 同じ大陸で、year 年から歴史をやり直す（0 なら最初から） */
   restartHistory: (year: number) => void;
+  /** 歴史用シード（'' = 世界のシード。従来と同じ歴史）。次に歴史を始めるときに使う */
+  historySeed: string;
+  setHistorySeed: (seed: string) => void;
+  /** 同じ大陸で、この歴史用シードを使って歴史を最初からやり直す（これまでの選択は消える） */
+  restartWithHistorySeed: (seed: string) => void;
   setPolicy: (p: Partial<Policy>) => void;
   toggleWatch: (id: number) => void;
   /** 保存ファイル（JSON）から、大陸図と歴史の進行を読み込む */
@@ -157,6 +165,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   polity: null,
   popupAt: null,
   showTrade: true,
+  showGoods: false,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
   deleteRecord: (cell) => {
@@ -164,6 +173,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     if (w) set({ records: deleteRecord(worldKey(w), cell) });
   },
   setShowTrade: (showTrade) => set({ showTrade }),
+  setShowGoods: (showGoods) => set({ showGoods }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),
 
@@ -180,9 +190,9 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     defer(() => {
       const w = get().world;
       if (!w) return set({ busy: null });
-      const s = save ? HistorySession.restore(w, save) : new HistorySession(w, phase1);
+      const s = save ? HistorySession.restore(w, save) : new HistorySession(w, phase1, undefined, get().historySeed.trim() || null);
       if (!save) s.advance({ turns: 1 });
-      set({ saveStatus: storeSession(s), phase: 2, layer: 'political', session: s, history: s.history, year: Math.max(0, s.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
+      set({ saveStatus: storeSession(s), historySeed: s.historySeed ?? '', phase: 2, layer: 'political', session: s, history: s.history, year: Math.max(0, s.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
     });
   },
 
@@ -216,6 +226,20 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     });
   },
 
+  historySeed: '',
+  setHistorySeed: (historySeed) => set({ historySeed }),
+  restartWithHistorySeed: (seed) => {
+    const s = get().session;
+    if (!s || get().autoRun) return;
+    const hs = seed.trim();
+    set({ historySeed: hs, busy: `同じ大陸で、歴史用シード「${hs || '（世界のシード）'}」の歴史を最初から始めます…` });
+    defer(() => {
+      const r = new HistorySession(s.world, s.phase1, s.policy, hs || null);
+      r.advance({ turns: 1 });
+      set({ saveStatus: storeSession(r), session: r, history: r.history, year: Math.max(0, r.year), busy: null, polity: null, sessionRev: get().sessionRev + 1, lastAdvance: null });
+    });
+  },
+
   setPolicy: (p) => {
     const s = get().session;
     if (!s) return;
@@ -236,7 +260,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       const w = buildPhase1(save.phase1);
       const s = HistorySession.restore(w, save);
       set({
-        saveStatus: storeSession(s), world: w, params: { ...save.phase1.params }, phase1: save.phase1, phase: 2, layer: 'political', session: s, history: s.history,
+        saveStatus: storeSession(s), historySeed: s.historySeed ?? '', world: w, params: { ...save.phase1.params }, phase1: save.phase1, phase: 2, layer: 'political', session: s, history: s.history,
         year: Math.max(0, s.year), busy: null, selected: null, polity: null, records: loadRecords(worldKey(w)), sessionRev: get().sessionRev + 1, lastAdvance: null,
       });
     });

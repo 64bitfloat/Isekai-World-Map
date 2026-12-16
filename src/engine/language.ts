@@ -1,13 +1,16 @@
 // 言語: 語族・系譜と音韻。歴史の計算（民族の分化）から導き、歴史の結果は変えない。
 // 音韻は地球の言語学の知見で作る:
-//  - 祖語の音素目録は、地球の言語での出現頻度（PHOIBLE の概数）に比例して選ぶ（/m/ /k/ /i/ /a/ はほぼ普遍、/q/ /ʕ/ はまれ）
-//  - 分化した言語は、親の目録から音の合流・脱落・獲得で少しずつ変わる（時間と距離が大きいほど多く変わる）
+//  - 民族にモデル言語（languageModels.ts、現実の言語）が割り当てられていれば、祖語はその語族の祖語のモデル、
+//    分化した言語は姉妹言語のモデルの音素目録の概略を使う（親との差は現実の姉妹言語の差で、年数から計算した変化ではない）
+//  - モデルのない古い版の歴史では、祖語の音素目録は地球の言語での出現頻度（PHOIBLE の概数）に比例して選び、
+//    分化した言語は親の目録から音の合流・脱落・獲得で少しずつ変わる（時間と距離が大きいほど多く変わる）
 //  - 魔族と接する地域では、話者構成で変わり方が決まる（demons.ts）。接触の主体の種族が出せない音だけが対象で、
 //    少数の側は同じ音素の別の発音（対応規則）で話し、出せない側が話者の大きな割合を占めると共通語の中で合流する
 // 名前は後から変えられる（setLanguageNames）。
 import type { History } from './history';
 import { Rng } from './random';
 import { claim, type Claim } from './claims';
+import { modelById, modelFamilyById, type ModelLanguage } from './languageModels';
 import { demonContactAt, demonSettingsVersion, MERGE_SHARE, speciesDef, speciesName, type DemonContact, type SpeciesId } from './demons';
 
 /** 子音: 記号・出現頻度（地球の言語のうち持つ割合の概数）・唇を使うか */
@@ -26,6 +29,9 @@ const VOWELS: { s: string; f: number; round?: boolean }[] = [
   { s: 'ɯ', f: 0.06 }, { s: 'ɤ', f: 0.03 }, { s: 'ʌ', f: 0.05 },
 ];
 const isVowel = (s: string) => VOWELS.some((v) => v.s === s);
+/** 音声記号の表（記号・地球の言語での出現頻度）。魔族語・モデル言語の検査で使う */
+export const CONSONANT_TABLE: readonly { s: string; f: number }[] = CONSONANTS;
+export const VOWEL_TABLE: readonly { s: string; f: number }[] = VOWELS;
 /** 唇を使う子音・円唇母音（テスト・表示用） */
 export const LABIAL = new Set([...CONSONANTS.filter((c) => c.labial).map((c) => c.s), ...VOWELS.filter((v) => v.round).map((v) => v.s)]);
 
@@ -49,13 +55,17 @@ export interface Phonology {
 }
 
 export interface LanguageInfo {
-  /** 言語名（民族名から） */
+  /** 言語名（民族名から。架空の名前） */
   name: string;
   family: number;
   familyName: string;
   /** 祖から自分までの系譜（民族 id） */
   lineage: number[];
   phonology: Phonology;
+  /** モデル言語（現実の言語。表示は「モデル: ○○語」。古い版の歴史では null） */
+  model: ModelLanguage | null;
+  /** モデル言語の語族（現実の語族） */
+  modelFamily: string | null;
 }
 
 let NAMES: Record<string, string> = {};
@@ -83,6 +93,30 @@ export function lineageOf(h: History, culture: number): number[] {
 
 /** 言語のキャッシュ（魔族の設定を変えたら作り直す） */
 const cache = new WeakMap<History, { v: number; m: Map<number, Phonology> }>();
+
+/** 歴史用シード（古い歴史の値にはないので世界のシード） */
+const seedOf = (h: History) => h.historySeed || String(h.world.params.seed);
+
+/** モデル言語の目録を、このアプリの音声記号の範囲に絞る */
+const knownCons = (xs: readonly string[]) => xs.filter((s) => CONSONANTS.some((c) => c.s === s));
+const knownVow = (xs: readonly string[]) => {
+  const v = xs.filter((s) => VOWELS.some((x) => x.s === s));
+  for (const x of ['i', 'a', 'u']) if (!v.includes(x) && v.length < 3) v.push(x);
+  return v;
+};
+
+/** 祖語: モデル言語（現実の語族の祖語・保守的な古い言語）の音素目録の概略 */
+function protoFromModel(m: ModelLanguage): Phonology {
+  const consonants = knownCons(m.consonants);
+  const vowels = knownVow(m.vowels);
+  return {
+    consonants, vowels, syllable: m.syllable, contact: null, rules: [], manaSense: false, changes: [],
+    reasons: [
+      claim('model', 'earth', `祖語の音は、モデル言語（${m.real}。${modelFamilyById(m.family)?.real ?? ''}）の音素目録の概略（このアプリの音声記号に写した近似。方言差・異音は省く）`),
+      claim('computed', 'earth', `子音 ${consonants.length}・母音 ${vowels.length}・音節 ${m.syllable}・語順 ${m.wordOrder}（地球の言語の中央値は子音 21・母音 5 前後）`),
+    ],
+  };
+}
 
 function proto(seed: string, family: number): Phonology {
   const r = new Rng(`${seed}|lang|${family}`);
@@ -161,12 +195,37 @@ export function phonologyOf(h: History, culture: number): Phonology {
   const hit = m.get(culture);
   if (hit) return hit;
   const c = h.cultures[culture];
+  const model = modelById(c.model);
   let ph: Phonology;
-  if (c.parent < 0) ph = proto(String(h.world.params.seed), c.family);
-  else {
+  if (c.parent < 0) ph = model ? protoFromModel(model) : proto(seedOf(h), c.family);
+  else if (model) {
+    // 分化した言語: 姉妹言語のモデルの目録を当てる。親との差は、現実の姉妹言語の差をモデルにしたもの（隔たりの年数から計算した変化ではない）
+    const par = phonologyOf(h, c.parent);
+    const inheritedRules = par.rules.filter((x) => x.merged);
+    const inherited = inheritedRules.map((x) => `${x.from}→${x.to}`);
+    // 親の言語で起きた合流は受け継ぐ（子孫の言語は親の音変化を引き継ぐ）
+    const mapMerged = (inv: string[]) => {
+      const out: string[] = [];
+      for (const s of inv) { const t = inheritedRules.find((x) => x.from === s)?.to ?? s; if (!out.includes(t)) out.push(t); }
+      return out;
+    };
+    const cons = mapMerged(knownCons(model.consonants));
+    const vow = mapMerged(knownVow(model.vowels));
+    const changes = [...cons.filter((s) => !par.consonants.includes(s)).map((s) => `+${s}`), ...par.consonants.filter((s) => !cons.includes(s)).map((s) => `−${s}`)];
+    const years = Math.max(0, c.founded - h.cultures[c.parent].founded);
+    ph = {
+      consonants: cons, vowels: vow, syllable: model.syllable, contact: null, rules: [], manaSense: false, changes,
+      reasons: [
+        claim('computed', 'earth', `${h.cultures[c.parent].name}から ${years} 年の隔たりで分化`),
+        claim('model', 'earth', `音は姉妹言語のモデル（${model.real}）の目録の概略。親の言語との差: ${changes.length ? changes.join(' ') : 'なし'}（現実の姉妹言語の差を当てたもので、隔たりの年数から計算した変化ではない）`),
+        ...(inherited.length ? [claim('computed', 'fictional', `親の${h.cultures[c.parent].name}の言葉で魔族との接触により起きた合流（${inherited.join(' ')}）を受け継ぐ`)] : []),
+      ],
+      inherited,
+    };
+  } else {
     const par = phonologyOf(h, c.parent);
     const inherited = par.rules.filter((x) => x.merged).map((x) => `${x.from}→${x.to}`);
-    const r = new Rng(`${h.world.params.seed}|lang-change|${culture}`);
+    const r = new Rng(`${seedOf(h)}|lang-change|${culture}`);
     const years = Math.max(0, c.founded - h.cultures[c.parent].founded);
     // 音変化の数: 千年あたり 2〜3 音（地球の語族で観察される変化の速さの概数）
     const n = Math.min(6, Math.round((years / 1000) * 2.5 + r.next()));
@@ -209,7 +268,11 @@ export function phonologyOf(h: History, culture: number): Phonology {
 export function languageOf(h: History, culture: number): LanguageInfo | null {
   if (culture < 0 || !h.cultures[culture]) return null;
   const c = h.cultures[culture];
-  return { name: languageName(h, culture), family: c.family, familyName: familyName(h, c.family), lineage: lineageOf(h, culture), phonology: phonologyOf(h, culture) };
+  const model = modelById(c.model);
+  return {
+    name: languageName(h, culture), family: c.family, familyName: familyName(h, c.family), lineage: lineageOf(h, culture), phonology: phonologyOf(h, culture),
+    model, modelFamily: model ? modelFamilyById(model.family)?.real ?? null : null,
+  };
 }
 
 /** 語族の色: 祖の民族の色 */

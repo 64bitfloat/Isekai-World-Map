@@ -59,6 +59,8 @@ import { CELL_NOTE, term } from './terms';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
 import { BTN, BTN_ACCENT, BTN_PRIMARY, SectionTitle } from './ui';
+import { personsOf, ROLE_NAME } from '../engine/persons';
+import { modelSummary } from '../engine/languageModels';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -152,6 +154,15 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
           ))}
         </div>
       )}
+      {(() => {
+        const idx = h.events.indexOf(e);
+        const person = idx >= 0 ? personsOf(h).find((x) => x.event === idx) : undefined;
+        return person ? (
+          <div className="mt-1 text-[10px] text-amber-200" title={person.reasons.map((c) => c.text).join('\n')}>
+            人物: {person.name}（{ROLE_NAME[person.role]}・出来事から生やした架空の代表者）
+          </div>
+        ) : null;
+      })()}
       {(e.facts || e.evidence) && <div className="mt-1 text-[10px] text-slate-500">解釈（地理から立てた仮説）。根拠 ID は ev:{h.events.indexOf(e)}</div>}
       <EventChain e={e} h={h} />
       {(e.facts || e.evidence) && (
@@ -245,6 +256,7 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
       <div className="text-slate-300">
         <span className="text-slate-400">言語</span> {L.name}（{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">{CONTACT_LABEL[ph.contact.mode]}</span>}
       </div>
+      {L.model && <div className="text-[10px] text-slate-400" title={L.model.notes}>{modelSummary(L.model)}</div>}
       {ph.contact && (
         <div className="text-slate-300">
           <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族<span className="text-[10px] text-slate-500">（魔物の生息密度と攻撃性からの代理値）</span>

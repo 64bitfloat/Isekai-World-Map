@@ -195,6 +195,9 @@ export interface Anchor { province: number | null; polity: number | null; cultur
 const EVENTS_PER_POINT = 5;
 const FACTS_PER_EVENT = 8;
 const PAST_OWNERS = 3;
+/** 国の年代記として渡す出来事の数（新しい順）と、出来事ごとの計算値の数 */
+const CHRONICLE_EVENTS = 10;
+const CHRONICLE_FACTS = 4;
 const fmtFact = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString('ja-JP') : Number(v.toPrecision(3)).toString());
 /** fmtFact の表示の丸めの幅 */
 const fmtFactPrecision = (v: number) => (Math.abs(v) >= 100 ? 1 : sigPrecision(v, 3));
@@ -391,6 +394,24 @@ export function buildPointContext(world: World, history: History | null, gx: num
           const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
           add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj, quantities: factQuantities(f) });
         });
+      }
+      // この国の年代記（物語として語るための根拠）: 今この地点を支配する国が関わった出来事（この州の出来事を除く）。
+      // 出来事の年と題は計算値、連鎖は解釈、出来事の計算値は 1 件ずつ。対象は今の国の成り立ち（当時の所属の根拠にはならない）
+      const owner0 = snap.owner[p];
+      if (owner0 >= 0) {
+        const chron = history.events.filter((x) => x.year <= year && x.province !== p && x.polities.includes(owner0)).slice(-CHRONICLE_EVENTS);
+        for (const x of chron) {
+          const k = history.events.indexOf(x);
+          const subj = x.subject ?? 'earth';
+          const scope: EvidenceScope = { level: 'polity', target: owner0, year: x.year, relation: 'currentEntityHistory' };
+          add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')] });
+          add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
+          (x.facts ?? []).slice(0, CHRONICLE_FACTS).forEach((f, j) => {
+            const id = f.id ?? `ev:${k}/f${j}`;
+            const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
+            add('因果', `この国の年代記の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope, subject: f.subject ?? subj, quantities: factQuantities(f) });
+          });
+        }
       }
     }
   }

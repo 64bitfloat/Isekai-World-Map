@@ -3,7 +3,7 @@
 // - 分岐点（アクションが起きそうな所）で、手動の対象なら止めてカードを出す。確率がほぼ確実・ほぼ 0 のものは止めずに進む
 // - 選択の履歴（根拠つき）を保存する。同じ大陸で、同じ履歴を再生すれば同じ歴史になる（乱数は年ごとに固定）
 import type { World } from '../types/world';
-import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, historyRun, reviveFact, type History, type HistoryYield } from './history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, effectiveHistorySeed, historyRun, reviveFact, type History, type HistoryYield } from './history';
 import type { Decision, DecisionReply } from './factors';
 import { polityTiers, type PolityTier } from './mapStatus';
 import type { Phase1Spec } from './continentSpec';
@@ -58,6 +58,11 @@ export interface SessionSave {
   pending: string | null;
   policy: Policy;
   choices: ChoiceRecord[];
+  /**
+   * 歴史用シード（世界のシードとは別）。ない・空文字なら世界のシード（歴史用シードを導入する前の保存はこれ。
+   * 以前と同じ乱数で再生される）
+   */
+  historySeed?: string;
 }
 
 /** 以前の保存形式（版 1: エンジンの版と分岐の途中の状態がない） */
@@ -77,7 +82,13 @@ export function parseSave(x: unknown): SessionSave | null {
   const phase1 = { ...o.phase1, params: { ...o.phase1.params, terrainVersion: o.phase1.params?.terrainVersion ?? 1 } };
   // 根拠の無限大（到達不能など）は JSON で null になるので、infinite から戻す（数値の欠損と区別する）
   const revive = (cs: ChoiceRecord[]) => cs.map((c) => ({ ...c, facts: (c.facts ?? []).map(reviveFact) }));
-  if (o.version === 2) return { ...(o as SessionSave), phase1, choices: revive((o as SessionSave).choices) };
+  if (o.version === 2) {
+    const v2 = o as SessionSave;
+    // 歴史用シードは文字列のときだけ使う（壊れた値は世界のシードに戻す）
+    const out: SessionSave = { ...v2, phase1, choices: revive(v2.choices) };
+    if (!(typeof v2.historySeed === 'string' && v2.historySeed)) delete out.historySeed;
+    return out;
+  }
   if (o.version === 1) {
     const v1 = o as SessionSaveV1;
     return { version: 2, engine: 0, rng: 0, phase1, year: v1.year, pending: null, policy: v1.policy, choices: revive(v1.choices) };
@@ -120,11 +131,20 @@ export class HistorySession {
   private awaitingResult: ChoiceRecord | null = null;
   private tierCache: { year: number; tiers: Map<number, PolityTier> } | null = null;
 
-  constructor(world: World, phase1: Phase1Spec, policy: Policy = DEFAULT_POLICY) {
+  /** 歴史用シード（null = 世界のシード。従来と同じ歴史） */
+  readonly historySeed: string | null;
+
+  constructor(world: World, phase1: Phase1Spec, policy: Policy = DEFAULT_POLICY, historySeed: string | null = null) {
     this.world = world;
     this.phase1 = phase1;
     this.policy = { ...policy };
-    this.gen = historyRun(world);
+    this.historySeed = historySeed ? historySeed : null;
+    this.gen = historyRun(world, this.historySeed ? { historySeed: this.historySeed } : {});
+  }
+
+  /** 実際に使っている歴史用シード（指定がなければ世界のシード） */
+  get effectiveSeed(): string {
+    return effectiveHistorySeed(this.world, this.historySeed);
   }
 
   /** 再開したときに、保存時と版が違っていればその説明 */
@@ -135,7 +155,7 @@ export class HistorySession {
    * 分岐点で止まっていた保存なら、そのターンの途中（同じカード）まで進めて止める
    */
   static restore(world: World, save: SessionSave): HistorySession {
-    const s = new HistorySession(world, save.phase1, save.policy);
+    const s = new HistorySession(world, save.phase1, save.policy, save.historySeed ?? null);
     s.mismatch = saveMismatch(save);
     s.replay(save.choices, save.year, save.pending);
     return s;
@@ -143,7 +163,7 @@ export class HistorySession {
 
   /** 同じ大陸で、指定した年より前の選択だけを残してやり直す（year = 0 なら最初から） */
   rewind(year: number): HistorySession {
-    const s = new HistorySession(this.world, this.phase1, this.policy);
+    const s = new HistorySession(this.world, this.phase1, this.policy, this.historySeed);
     s.replay(this.choices.filter((c) => c.year < year), Math.max(-HISTORY_STEP, year - HISTORY_STEP));
     return s;
   }
@@ -170,6 +190,7 @@ export class HistorySession {
     return {
       version: 2, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, phase1: this.phase1, year: this.year,
       pending: this.pending?.id ?? null, policy: this.policy, choices: this.choices,
+      ...(this.historySeed ? { historySeed: this.historySeed } : {}),
     };
   }
 
@@ -230,7 +251,7 @@ export class HistorySession {
   backTo(index: number): HistorySession {
     const target = this.choices[index];
     if (!target) throw new Error('その選択はない');
-    const s = new HistorySession(this.world, this.phase1, this.policy);
+    const s = new HistorySession(this.world, this.phase1, this.policy, this.historySeed);
     s.mismatch = this.mismatch;
     s.replay(this.choices.slice(0, index), target.year - HISTORY_STEP, target.id);
     return s;

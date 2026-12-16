@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Dices, Hourglass, Pause, Play, RotateCcw, Square, Undo2 } from 'lucide-react';
 import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
+import { GOODS_FLOW_NOTE } from '../engine/goodsFlow';
 import { BLANK_INFO, blankCounts, MAP_FILTER_NAME, polityTiers, TIER_NAME, CONFLICT_WINDOW, type BlankKind, type MapFilter, type PolityTier } from '../engine/mapStatus';
 import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
@@ -135,6 +136,7 @@ function WorldBar() {
           </select>
         </label>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
+          <HistorySeedInput />
           {saved && (
             <button type="button" disabled={!world || !!busy} onClick={() => startPhase2(true)} className={BTN_ACCENT}>
               続きから再開（{saved.year} 年・選択 {saved.choices.length} 回）
@@ -147,6 +149,68 @@ function WorldBar() {
         </span>
       </div>
     </div>
+  );
+}
+
+/** 歴史用シードの入力（フェーズ 1: 次に始める歴史に使う。空なら世界のシード = 従来と同じ歴史） */
+function HistorySeedInput() {
+  const historySeed = useWorldStore((s) => s.historySeed);
+  const setHistorySeed = useWorldStore((s) => s.setHistorySeed);
+  const busy = useWorldStore((s) => s.busy);
+  return (
+    <span className="flex items-center gap-1" title="歴史用シード: 大陸は同じまま、歴史の乱数だけを変える。空なら世界のシードと同じ（従来どおりの歴史）。続きから再開するときは保存したシードを使う">
+      <label className="text-[11px] text-slate-400" htmlFor="history-seed">歴史シード</label>
+      <input
+        id="history-seed"
+        value={historySeed}
+        placeholder="世界と同じ"
+        onChange={(e) => setHistorySeed(e.target.value)}
+        className="w-24 rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+      />
+      <button type="button" disabled={!!busy} onClick={() => setHistorySeed(randomSeed())} className={`${BTN} flex items-center gap-1`} aria-label="歴史シードをランダムにする" title="歴史シードをランダムにする">
+        <Dices className="h-3.5 w-3.5" />
+      </button>
+    </span>
+  );
+}
+
+/** 設定タブ（フェーズ 2）: 歴史用シードの表示と、そのシードでのやり直し */
+function HistorySeedSection() {
+  const session = useWorldStore((s) => s.session);
+  const busy = useWorldStore((s) => s.busy);
+  const autoRun = useWorldStore((s) => s.autoRun);
+  const restartWithHistorySeed = useWorldStore((s) => s.restartWithHistorySeed);
+  const [text, setText] = useState(session?.historySeed ?? '');
+  useEffect(() => setText(session?.historySeed ?? ''), [session]);
+  if (!session) return null;
+  return (
+    <section className="space-y-1.5 text-[11px]">
+      <SectionTitle>歴史用シード</SectionTitle>
+      <p className="text-slate-400">
+        いまの歴史のシード: <span className="font-mono text-slate-200">{session.effectiveSeed}</span>
+        {session.historySeed ? '' : '（世界のシードと同じ）'}。大陸はそのままで、シードを変えると違う歴史になります（保存・書き出しに含まれます）。
+      </p>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          value={text}
+          placeholder="空 = 世界と同じ"
+          onChange={(e) => setText(e.target.value)}
+          className="w-28 rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
+          aria-label="歴史用シード"
+        />
+        <button type="button" className={`${BTN} flex items-center gap-1`} onClick={() => setText(randomSeed())} aria-label="ランダムにする">
+          <Dices className="h-3.5 w-3.5" /> ランダム
+        </button>
+        <button
+          type="button"
+          disabled={!!busy || !!autoRun}
+          className={BTN}
+          onClick={() => window.confirm(`歴史用シード「${text.trim() || '（世界のシード）'}」で、同じ大陸の歴史を最初からやり直しますか？ これまでの選択は消えます。`) && restartWithHistorySeed(text)}
+        >
+          このシードで最初から
+        </button>
+      </div>
+    </section>
   );
 }
 
@@ -385,6 +449,8 @@ function SaveChip({ status }: { status: SaveStatus | null }) {
 function BarExtras({ viewYear }: { viewYear: number }) {
   const showTrade = useWorldStore((s) => s.showTrade);
   const setShowTrade = useWorldStore((s) => s.setShowTrade);
+  const showGoods = useWorldStore((s) => s.showGoods);
+  const setShowGoods = useWorldStore((s) => s.setShowGoods);
   const mode = useWorldStore((s) => s.politicalMode);
   const setMode = useWorldStore((s) => s.setPoliticalMode);
   const filter = useWorldStore((s) => s.mapFilter);
@@ -407,6 +473,10 @@ function BarExtras({ viewYear }: { viewYear: number }) {
         <label className="flex items-center gap-1 text-slate-300">
           <input type="checkbox" checked={showTrade} onChange={(e) => setShowTrade(e.target.checked)} className="accent-amber-600" />
           交易路
+        </label>
+        <label className="flex items-center gap-1 text-slate-300" title={GOODS_FLOW_NOTE}>
+          <input type="checkbox" checked={showGoods} onChange={(e) => setShowGoods(e.target.checked)} className="accent-amber-600" />
+          塩の流れ
         </label>
         {mode === 'nation' && (
           <>
@@ -514,6 +584,7 @@ export function HistorySettings() {
         </div>
         {session.mismatch && <p className="text-amber-300">注意: {session.mismatch}</p>}
       </section>
+      <HistorySeedSection />
       <section className="space-y-2 text-[11px]">
         <SectionTitle>自動と手動</SectionTitle>
         <p className="text-slate-400">手動にした国が関わる分岐点で止まり、カードを出します。それ以外は確率どおりに自動で進みます。</p>

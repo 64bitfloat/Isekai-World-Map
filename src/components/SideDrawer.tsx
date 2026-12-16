@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
 import { HistoryTab, NationTab } from './NationTab';
 import { AiPanel } from './AiPanel';
-import { BarChart3, Flag, MapPin, ScrollText, Settings2, X, type LucideIcon } from 'lucide-react';
+import { BarChart3, Flag, Languages, MapPin, ScrollText, Settings2, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { LanguageTab, ReligionTab } from './LoreSections';
 import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
@@ -94,6 +95,8 @@ function PointTab() {
 
 const TABS: { id: DrawerTab; label: string; icon: LucideIcon; note: string }[] = [
   { id: 'nation', label: '国家', icon: Flag, note: '国の一覧（選ぶと地図の上に詳細が開く）' },
+  { id: 'language', label: '言語', icon: Languages, note: '言語の一覧（選ぶと特徴・モデル言語・地名・魔族語）' },
+  { id: 'religion', label: '宗教', icon: Sparkles, note: '宗教の一覧（選ぶと教義の核・起源・分布・関係）' },
   { id: 'point', label: '地点', icon: MapPin, note: '地図で選んだ地点の物理データと AI 対話' },
   { id: 'stats', label: '統計', icon: BarChart3, note: '国と土地・標高・気候・水文の集計' },
   { id: 'history', label: '履歴', icon: ScrollText, note: '選択の履歴と最近の出来事' },
@@ -142,6 +145,12 @@ export function SideDrawer() {
         </div>
         <KeepScroll show={tab === 'nation'} className="min-h-0 flex-1 overflow-y-auto p-3">
           <NationTab />
+        </KeepScroll>
+        <KeepScroll show={tab === 'language'} className="min-h-0 flex-1 overflow-y-auto p-3">
+          {tab === 'language' && <LanguageTab />}
+        </KeepScroll>
+        <KeepScroll show={tab === 'religion'} className="min-h-0 flex-1 overflow-y-auto p-3">
+          {tab === 'religion' && <ReligionTab />}
         </KeepScroll>
         <KeepScroll show={tab === 'point'} className="min-h-0 flex-1 overflow-y-auto p-3">
           <PointTab />

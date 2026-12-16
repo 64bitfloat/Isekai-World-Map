@@ -5,7 +5,7 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, type AiErrorKind, type CheckedProposal } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
@@ -96,6 +96,7 @@ interface Entry {
   kind?: AiErrorKind;
   text: string;
   proposals?: CheckedProposal[];
+  narrative?: CheckedSentence[];
 }
 
 function Chat({ ctx }: { ctx: PointContext }) {
@@ -147,7 +148,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
     try {
       const r = await ask(key, model, ctx, hist, text);
       setHist(r.history);
-      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals }]);
+      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals, narrative: r.turn.narrative }]);
     } catch (err) {
       const e = err instanceof AiError ? err : null;
       setLog((l) => [...l, { role: 'error', kind: e?.kind ?? 'other', text: e ? e.message : 'エラーが発生しました。もう一度お試しください。' }]);
@@ -287,6 +288,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
               ) : (
                 <div key={k} className="space-y-1.5 rounded bg-slate-800/70 px-2 py-1.5 text-[11px] text-slate-200">
                   <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                  {m.narrative && m.narrative.length > 0 && <NarrativeView items={m.narrative} />}
                   {m.proposals?.map((p, j) => (
                     <ProposalCard key={j} p={p} ctx={ctx} done={adopted.has(`${k}:${j}`)} onAdopt={() => adopt(p, `${k}:${j}`)} />
                   ))}
@@ -299,7 +301,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
             <>
               {log.length === 0 && (
                 <div className="flex flex-wrap gap-1">
-                  {['ここに都市を作るなら？', 'この土地の産業と暮らしは？', 'どんな信仰が根付きそう？', '周りの生態系を教えて'].map((q) => (
+                  {['ここに都市を作るなら？', 'この土地の産業と暮らしは？', 'どんな信仰が根付きそう？', '周りの生態系を教えて', ...(ctx.anchor.polity != null ? ['この国の歴史を物語として語って'] : [])].map((q) => (
                     <button key={q} onClick={() => send(q)} disabled={sending} className="rounded-full border border-slate-700 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800">
                       {q}
                     </button>
@@ -331,6 +333,26 @@ function Chat({ ctx }: { ctx: PointContext }) {
           </p>
         </>
       )}
+    </div>
+  );
+}
+
+/** 物語（年代記の語り直し）: 文ごとに根拠 ID と検査の結果を示す。根拠の合わない文は取り消し線で残す */
+function NarrativeView({ items }: { items: CheckedSentence[] }) {
+  const rejected = items.filter((x) => x.status === 'rejected').length;
+  return (
+    <div className="space-y-0.5 rounded border border-amber-900/60 bg-amber-950/20 px-2 py-1">
+      <p className="text-[10px] text-amber-300">物語（文ごとに根拠を検査。数値・年の文は計算値の根拠が要り、解釈は数値の根拠にしない{rejected ? `・不採用 ${rejected} 文` : ''}）</p>
+      <p className="leading-relaxed">
+        {items.map((x, k) => (
+          <span key={k} title={x.note ?? undefined} className={x.status === 'rejected' ? 'text-rose-300 line-through' : x.status === 'story' ? 'text-slate-300' : 'text-slate-100'}>
+            {x.text}
+            {x.evidence.length > 0 && <sup className="ml-0.5 font-mono text-[9px] text-sky-400">{x.evidence.join(',')}</sup>}
+            {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] text-rose-400">不採用</sup>}
+            {x.note && x.status !== 'rejected' && <sup className="ml-0.5 text-[9px] text-amber-400">注</sup>}{' '}
+          </span>
+        ))}
+      </p>
     </div>
   );
 }

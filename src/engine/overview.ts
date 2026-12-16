@@ -1,0 +1,141 @@
+// 言語・宗教の総観: その年の言語（民族）と宗教の一覧と、選んだものの詳細（引き出しの「言語」「宗教」タブ）。
+// 一覧 → 選択で詳細、の段階表示のためのデータを作る。数は計算値（その年のスナップショット）、教義の核はモデル（種類ごとの説明）。
+import { RELIGION_KIND, snapshotAt, type History, type ReligionKind } from './history';
+import { languageOf, type LanguageInfo } from './language';
+import { CONTACT_LABEL } from './demons';
+import { modelFamilyById } from './languageModels';
+import { claim, type Claim } from './claims';
+
+export interface LanguageRow {
+  culture: number;
+  name: string;
+  familyName: string;
+  /** モデル言語の名前（「モデル: ○○」の ○○） */
+  model: string | null;
+  modelFamily: string | null;
+  speakers: number;
+  provinces: number;
+  /** 接触言語か（魔族と交易・共住し、共通の言葉を持つ） */
+  contact: boolean;
+  contactLabel: string | null;
+}
+
+/** その年に話者のいる言語（話者の多い順） */
+export function languageRows(h: History, year: number): LanguageRow[] {
+  const s = snapshotAt(h, year);
+  const m = new Map<number, { pop: number; n: number }>();
+  for (let i = 0; i < s.culture.length; i++) {
+    const c = s.culture[i];
+    if (c < 0) continue;
+    const e = m.get(c) ?? { pop: 0, n: 0 };
+    e.pop += s.population[i];
+    e.n++;
+    m.set(c, e);
+  }
+  const rows: LanguageRow[] = [];
+  for (const [c, v] of m) {
+    const L = languageOf(h, c);
+    if (!L) continue;
+    const ct = L.phonology.contact;
+    const contact = !!ct && ct.mode !== 'none' && ct.mode !== 'hostile' && ct.register !== 'none';
+    rows.push({
+      culture: c, name: L.name, familyName: L.familyName, model: L.model?.real ?? null, modelFamily: L.modelFamily,
+      speakers: v.pop, provinces: v.n, contact, contactLabel: ct ? CONTACT_LABEL[ct.mode] : null,
+    });
+  }
+  return rows.sort((a, b) => b.speakers - a.speakers || a.culture - b.culture);
+}
+
+/** 言語の詳細（言語情報 + その年の分布） */
+export function languageDetail(h: History, culture: number, year: number): (LanguageInfo & { row: LanguageRow | null; modelFamilyReal: string | null }) | null {
+  const L = languageOf(h, culture);
+  if (!L) return null;
+  const row = languageRows(h, year).find((r) => r.culture === culture) ?? null;
+  return { ...L, row, modelFamilyReal: L.model ? modelFamilyById(L.model.family)?.real ?? null : null };
+}
+
+/** 宗教の種類ごとの教義の核（モデル: 種類の成立条件に合わせた説明。教義の細部は計算していない） */
+export const DOCTRINE: Record<ReligionKind, string> = {
+  spring: 'マナの泉そのものを聖なるものとして崇め、泉の守りと巡礼を務めとする（マナ崇拝）',
+  sky: '唯一の天空神と、民族を越えて通じる普遍の掟を説く（交易路で異なる民をまとめる普遍宗教。地球の枢軸時代の宗教に倣う）',
+  war: '武神と守護聖人に戦いの加護を祈り、戦士の徳を尊ぶ（魔物や外敵との戦いの多い土地の信仰）',
+  arcane: '魔導を学び究めることを道とし、師から弟子へ知を伝える学派',
+  river: '河川と豊穣の神々を祀り、灌漑の暦と季節の祭祀を営む多神教（地球の大河文明の多神教に倣う）',
+};
+
+export interface ReligionRow {
+  religion: number;
+  name: string;
+  kind: ReligionKind;
+  kindName: string;
+  founded: number;
+  believers: number;
+  provinces: number;
+  /** 国教にしている国（首都の宗教） */
+  stateOf: number[];
+}
+
+export function religionRows(h: History, year: number): ReligionRow[] {
+  const s = snapshotAt(h, year);
+  const m = new Map<number, { pop: number; n: number }>();
+  for (let i = 0; i < s.religion.length; i++) {
+    const r = s.religion[i];
+    if (r < 0) continue;
+    const e = m.get(r) ?? { pop: 0, n: 0 };
+    e.pop += s.population[i];
+    e.n++;
+    m.set(r, e);
+  }
+  const state = new Map<number, number[]>();
+  for (let id = 0; id < s.capital.length; id++) {
+    const c = s.capital[id];
+    if (c < 0) continue;
+    const r = s.religion[c];
+    if (r < 0) continue;
+    state.set(r, [...(state.get(r) ?? []), id]);
+  }
+  return [...m.entries()]
+    .map(([r, v]) => ({ religion: r, name: h.religions[r].name, kind: h.religions[r].kind, kindName: RELIGION_KIND[h.religions[r].kind], founded: h.religions[r].founded, believers: v.pop, provinces: v.n, stateOf: state.get(r) ?? [] }))
+    .sort((a, b) => b.believers - a.believers || a.religion - b.religion);
+}
+
+export interface ReligionDetail {
+  row: ReligionRow | null;
+  doctrine: Claim[];
+  origin: string[];
+  relations: Claim[];
+}
+
+/** 宗教の詳細: 教義の核（モデル）・起源（成立の連鎖）・分布・他宗教との関係（計算値） */
+export function religionDetail(h: History, religion: number, year: number): ReligionDetail | null {
+  const r = h.religions[religion];
+  if (!r || r.founded > year) return null;
+  const s = snapshotAt(h, year);
+  const row = religionRows(h, year).find((x) => x.religion === religion) ?? null;
+  const ref = (k: string) => ({ id: `religion:${religion}@${year}/${k}`, target: `religion:${religion}`, year });
+  const fictional = r.kind === 'spring' || r.kind === 'arcane' || r.kind === 'war';
+  const doctrine: Claim[] = [
+    claim('model', fictional ? 'fictional' : 'earth', `教義の核: ${DOCTRINE[r.kind]}`),
+    claim('model', 'earth', '教義の核は宗教の種類（成立した土地の地理・マナから決まる）ごとの説明で、教えの細部や聖典は計算していない'),
+  ];
+  // 他宗教との関係: 分派の親子・隣り合う宗教（州の境で接する数）・聖戦
+  const relations: Claim[] = [];
+  if ((r.parent ?? -1) >= 0) relations.push(claim('computed', 'earth', `${h.religions[r.parent!].name}から分かれた改革派`, ref('parent')));
+  const children = h.religions.filter((x) => x.parent === religion && x.founded <= year);
+  if (children.length) relations.push(claim('computed', 'earth', `分かれた宗派: ${children.map((x) => x.name).join('・')}`, ref('children')));
+  const borders = new Map<number, number>();
+  const P = h.map.provinces;
+  for (let i = 0; i < P.length; i++) {
+    if (s.religion[i] !== religion) continue;
+    for (const l of P[i].links) {
+      const o = s.religion[l.to];
+      if (o >= 0 && o !== religion) borders.set(o, (borders.get(o) ?? 0) + 1);
+    }
+  }
+  const nb = [...borders.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  if (nb.length) relations.push(claim('computed', 'earth', `境で接する宗教（接する州の境の数）: ${nb.map(([o, k]) => `${h.religions[o].name} ${k}`).join('・')}`, ref('borders')));
+  if (r.militant != null && r.militant <= year) relations.push(claim('computed', 'fictional', `${r.militant} 年から聖戦を説く（異教徒の国への戦争の動機になる）`, ref('militant')));
+  else relations.push(claim('computed', 'earth', '聖戦は説いていない', ref('militant')));
+  if (row && row.stateOf.length) relations.push(claim('computed', 'earth', `国教とする国: ${row.stateOf.map((id) => h.polities[id].name).join('・')}`, ref('state')));
+  return { row, doctrine, origin: r.chain, relations };
+}

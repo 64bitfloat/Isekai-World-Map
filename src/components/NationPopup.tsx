@@ -9,6 +9,7 @@ import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
 import { KeepScroll, SectionTitle, TabBar } from './ui';
+import { CapitalSection, PersonsSection, RuinSection } from './LoreSections';
 
 type PopTab = 'overview' | 'traits' | 'specialties' | 'history' | 'diplomacy';
 const TABS: { id: PopTab; label: string }[] = [
@@ -162,6 +163,7 @@ export function NationPopup() {
             </details>
           )}
         </div>
+        {cur && <CapitalSection h={history} polity={polity} year={year} />}
         <Composition h={history} snap={snap} id={polity} />
       </KeepScroll>
 
@@ -187,6 +189,8 @@ export function NationPopup() {
       </KeepScroll>
 
       <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">
+        <PersonsSection h={history} polity={polity} year={year} />
+        <RuinSection h={history} polity={polity} year={year} />
         <SectionTitle>年代記（{year} 年まで・戦争 {wars.length} 回）</SectionTitle>
         {events.length === 0 && <p className="text-[11px] text-slate-500">記録なし</p>}
         {events.slice().reverse().map((e, k) => (

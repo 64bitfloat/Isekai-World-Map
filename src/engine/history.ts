@@ -16,6 +16,7 @@ import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { claim, eventTarget, q, qcat, qt, toClaimQuantity, type Claim, type ClaimNature, type ClaimSubject, type QuantityText } from './claims';
+import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 
 /**
  * 年代記の連鎖の 1 段。生成する箇所で主張の型（性質・対象の由来）を決める（文章を検索して型を決めない）。
@@ -446,6 +447,8 @@ export interface Culture {
   founded: number;
   origin: number;
   chain: string[];
+  /** モデル言語の id（languageModels.ts。祖は現実の語族の祖語、子は姉妹言語）。古い版の歴史にはない */
+  model?: string;
 }
 
 export type ReligionKind = 'spring' | 'sky' | 'war' | 'arcane' | 'river';
@@ -550,6 +553,16 @@ export interface TradeEpoch {
 export interface HistoryOptions {
   /** 交易路で塩を運ぶか（false = 自給だけ。比較実験用） */
   saltTrade?: boolean;
+  /**
+   * 歴史用シード（世界生成のシードとは別）。同じ大陸でも、これを変えると違う歴史になる。
+   * 省略・空文字なら世界のシードを使う（歴史用シードを導入する前と同じ乱数。既存の保存はこれで再生される）
+   */
+  historySeed?: string;
+}
+
+/** 実際に使う歴史用シード: 指定がなければ（空文字も）世界のシード */
+export function effectiveHistorySeed(world: World, historySeed?: string | null): string {
+  return historySeed ? historySeed : String(world.params.seed);
 }
 
 /** 国の塩の不足率（輸入後の不足量 / 需要）がこれ以上なら、塩の産地を求める動機になる */
@@ -557,6 +570,8 @@ export const SALT_SHORT = 0.25;
 
 export interface History {
   world: World;
+  /** 実際に使った歴史用シード（指定がなければ世界のシード。effectiveHistorySeed） */
+  historySeed: string;
   trade: TradeEpoch[];
   cultures: Culture[];
   religions: Religion[];
@@ -716,7 +731,7 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 歴史エンジンの版。同じ大陸・同じ選択の履歴でも、計算が変われば違う歴史になる。保存した選択の履歴を再生するときに比べる。
  * 計算の結果が変わる変更をしたら上げる
  */
-export const HISTORY_ENGINE_VERSION = 10;
+export const HISTORY_ENGINE_VERSION = 11;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -887,7 +902,8 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
-  const plain = options.saltTrade === undefined || options.saltTrade;
+  // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
+  const plain = (options.saltTrade === undefined || options.saltTrade) && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -940,7 +956,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const e = effectOf(o);
     return e.trade * (merchantWater(polities[o].kind, polities[o].basis, P[i], irrigated[i]) ? e.portTrade : 1);
   };
-  const rng = new Rng(world.params.seed).fork('history');
+  // 歴史の乱数は歴史用シードから（省略時は世界のシード = 従来と同じ）。大陸の生成には使わない
+  const historySeed = effectiveHistorySeed(world, options.historySeed);
+  const rng = new Rng(historySeed).fork('history');
   const eco = world.ecology;
 
   // ---- 州の静的な性質
@@ -1026,13 +1044,31 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const dot = g.vx[ca] * g.vx[cb] + g.vy[ca] * g.vy[cb] + g.vz[ca] * g.vz[cb];
     return Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
   };
+  // モデル言語: 語族の祖には現実の語族の祖語のモデル、分化した民族には姉妹言語のモデル（languageModels.ts）。
+  // 割り当ての順番は歴史用シードで決める（地理は根拠にしない）。名前の乱数は別の系列なので、歴史の計算の乱数は変わらない
+  const modelOrder = familyOrder(historySeed);
+  const familySlot = new Map<number, number>();
+  const daughterCount = new Map<number, number>();
+  const modelOfCulture = (c: number): ModelLanguage => modelById(cultures[c]?.model) ?? assignModel(modelOrder, c, -1);
+  /** 民族のない土地（記録がない）の国名のモデル: 国の番号から機械的に選ぶ */
+  const fallbackModel = (id: number) => LANGUAGE_MODELS[id % LANGUAGE_MODELS.length];
   const newCulture = (prov: number, year: number, family: number, parent: number, steps: readonly Step[]) => {
     const chain = stepTexts(steps);
     const id = cultures.length;
     const fam = family < 0 ? 100 + id : family;
+    let model: ModelLanguage;
+    if (parent < 0 || !familySlot.has(fam)) {
+      if (!familySlot.has(fam)) familySlot.set(fam, familySlot.size);
+      model = assignModel(modelOrder, familySlot.get(fam)!, -1);
+    } else {
+      const k = daughterCount.get(fam) ?? 0;
+      daughterCount.set(fam, k + 1);
+      model = assignModel(modelOrder, familySlot.get(fam)!, k);
+    }
     cultures.push({
       id,
-      name: `${makeName(rng.fork(`culture-${id}`), fam)}人`,
+      name: `${modelWord(rng.fork(`culture-${id}`), model)}人`,
+      model: model.id,
       family: fam,
       parent,
       color: hsl((fam * 67 + id * 23) % 360, 0.45, 0.55),
@@ -1058,7 +1094,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const hue = (id * 137.508 + 20) % 360;
     polities.push({
       id,
-      name: makeName(prng, cul),
+      name: modelPolityName(prng, cultureOf[prov] >= 0 ? modelOfCulture(cultureOf[prov]) : fallbackModel(id)),
       kind,
       color: hsl(hue, 0.55, 0.5),
       founded: year,
@@ -1249,8 +1285,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const id = religions.length;
     const chain = stepTexts(steps);
     relSteps.set(id, [...steps]);
-    const fam = cultureOf[prov] >= 0 ? cultures[cultureOf[prov]].family : id;
-    const base = makeName(rng.fork(`religion-${id}`), fam);
+    const base = modelWord(rng.fork(`religion-${id}`), cultureOf[prov] >= 0 ? modelOfCulture(cultureOf[prov]) : fallbackModel(id));
     const name = kind === 'spring' ? `${base}泉教` : kind === 'sky' ? `${base}教` : kind === 'war' ? `${base}武神教` : kind === 'arcane' ? `${base}学派` : `${base}神殿信仰`;
     religions.push({ id, name, kind, color: hsl((id * 97 + 200) % 360, 0.6, 0.45), founded: year, origin: prov, chain, parent, militant: null });
     infidelWars.push(0);
@@ -1414,7 +1449,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const seat = seats[k];
       const ck = chooseKind(seat, id, r);
       const nid = newPolity(seat, year, ck.kind, [...origin, `→ ${regionName(seat)}を拠点に${label}（政体は${kindText(ck.chosen)}）`, ...kindModelNotes(ck.chosen)], id, ck.cands);
-      polities[nid].name = makeName(rng.fork(`split-${nid}`), cultureOf[seat] >= 0 ? cultures[cultureOf[seat]].family : culture[id]);
+      polities[nid].name = modelPolityName(rng.fork(`split-${nid}`), cultureOf[seat] >= 0 ? modelOfCulture(cultureOf[seat]) : stateCulture(id) >= 0 ? modelOfCulture(stateCulture(id)) : fallbackModel(nid));
       momentum[nid] = 0;
       nids.push(nid);
     }
@@ -1446,7 +1481,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions, diag };
+  const history: History = { world, historySeed, map, polities, snapshots, events, agricultureYear: agri, trade, cultures, religions, diag };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -3023,7 +3058,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const fKindRoll = withMeta(fact('政体の乱数（丸めない値、重みの累積に当てる）', ck.roll), { target: CORE });
         origin.push(cE(`→ 政体は${kindText(ck.chosen)}（分離元は${KIND_NAME[polities[id].kind]}。重みで選ぶ）`, fKindP, fKindRoll), ...kindModelNotes(ck.chosen));
         const nid = newPolity(core, year, ck.kind, origin, id, ck.cands);
-        polities[nid].name = makeName(rng.fork(`sec-${nid}`), cultureOf[core] >= 0 ? cultures[cultureOf[core]].family : culture[id]);
+        polities[nid].name = modelPolityName(rng.fork(`sec-${nid}`), cultureOf[core] >= 0 ? modelOfCulture(cultureOf[core]) : stateCulture(id) >= 0 ? modelOfCulture(stateCulture(id)) : fallbackModel(nid));
         // 遠い州のうち、新首都に近いものが合流
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) owner[i] = nid;
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) owner[l.to] = nid;
