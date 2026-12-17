@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, snapshotAt, simulateHistory, type Fact, type HistEvent, type History } from '../history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, REGION_LABEL_RE, snapshotAt, simulateHistory, type Fact, type HistEvent, type History } from '../history';
 import {
   CAUSAL_TERMS, CONDITION_AUDIT_SCOPE_NOTE, INTERPRETIVE_TERMS, UNMODELED_RECORD_TERMS, VERIFIED_RECORD_SCOPE,
   branchIssues, claimSkeleton, claimTemplatesOf, conditionAudit, regionCheck, roleDirection, templateMatch, verifyEventRecord,
@@ -71,14 +71,27 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
 
   it('一覧を集めていない世界（seed zeta）でも、計算値の段は定型文に一致する（一致しない段は照合できない段に分かれ、0 件に含めない）', () => {
     const hz = simulateHistory(generateWorld({ seed: 'zeta' }));
-    let comp = 0, miss = 0;
-    hz.events.forEach((_, k) => {
+    let comp = 0, miss = 0, sameName = 0;
+    hz.events.forEach((e, k) => {
       const r = verifyEventRecord(hz, k);
       comp += r.computed.length;
-      miss += r.unverified.filter((u) => u.reason.split(' / ').some((x) => x.includes('定型文') && !x.startsWith('定型文の主張「'))).length; // ループ 12: 主張ごとの検査が働かなかった理由（差し込み値の照合不能などの帰結）は定型文の不一致ではない
+      for (const u of r.unverified) {
+        if (!u.reason.split(' / ').some((x) => x.includes('定型文') && !x.startsWith('定型文の主張「'))) continue; // ループ 12: 主張ごとの検査が働かなかった理由（差し込み値の照合不能などの帰結）は定型文の不一致ではない
+        // 同じ文に同名の州（例: 沿岸（41°N）が 2 つ）があると呼び名を州 ID に結べず、骨組みに呼び名が残る（照合できない段として外れる、安全側）。
+        // その帰結の不一致は、呼び名を {州} に戻せば定型文に一致することを確かめて数えない（設定整合性 優先度 1 で歴史が変わり zeta に現れた）
+        if (u.reason.includes('州 ID に結べない')) {
+          const c = e.claims!.find((x) => x.text === u.text)!;
+          const sk = claimSkeleton(hz, c).replace(REGION_LABEL_RE, '{州}');
+          expect((CLAIM_TEMPLATES as Record<string, readonly string[]>)[e.kind], sk).toContain(sk);
+          sameName++;
+          continue;
+        }
+        miss++;
+      }
     });
     expect(comp).toBeGreaterThan(9000);
     expect(miss).toBe(0);
+    expect(sameName).toBeLessThanOrEqual(3);
   }, 120_000);
 
   it('反例（未計算の人物事件・言い換えの因果）: 対象と時点が合う依存を持つ computed 段に「王が刺客の手に倒れた」「兵力が増え、王は刺客に倒れた」と書けば、語の一覧に当たらなくても歴史枠に入れない', () => {

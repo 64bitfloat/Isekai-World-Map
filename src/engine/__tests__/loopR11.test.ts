@@ -137,11 +137,13 @@ describe('R11 P1-1 差し込み値を ID・根拠の計算値・主体・時点�
     }
     expect(Object.keys(TEMPLATE_SUPPORT).sort()).toEqual(Object.keys(CLAIM_TEMPLATES).sort());
     // 一般論を含む定型文（教義の選択の地球の宗教史）は、計算値の型でもモデル・解釈の欄へ
-    const modelT = Object.entries(TEMPLATE_SUPPORT.religion).find(([, v]) => v.verdict === 'model')![0];
+    // 判定が model の定型文のどれか（どの教義の文が現れるかは歴史による。設定整合性 優先度 1 で歴史が変わり、最初の 1 種だけでは現れなくなった）
+    const modelTs = new Set(Object.entries(TEMPLATE_SUPPORT.religion).filter(([, v]) => v.verdict === 'model').map(([t]) => t));
+    expect(modelTs.size).toBeGreaterThan(0);
     let seenModel = 0;
     h.events.forEach((e, k) => {
       if (e.kind !== 'religion') return;
-      const c = e.claims?.find((x) => x.nature === 'computed' && claimSkeleton(h, x) === modelT);
+      const c = e.claims?.find((x) => x.nature === 'computed' && modelTs.has(claimSkeleton(h, x)));
       if (!c) return;
       const r = verifyEventRecord(h, k);
       expect(r.computed).not.toContain(c.text);

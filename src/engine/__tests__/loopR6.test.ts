@@ -354,7 +354,8 @@ describe('R6 P1-7 首都: 順位・評価基準・実際の選び方・遷都理
 // ------------------------------------------------------------------ 優先 3-8: 言語・宗教の総観
 describe('R6 P1-8 話者・信者は概算、「国教」は首都州の宗教の代理と明記する', () => {
   it('注記の文と、宗教の詳細の「首都の州の宗教」の文', () => {
-    expect(SPEAKERS_NOTE).toMatch(/概算.*全人口を割り当てた/);
+    // 設定整合性 優先度 1a: 話者数は人と共に住む魔族を含む住民で数える
+    expect(SPEAKERS_NOTE).toMatch(/概算.*全住民（人と、共に住む魔族）を割り当てた/);
     expect(BELIEVERS_NOTE).toMatch(/概算.*全人口を割り当てた/);
     expect(STATE_RELIGION_NOTE).toMatch(/制度として定めた国教.*計算していない/);
     const row = religionRows(h, Y).find((r) => r.stateOf.length)!;

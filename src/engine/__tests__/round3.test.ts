@@ -1,7 +1,7 @@
 // 第 3 ラウンドの残り: §2 魔石鉱床の絶対量化 / §3 政体の閾値と力学係数 / §5 特色の説明文 / §6 空白地帯の内訳 / §7 主要国と小国
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { ARCANE_MARGIN, HISTORY_YEARS, KIND_EFFECT, MARCH_MARGIN, STATE_POP, simulateHistory, snapshotAt } from '../history';
+import { ARCANE_MARGIN, ARCANE_DEMON_MIN, HISTORY_YEARS, KIND_EFFECT, MARCH_MARGIN, STATE_POP, simulateHistory, snapshotAt } from '../history';
 import { CRYSTAL_DEPOSIT_REF, DEPOSIT_THRESHOLD } from '../resources';
 import { smoothstep, getGrid } from '../sphere';
 import { nationTraits } from '../nationTraits';
@@ -58,8 +58,15 @@ describe('§3 政体の閾値（マナの水準に合わせる）と力学係数
           if (fm.met) expect(fm.value).toBeGreaterThan(MARCH_MARGIN.martial + mBase - 1e-6);
         }
         if (chosen.kind === 'arcane' && chosen.label === '魔術（魔導国）') {
-          const f = chosen.facts.find((x) => x.label.startsWith('魔導適性'))!;
-          expect(f.value).toBeGreaterThan(ARCANE_MARGIN + aBase - 1e-6);
+          // 優先度 1c: 人の魔導国（魔導適性 + 魔石の産地）か、魔族の魔導国（魔族の魔法）のどちらか
+          const b = chosen.basis ?? [];
+          expect(b.includes('arcane') || b.includes('demonMagic')).toBe(true);
+          if (b.includes('arcane')) {
+            const f = chosen.facts.find((x) => x.label.startsWith('魔導適性'))!;
+            expect(f.value).toBeGreaterThan(ARCANE_MARGIN + aBase - 1e-6);
+            expect(chosen.facts.find((x) => x.label.startsWith('州か隣の州に掘れる魔石の鉱床'))!.value).toBe(1);
+          }
+          if (b.includes('demonMagic')) expect(chosen.facts.find((x) => x.label.startsWith('住民 1 人あたりの魔族の魔法'))!.value).toBeGreaterThanOrEqual(ARCANE_DEMON_MIN);
         }
       }
     }

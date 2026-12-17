@@ -108,8 +108,9 @@ interface WorldState {
   barCollapsed: boolean;
   setBarCollapsed: (v: boolean) => void;
   /** 言語（民族）・宗教の一覧で開いている項目。地図でその分布の州を淡く灯す（閉じたら消える） */
-  highlight: { kind: 'culture' | 'religion'; id: number } | null;
-  setHighlight: (h: { kind: 'culture' | 'religion'; id: number } | null) => void;
+  /** 言語・宗教の一覧で開いた項目（demonLanguage の id は demonLanguages(h) の並びの番号） */
+  highlight: { kind: 'culture' | 'religion' | 'demonLanguage'; id: number } | null;
+  setHighlight: (h: { kind: 'culture' | 'religion' | 'demonLanguage'; id: number } | null) => void;
   /** 国のポップアップをドラッグで動かした位置（地図の中の左上の座標）。null なら押した点の近くに自動で置く。再読み込みまで保つ */
   popupPos: { left: number; top: number } | null;
   setPopupPos: (p: { left: number; top: number } | null) => void;
@@ -460,7 +461,8 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   drawer: null,
   setDrawer: (drawer) => {
     // 言語・宗教の一覧を閉じたら、地図の分布のハイライトも消す
-    const keep = drawer === 'language' || drawer === 'religion' ? (get().highlight?.kind === (drawer === 'language' ? 'culture' : 'religion') ? get().highlight : null) : null;
+    const hk = get().highlight?.kind;
+    const keep = drawer === 'language' || drawer === 'religion' ? ((drawer === 'language' ? hk === 'culture' || hk === 'demonLanguage' : hk === 'religion') ? get().highlight : null) : null;
     set(drawer ? { drawer, cardsCollapsed: true, highlight: keep } : { drawer, highlight: null });
   },
   barCollapsed: true,

@@ -174,7 +174,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
     expect(r2.unverified.find((u) => u.text === bad2.claims![ds.s].text)?.reason).toMatch(/民族の一覧の分化の元/);
   });
 
-  it('定型文の record 106 種はすべて主張ごとの検査を持ち、検査が段で働かなければ（依存の条件・閾値の比較が合わなければ）歴史の枠に入らない', () => {
+  it('定型文の record 111 種はすべて主張ごとの検査を持ち、検査が段で働かなければ（依存の条件・閾値の比較が合わなければ）歴史の枠に入らない', () => {
     let rec = 0;
     for (const [kind, m] of Object.entries(TEMPLATE_SUPPORT)) {
       for (const [sk, v] of Object.entries(m)) {
@@ -188,7 +188,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
         if (sk.includes('{州')) expect(v.claims!.some((c) => c.check === 'region'), sk).toBe(true);
       }
     }
-    expect(rec).toBe(106);
+    expect(rec).toBe(111); // 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）
     // 「met:」の主張: 依存の条件の計算値の成否を消すと、その段は「検査が働かなかった」で外れる
     const k = h.events.findIndex((e) => e.kind === 'war' && (e.claims ?? []).some((c) => c.text.includes('は海に面する') && verifyEventRecord(h, h.events.indexOf(e)).computed.includes(c.text)));
     const e = h.events[k];
@@ -352,7 +352,7 @@ describe('R12 P1-3 文献の書誌照合の状態・複合定義の主張ごと�
 
 describe('R12 版', () => {
   it('版: 計算値に資源・地形の ID（ident）を記録し段の依存を足したので歴史エンジンの版は 16、乱数の版は 3 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(16);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(16); // 設定整合性 優先度 1 で 17（consistencyP1.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });

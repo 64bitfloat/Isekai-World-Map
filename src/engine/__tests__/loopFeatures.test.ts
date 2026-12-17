@@ -10,6 +10,7 @@ import { buildGazetteer, cityOf, firstCultures } from '../gazetteer';
 import { demonLanguages, speciesInventory } from '../demonLanguage';
 import { SPECIES_BASE, speciesDef } from '../demons';
 import { languageRows, religionDetail, religionRows } from '../overview';
+import { inhabitantsAt } from '../demonPopulation';
 import { capitalInfo, capitalMoves, ruinsAt } from '../capitals';
 import { personsOf } from '../persons';
 import { saltFlows } from '../goodsFlow';
@@ -207,10 +208,11 @@ describe('2. 魔族語', () => {
 
 describe('3. 言語・宗教の総観', () => {
   const s = snapshotAt(h, Y);
-  it('言語の一覧: 話者の合計は民族のいる州の人口の合計、話者の多い順', () => {
+  it('言語の一覧: 話者の合計は民族のいる州の住民（人 + 共に住む魔族。設定整合性 優先度 1a）の合計、話者の多い順', () => {
     const rows = languageRows(h, Y);
+    const inh = inhabitantsAt(h, Y);
     let total = 0;
-    for (let i = 0; i < s.culture.length; i++) if (s.culture[i] >= 0) total += s.population[i];
+    for (let i = 0; i < s.culture.length; i++) if (s.culture[i] >= 0) total += inh[i];
     expect(rows.reduce((a, r) => a + r.speakers, 0)).toBeCloseTo(total, 0);
     for (let k = 1; k < rows.length; k++) expect(rows[k - 1].speakers).toBeGreaterThanOrEqual(rows[k].speakers);
     for (const r of rows) {

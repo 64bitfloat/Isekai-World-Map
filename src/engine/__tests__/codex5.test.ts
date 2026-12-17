@@ -154,8 +154,12 @@ describe('P1-6 魔族の形態は設定で選べ、係数の感度を示す。�
     expect(sens.map((x) => x.label)).toEqual(SENSITIVITY_VARIANTS.map((x) => x.label));
     for (const v of sens) expect(Object.values(v.modes).reduce((a, b) => a + b, 0)).toBeCloseTo(1, 6);
     const none = (l: string) => sens.find((x) => x.label === l)!.modes.none;
-    expect(none('係数 ×2')).toBeLessThanOrEqual(none('既定'));
-    expect(none('係数 ×0.5')).toBeGreaterThanOrEqual(none('既定'));
+    // 優先度 1a: 係数は魔族の発生の 2 系統（知性化・変異）と補充の上限（旧: 代理値の係数・指数）
+    expect(none('知性化の係数 ×2')).toBeLessThanOrEqual(none('既定'));
+    expect(none('知性化の係数 ×0.5')).toBeGreaterThanOrEqual(none('既定'));
+    expect(none('変異の係数 ×2')).toBeLessThanOrEqual(none('既定'));
+    expect(none('変異の係数 ×0.5')).toBeGreaterThanOrEqual(none('既定'));
+    expect(none('補充の上限 ×0.5')).toBeGreaterThanOrEqual(none('既定'));
     const i = h.map.provinces.findIndex((_, k) => contactWith(h, k, DEFAULT_PARAMS).mode !== 'none');
     expect(demonContactAt(h, i).reasons.some((c) => c.text.startsWith('係数の感度'))).toBe(true);
   });

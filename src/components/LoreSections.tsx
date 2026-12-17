@@ -10,6 +10,7 @@ import { capitalInfo, ruinsAt } from '../engine/capitals';
 import { personsOf, personsOfPolity, ROLE_NAME } from '../engine/persons';
 import { modelSummary, placeElementsText } from '../engine/languageModels';
 import { demonLanguages } from '../engine/demonLanguage';
+import { DEMON_POP_NOTE, demonLanguageSpeakers } from '../engine/demonPopulation';
 import { CONTACT_LABEL, REGISTER_LABEL, speciesName } from '../engine/demons';
 import { languageName } from '../engine/language';
 import { Chain, ClaimLegend, ClaimLine, fmtPop } from './NationTab';
@@ -117,7 +118,7 @@ export function PersonsSection({ h, polity, year }: { h: History; polity: number
  * 一覧のアコーディオン: 選んだ項目の直下に詳細を開き、地図にその分布を灯す（ストアの highlight が唯一の状態）。
  * 開閉で上の項目が畳まれても、押した項目が画面の同じ高さに留まるようにスクロールを補正する
  */
-function useAccordion(kind: 'culture' | 'religion') {
+function useAccordion(kind: 'culture' | 'religion' | 'demonLanguage') {
   const highlight = useWorldStore((s) => s.highlight);
   const setHighlight = useWorldStore((s) => s.setHighlight);
   const sel = highlight?.kind === kind ? highlight.id : null;
@@ -176,7 +177,7 @@ export function LanguageTab() {
           </div>
         ))}
       </div>
-      <DemonLanguageList h={history} />
+      <DemonLanguageList h={history} year={year} />
     </div>
   );
 }
@@ -208,9 +209,9 @@ function LanguageDetailView({ h, culture, year }: { h: History; culture: number;
       {d.row && (
         <p className="text-slate-400">
           <InfoTip label="話者">
-            <p>概算。{year} 年。州の全人口を代表の民族に割り当てた合計。</p>
+            <p>概算。{year} 年。{SPEAKERS_NOTE}</p>
           </InfoTip>{' '}
-          {fmtPop(d.row.speakers)}・{d.row.provinces} 区画・地図に灯った所
+          {fmtPop(d.row.speakers)}{d.row.demonSpeakers >= 1 ? `（うち魔族 ${fmtPop(d.row.demonSpeakers)}）` : ''}・{d.row.provinces} 区画・地図に灯った所
         </p>
       )}
       <p className="text-slate-400">
@@ -235,16 +236,30 @@ function LanguageDetailView({ h, culture, year }: { h: History; culture: number;
   );
 }
 
-function DemonLanguageList({ h }: { h: History }) {
+function DemonLanguageList({ h, year }: { h: History; year: number }) {
   const list = demonLanguages(h);
+  const { sel, toggle } = useAccordion('demonLanguage');
   return (
-    <details className="rounded-lg bg-slate-950/60 px-2 py-1 text-[11px]">
+    <details className="rounded-lg bg-slate-950/60 px-2 py-1 text-[11px]" open={sel !== null && sel < list.length ? true : undefined}>
       <summary className="cursor-pointer text-sky-300">魔族語（{list.length}。種族の発声の制約から音素を導き、生息地のまとまりごとに分かれる）</summary>
       {list.length === 0 && <p className="mt-1 text-slate-500">人と言葉を交わす魔族の住む土地がありません。</p>}
+      {list.length > 0 && (
+        <p className="mt-1 text-[10px] text-slate-500">
+          選ぶと地図に話される区画が灯ります。右の数は
+          <InfoTip label="話者（概算）">
+            <p>{year} 年の、話される区画の魔族のうちその種族の数。{DEMON_POP_NOTE}</p>
+          </InfoTip>
+          。
+        </p>
+      )}
       <ul className="mt-1 space-y-1.5">
-        {list.map((l) => (
+        {list.map((l, k) => (
           <li key={l.id}>
-            <div><span className="font-bold text-fuchsia-200">{l.name}</span> <span className="text-slate-400">{speciesName(l.species)}・{l.provinces.length} 区画{l.parent ? '・源郷から分かれた' : '・源郷'}{l.voiced ? '' : '・声の言語なし'}{l.manaSense ? '・第六感の言語も使う' : ''}</span></div>
+            <button type="button" aria-expanded={sel === k} onClick={(e) => toggle(k, e.currentTarget)} className={`${ROW} ${sel === k ? 'bg-amber-900/70' : ''}`}>
+              <span className="truncate font-bold text-fuchsia-200">{l.name}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{fmtPop(demonLanguageSpeakers(h, l, year))}</span>
+            </button>
+            <div><span className="text-slate-400">{speciesName(l.species)}・{l.provinces.length} 区画{l.parent ? '・源郷から分かれた' : '・源郷'}{l.voiced ? '' : '・声の言語なし'}{l.manaSense ? '・第六感の言語も使う' : ''}</span></div>
             {l.voiced && <div className="font-mono text-slate-300">/{l.consonants.join(' ')}/ ・ /{l.vowels.join(' ')}/{l.special.length ? `（人にない音: ${l.special.join(' ')}。仮の表記）` : ''}</div>}
             <div className="text-slate-400">地名: {l.naming.rule}（例: {l.naming.examples.join('・')}）</div>
             <details className="pl-2">

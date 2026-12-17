@@ -187,7 +187,7 @@ export function applyContact(ph: Phonology, dc: DemonContact): Phonology {
     reasons.push(claim('model', 'earth', `少数の側の発音の違いは、同じ音素の対応として残る（聞き手は同じ音と受け取る。側音化構音に似る）: ${kept.map((r) => `${speciesName(r.species)}は ${r.from} を ${sym(r)}（${r.how}）`).join('、')}`));
   }
   if (dc.partners.length) {
-    reasons.push(claim('model', 'fictional', `話者の割合は、魔物の生息密度と攻撃性から作った代理値（魔族の ${Math.round(dc.demonShare * 100)}%）。魔族の人口や接触の歴史を計算した値ではない`));
+    reasons.push(claim('model', 'fictional', `話者の割合は、魔族の発生（マナの濃さによる魔物の知性化と人の系統の変異、補充の上限）から計算した定常の比（魔族の ${Math.round(dc.demonShare * 100)}%。係数は仮置き）。魔族の人口動態や接触の歴史を計算した値ではない`));
   }
   if (!rules.length && dc.partners.length) reasons.push(claim('model', 'earth', '接触の主体の種族は人の言語の音をすべて出せるので、音は変わらない'));
   return { ...ph, consonants: cons, vowels: vow, contact: dc, rules, manaSense: dc.register === 'manaSense', changes, reasons };

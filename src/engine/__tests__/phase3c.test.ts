@@ -224,7 +224,14 @@ describe('文化と宗教', () => {
           const at = snapshotAt(h, e.year);
           const a = e.polities[0];
           const capA = at.capital[a];
-          if (capA >= 0) expect(at.culture[e.province]).toBe(at.culture[capA]);
+          // 同じターンの戦争の後に首都が移ると（別の戦争での首都の陥落・中央崩壊・内戦）、ターン末のスナップショットの首都は戦争時と違う。
+          // その場合は戦争時に記録した照合（相手の州の民族 = 自国の支配民族）で確かめる（優先度 1 で歴史が変わり、この順の事例が現れた）
+          const capBefore = snapshotAt(h, e.year - HISTORY_STEP).capital[a];
+          const ev = e.evidence!.find((m) => m.kind === 'irredentism')!;
+          const match = ev.facts.find((f) => f.label === '相手の州の民族 = 自国の支配民族')!;
+          expect(match.met).toBe(true);
+          expect(match.value).toBe(at.culture[e.province]);
+          if (capA >= 0 && capA === capBefore) expect(at.culture[e.province]).toBe(at.culture[capA]);
         }
       }
     }

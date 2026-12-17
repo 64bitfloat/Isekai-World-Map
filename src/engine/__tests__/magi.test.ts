@@ -6,6 +6,7 @@ import { explainWealth } from '../wealth';
 import { nationTraits } from '../nationTraits';
 import { buildPointContext } from '../../ai/context';
 import { getGrid } from '../sphere';
+import { demonOrigin } from '../demons';
 
 // 鉱山の枯渇などの事例を含む大陸図（地形モデル 1）で確かめる
 const base = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 1 }));
@@ -13,7 +14,7 @@ const none = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 1, 
 const sum = (a: Float32Array) => a.reduce((x, y) => x + y, 0);
 
 describe('魔石の産業利用', () => {
-  it('富 = 交易の富 + 魔導産業の富。稼働度 = 魔導適性 × 国の魔石の充足率', () => {
+  it('富 = 交易の富 + 魔導産業の富。稼働度 = 人の割合 × 魔導適性 × 国の魔石の充足率 + 魔族の魔法（優先度 1b の二系統）', () => {
     const P = base.map.provinces;
     for (const s of base.snapshots.filter((x) => x.year % 500 === 0)) {
       for (let id = 0; id < s.wealth.length; id++) {
@@ -23,7 +24,8 @@ describe('魔石の産業利用', () => {
       }
       for (let i = 0; i < P.length; i++) {
         const o = s.owner[i];
-        expect(s.magi[i]).toBeCloseTo(o >= 0 ? P[i].arcane * s.crystalUse[o] : 0, 5);
+        const d = demonOrigin(base.world, P, i);
+        expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - d.share) * P[i].arcane * s.crystalUse[o] + d.magic : 0, 5);
       }
     }
   });
@@ -188,7 +190,9 @@ describe('国家の特色の材料（計算値による分類）', () => {
       }
       const v = (m: { facts: { label: string; value: number }[] }, l: string) => m.facts.find((f) => f.label.startsWith(l))!.value;
       const T = v(t.monsters, '魔物の脅威');
-      const march = base.polities[id].kind === 'march';
+      // 「対立」になる辺境伯領は魔物の脅威から生まれたものだけ（遊牧民との境の辺境伯領は脅威の値で分ける。c01173c からの規則。
+      // 優先度 1 で歴史が変わり、この世界に遊牧民との境だけの辺境伯領が現れた）
+      const march = v(t.monsters, '政体が魔物の脅威から生まれた辺境伯領') === 1;
       if (march || T >= 0.3) expect(t.monsters.kind).toBe('conflict');
       else if (T < 0.1) expect(t.monsters.kind).toBe('indifferent');
       // 気風は同時代の諸国の上位・下位 25% の値と比べる（閾値は facts の test に書いてある）

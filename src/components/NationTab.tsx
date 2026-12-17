@@ -338,7 +338,7 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
       {ph.contact && (
         <div className="text-slate-300">
           <InfoTip label={<span className="text-slate-400">魔族との接触</span>}>
-            <p>話者の魔族の割合は、魔物の生息密度と攻撃性からの代理値。</p>
+            <p>話者の魔族の割合は、故地の魔族の発生（マナの濃さによる魔物の知性化と人の系統の変異、周囲のマナで養える上限）から計算した定常の比。係数は仮置き。</p>
           </InfoTip>{' '}
           話者の {Math.round(ph.contact.demonShare * 100)}% が魔族
           {ph.contact.partners.length > 0 && <>（主体: {ph.contact.partners.map(speciesName).join('・')}）</>}
@@ -733,9 +733,12 @@ export function industryText(t: NationTraits['industry']): { body: string; meta:
 }
 
 /** 魔法の使われ方の本文。分類の不等号・差の閾値（計算の用語）は小窓へ回し、設定の言葉で言う */
-const MAGIC_BODY: Record<NationTraits['magic']['kind'], string> = { industry: '魔石は主に産業に回る', military: '魔石は主に軍事に回る', balanced: '魔石は軍事と産業にほぼ等しく回る', little: '魔石をほとんど使わない' };
+const MAGIC_BODY: Record<NationTraits['magic']['kind'], string> = {
+  industry: '魔石は主に産業に回る', military: '魔石は主に軍事に回る', balanced: '魔石は軍事と産業にほぼ等しく回る',
+  little: '魔法をほとんど使わない（人は魔石をほとんど使わず、魔族も少ない）', demonic: '魔族の魔法が中心（体内のマナで使い、魔石によらない）',
+};
 export function magicText(t: NationTraits['magic']): { body: string; meta: string[] } {
-  const body = `${MAGIC_BODY[t.kind]}${t.sacred ? '・信仰と結びつく' : ''}`;
+  const body = `${MAGIC_BODY[t.kind]}${t.label.includes('・魔族の魔法も使う') ? '・魔族の魔法も使う' : ''}${t.sacred ? '・信仰と結びつく' : ''}`;
   return { body, meta: t.kind === 'little' ? [] : [`分類: ${t.label}`] };
 }
 

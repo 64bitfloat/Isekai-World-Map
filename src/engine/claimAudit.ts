@@ -20,9 +20,12 @@ export const AUDIT_SCOPE_NOTE =
 /** 州の名前の一部（緯度）。州の名前は対象（province:）の表示名で、計算値ではない */
 const REGION_LAT = /（\d+°[NS]）/g;
 
-/** 文中の数値（州の名前の緯度を除く）。負号（- か −）も数に含める（英字・数字の直後のハイフンは除く） */
+/** 「住民 1 人あたり」の 1 は量の単位（1 人あたりの量）で、計算値ではない（設定整合性 優先度 1 の魔族の魔法） */
+const PER_CAPITA = /(?<![\d.])1 人あたり/g;
+
+/** 文中の数値（州の名前の緯度と「1 人あたり」の単位を除く）。負号（- か −）も数に含める（英字・数字の直後のハイフンは除く） */
 export function numbersIn(text: string): string[] {
-  return [...text.replace(REGION_LAT, '').matchAll(/(?:(?<![\w\d.])[-−])?\d+(?:\.\d+)?/g)].map((m) => m[0].replace('−', '-'));
+  return [...text.replace(REGION_LAT, '').replace(PER_CAPITA, '人あたり').matchAll(/(?:(?<![\w\d.])[-−])?\d+(?:\.\d+)?/g)].map((m) => m[0].replace('−', '-'));
 }
 
 /** 計算値の値を、年代記で使う表示の仕方（整数・小数 1〜3 桁・%・一覧の件数）で並べる（構造化前の候補照合。参考） */

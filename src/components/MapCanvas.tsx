@@ -30,6 +30,7 @@ import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
 import { snapshotAt, tradeAt, type History } from '../engine/history';
+import { demonLanguages } from '../engine/demonLanguage';
 import { drawnEdges, saltFlows } from '../engine/goodsFlow';
 import { distributionCanvas, politicalCanvas, polityLabels, polityOutlineCanvas, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
 import { polityTitleOf } from './names';
@@ -410,7 +411,7 @@ export function MapCanvas() {
     }
     // 言語・宗教の一覧で開いた項目の分布（表示年のスナップショットの州ごとの民族・宗教）。どの地図の層でも灯す
     const hl = st.highlight;
-    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hist.religions[hl.id])) {
+    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : demonLanguages(hist)[hl.id])) {
       const dc = distributionCanvas(hist, yearRef.current, hl.kind, hl.id);
       for (const x of tiles) ctx.drawImage(dc, x, top, tw, th);
     }

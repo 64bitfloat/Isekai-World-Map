@@ -4,6 +4,8 @@
 import { familyColor } from '../engine/language';
 import type { World } from '../types/world';
 import { snapshotAt, type History } from '../engine/history';
+import { demonLanguages } from '../engine/demonLanguage';
+import { demonSettingsVersion } from '../engine/demons';
 import { Noise3D } from '../engine/noise';
 import { Rng } from '../engine/random';
 import { buildTerrain, RENDER_H, RENDER_W } from './mapRenderer';
@@ -206,20 +208,22 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
  * 古地図に合わせて、朱の淡い滲みと細い輪郭（透明背景の 2048×1024）
  */
 const distCache = new WeakMap<History, Map<string, HTMLCanvasElement>>();
-export function distributionCanvas(h: History, year: number, kind: 'culture' | 'religion', id: number): HTMLCanvasElement {
+export function distributionCanvas(h: History, year: number, kind: 'culture' | 'religion' | 'demonLanguage', id: number): HTMLCanvasElement {
   const snap = snapshotAt(h, year);
   let m = distCache.get(h);
   if (!m) {
     m = new Map();
     distCache.set(h, m);
   }
-  const ck = `${kind}:${id}:${snap.year}`;
+  const ck = `${kind}:${id}:${snap.year}:${kind === 'demonLanguage' ? demonSettingsVersion : 0}`;
   const hit = m.get(ck);
   if (hit) return hit;
   const W = RENDER_W, H = RENDER_H;
   const pp = pixelProvinces(h);
+  // 魔族語は話される州（生息地のまとまり。年に依らない）を灯す
+  const dl = kind === 'demonLanguage' ? new Set(demonLanguages(h)[id]?.provinces ?? []) : null;
   const arr = kind === 'culture' ? snap.culture : snap.religion;
-  const on = (p: number) => pp[p] >= 0 && arr[pp[p]] === id;
+  const on = dl ? (p: number) => pp[p] >= 0 && dl.has(pp[p]) : (p: number) => pp[p] >= 0 && arr[pp[p]] === id;
   const img = new ImageData(W, H);
   const d = img.data;
   for (let y = 0; y < H; y++) {

@@ -19,7 +19,7 @@ export interface TraitMaterial<K extends string> {
 export type IndustryKind = 'magi' | 'trade' | 'mining' | 'farming' | 'herding' | 'fishing';
 export type FoodBase = 'farming' | 'herding' | 'fishing';
 export type MonsterRelation = 'conflict' | 'wary' | 'coexist' | 'indifferent';
-export type MagicUse = 'industry' | 'military' | 'balanced' | 'little';
+export type MagicUse = 'industry' | 'military' | 'balanced' | 'little' | 'demonic';
 export type Outlook = 'innovative' | 'middle' | 'conservative';
 export type NeighborTone = 'hostile' | 'tense' | 'friendly' | 'distant';
 
@@ -100,7 +100,24 @@ export const MONSTER_LABEL: Record<MonsterRelation, string> = { conflict: '対�
 /** 魔法の使われ方: 実際に測った量（魔石の充足率）に合わせた名前 */
 /** 魔石の実際の充足率の差がこれ以内なら「ほぼ同じ」。差の向きと分類の不等号が必ず一致する */
 export const MAGIC_MARGIN = 0.1;
-export const MAGIC_LABEL: Record<MagicUse, string> = { industry: '魔石の充足は 産業 > 軍事', military: '魔石の充足は 軍事 > 産業', balanced: '魔石の充足は 軍事と産業がほぼ同じ（差 10 ポイント以内）', little: '魔石をほとんど使わない' };
+export const MAGIC_LABEL: Record<MagicUse, string> = {
+  industry: '魔石の充足は 産業 > 軍事', military: '魔石の充足は 軍事 > 産業', balanced: '魔石の充足は 軍事と産業がほぼ同じ（差 10 ポイント以内）',
+  little: '魔法をほとんど使わない（人は魔石をほとんど使わず、魔族の魔法も少ない）',
+  demonic: '魔族の魔法が中心（体内のマナで使い、魔石によらない）',
+};
+/** 住民 1 人あたりの魔族の魔法がこれ以上なら、魔族の魔法を数える（魔石の充足率の 5% と同じ尺度。仮置き） */
+export const DEMON_MAGIC_MIN = 0.05;
+/**
+ * 魔法の使われ方の分類（二系統）: 人の側は魔石の充足率（産業・軍事）、魔族の側は住民 1 人あたりの魔族の魔法。
+ * 魔族の魔法が DEMON_MAGIC_MIN 以上で、人の側（人の割合 × 魔石の充足率の大きい方）以上なら「魔族の魔法が中心」。
+ * そうでなければ魔石の充足率で分け、どちらも 5% 未満（魔族の魔法も基準未満）なら「ほとんど使わない」
+ */
+export function magicKindOf(crystalUse: number, crystalMilUse: number, demonShare: number, demonMagic: number): MagicUse {
+  const human = (1 - demonShare) * Math.max(crystalUse, crystalMilUse);
+  if (demonMagic >= DEMON_MAGIC_MIN && demonMagic >= human) return 'demonic';
+  const d = crystalMilUse - crystalUse;
+  return crystalUse < 0.05 && crystalMilUse < 0.05 ? 'little' : d > MAGIC_MARGIN ? 'military' : d < -MAGIC_MARGIN ? 'industry' : 'balanced';
+}
 export const OUTLOOK_LABEL: Record<Outlook, string> = { innovative: '革新的', middle: '中間', conservative: '保守的' };
 export const TONE_LABEL: Record<NeighborTone, string> = { hostile: '敵対', tense: '緊張', friendly: '友好', distant: '疎遠' };
 
@@ -280,18 +297,23 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   const milUsed = w.crystalMilUse * MIL_DEMAND * pop;
   const milFrac = indUsed + milUsed > 0 ? milUsed / (indUsed + milUsed) : 0;
   const magicDiff = w.crystalMilUse - w.crystalUse;
-  const magicKind: MagicUse = w.crystalUse < 0.05 && w.crystalMilUse < 0.05 ? 'little' : magicDiff > MAGIC_MARGIN ? 'military' : magicDiff < -MAGIC_MARGIN ? 'industry' : 'balanced';
+  const magicKind: MagicUse = magicKindOf(w.crystalUse, w.crystalMilUse, w.demonShare, w.demonMagic);
+  const humanMagic = (1 - w.demonShare) * Math.max(w.crystalUse, w.crystalMilUse);
+  const demonAlso = magicKind !== 'demonic' && w.demonMagic >= DEMON_MAGIC_MIN;
   const sacred = relKind === 'spring' || relKind === 'arcane';
   const magic: NationTraits['magic'] = {
     kind: magicKind,
-    label: `${MAGIC_LABEL[magicKind]}${sacred ? '・信仰と結びつく' : ''}`,
+    label: `${MAGIC_LABEL[magicKind]}${demonAlso ? '・魔族の魔法も使う' : ''}${sacred ? '・信仰と結びつく' : ''}`,
     scale: w.magi,
     dependency: w.magiShare,
     sacred,
     facts: [
-      fact('産業への魔石の配分の充足率', w.crystalUse, '< 0.05（軍事も）ならほとんど使わない', w.crystalUse < 0.05 && w.crystalMilUse < 0.05),
+      fact('住民 1 人あたりの魔族の魔法（体内のマナ。魔石によらない）', w.demonMagic, `≥ ${DEMON_MAGIC_MIN} かつ人の側以上なら「魔族の魔法が中心」`, w.demonMagic >= DEMON_MAGIC_MIN && w.demonMagic >= humanMagic),
+      fact('人の側の魔法（人の割合 × 魔石の充足率の大きい方）', humanMagic),
+      fact('住民のうち魔族の割合', w.demonShare),
+      fact('産業への魔石の配分の充足率', w.crystalUse, '< 0.05（軍事も）で魔族の魔法も基準未満ならほとんど使わない', w.crystalUse < 0.05 && w.crystalMilUse < 0.05),
       fact('軍事への魔石の配分の充足率', w.crystalMilUse, '< 0.05'),
-      fact('実際の充足率の差（軍事 − 産業）', magicDiff, `> ${MAGIC_MARGIN} なら「軍事 > 産業」、< −${MAGIC_MARGIN} なら「産業 > 軍事」、その間は「ほぼ同じ」`, magicKind === 'little' ? undefined : magicKind !== 'balanced'),
+      fact('実際の充足率の差（軍事 − 産業）', magicDiff, `> ${MAGIC_MARGIN} なら「軍事 > 産業」、< −${MAGIC_MARGIN} なら「産業 > 軍事」、その間は「ほぼ同じ」`, magicKind === 'little' || magicKind === 'demonic' ? undefined : magicKind !== 'balanced'),
       fact('実際に消費した魔石のうち軍事の割合', milFrac),
       fact('魔石が足りないときに軍事へ回す割合（配分の方針。分類には使わない）', w.crystalMilShare),
       fact('魔導産業の規模（魔導産業の富）', w.magi),
@@ -301,8 +323,11 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
     chain: [
       ...w.chain.slice(1, 3),
-      magicKind === 'little'
-        ? '→ 分類は「ほとんど使わない」（産業・軍事への配分がどちらも需要の 5% 未満）'
+      ...(w.demonMagic > 0 ? [`魔族（住民の ${pct(w.demonShare)}）は体内のマナで魔法を使う（住民 1 人あたり ${w.demonMagic.toFixed(2)}。人の側は ${humanMagic.toFixed(2)}）`] : []),
+      magicKind === 'demonic'
+        ? `→ 分類は「${MAGIC_LABEL.demonic}」（魔族の魔法が ${DEMON_MAGIC_MIN} 以上で、人の側以上）`
+        : magicKind === 'little'
+        ? `→ 分類は「ほとんど使わない」（産業・軍事への配分がどちらも需要の 5% 未満で、魔族の魔法も ${DEMON_MAGIC_MIN} 未満）`
         : `→ 実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（使った魔石の ${pct(milFrac)} が軍事）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教は${RELIGION_KIND[relKind!]}` : ''}`,
     ],
   };
@@ -456,9 +481,11 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       : monsterKind === 'indifferent'
         ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と小さい`, 'monsters'), C('inference', 'fictional', '。暮らしにはほとんど関わらないと考えられる')]
         : [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と中程度`, 'monsters'), C('inference', 'fictional', monsterKind === 'coexist' ? `。${spiritualWhy}なので、魔物と折り合う余地があると考えられる` : '。マナを崇める・研究する国ではなく、魔物を警戒していると考えられる')],
-    magicKind === 'little'
-      ? [C('computed', 'fictional', '魔石をほとんど使っていない（産業・軍事への配分がどちらも需要の 5% 未満）')]
-      : [C('computed', 'fictional', `魔石の実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（どちらかが 10 ポイントを超えて上回ればその側が上、その間は「ほぼ同じ」に分類）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}`)],
+    magicKind === 'demonic'
+      ? [C('computed', 'fictional', `魔族（住民の ${pct(w.demonShare)}）が体内のマナで魔法を使い、住民 1 人あたりの魔族の魔法は ${f2(w.demonMagic)}（人の魔石による側は ${f2(humanMagic)}）。分類は「${MAGIC_LABEL.demonic}」`), C('model', 'fictional', '（魔族の数と魔法の上限は仮置きの係数）')]
+      : magicKind === 'little'
+      ? [C('computed', 'fictional', `魔法をほとんど使っていない（人の魔石の配分は産業・軍事とも需要の 5% 未満、魔族の魔法も ${DEMON_MAGIC_MIN} 未満）`)]
+      : [C('computed', 'fictional', `${demonAlso ? `魔族（住民の ${pct(w.demonShare)}）も体内のマナで魔法を使う（住民 1 人あたり ${f2(w.demonMagic)}）。` : ''}魔石の実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（どちらかが 10 ポイントを超えて上回ればその側が上、その間は「ほぼ同じ」に分類）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}`)],
     [
       C('computed', 'earth', `気風の合計点 ${fm(score, [ws.outlookHi, ws.outlookLo])} は同時代の${outlookKind === 'innovative' ? '上位' : outlookKind === 'conservative' ? '下位' : '中ほどの'}${outlookKind === 'middle' ? '' : ' 25%'}で、気風は「${OUTLOOK_LABEL[outlookKind]}」`),
       C('model', 'earth', '（交易・政体・宗教・信仰の多様さ・王朝の古さの重みは仮置き）'),

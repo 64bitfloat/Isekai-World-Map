@@ -15,7 +15,7 @@
  */
 import {
   AXIAL_START, BRONZE_END, CIVIL_P_MAX, COLLAPSE_P_MAX, CRISIS_RATE, FRONTIER_FORT, GOAL_MULT, HISTORY_YEARS, INLAND_TRADE, IRON_START, KIND_EFFECT, KIND_NAME,
-  LARGE_STATE, MAGI_TRADE, MAGI_YIELD, MARCH_MARGIN, ARCANE_MARGIN, MAX_RELIGIONS, MAX_SPRING_RELIGIONS, MIL_BONUS, MOMENTUM_DECAY, MOMENTUM_MAX, MOTIVE_INFO,
+  LARGE_STATE, MAGI_TRADE, MAGI_YIELD, MARCH_MARGIN, ARCANE_MARGIN, ARCANE_DEMON_MIN, MAX_RELIGIONS, MAX_SPRING_RELIGIONS, MIL_BONUS, MOMENTUM_DECAY, MOMENTUM_MAX, MOTIVE_INFO,
   PORT_TRADE, SECESSION_P, SECESSION_P_MAX, WAR_MULT, WAR_RATIO_COEF,
   civilWarP, farmFracAt, peaceBudget, reachAt, secessionP, winProbability, type History, type MotiveKind, type PolityKind,
 } from './history';
@@ -136,7 +136,7 @@ export function medievalAudit(): AuditRow[] {
     horde: '遊牧適地',
     march: `尚武 +${MARCH_MARGIN.martial}・要害 +${MARCH_MARGIN.fortress}（世界の定住地の平均より）、または遊牧の州との越えやすい境（砦の係数 ${FRONTIER_FORT}）`,
     merchant: `大河の河口の港、河口のない港の交易量 > ${PORT_TRADE}、または内陸の水運の州の交易量 > ${INLAND_TRADE}`,
-    arcane: `魔導適性 +${ARCANE_MARGIN}（世界の定住地の平均より）`,
+    arcane: `魔導適性 +${ARCANE_MARGIN}（世界の定住地の平均より）かつ州か隣の州に掘れる魔石の鉱床、または住民 1 人あたりの魔族の魔法 ≥ ${ARCANE_DEMON_MIN}`,
   };
   for (const k of Object.keys(KIND_EFFECT) as PolityKind[]) {
     const e = KIND_EFFECT[k];

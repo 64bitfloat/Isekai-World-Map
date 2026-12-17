@@ -3,11 +3,12 @@
 import { RELIGION_KIND, snapshotAt, type History, type ReligionKind } from './history';
 import { languageOf, type LanguageInfo } from './language';
 import { CONTACT_LABEL } from './demons';
+import { inhabitantsAt } from './demonPopulation';
 import { modelFamilyById } from './languageModels';
 import { claim, type Claim } from './claims';
 
 /** 話者数の意味（ループ 6 の P1-8）: 州ごとの代表の民族に、その州の全人口を割り当てた合計（概算） */
-export const SPEAKERS_NOTE = '話者数は概算: 各州の代表の民族（1 州に 1 つ）に、その州の全人口を割り当てた合計。州内の少数派・二言語話者は計算していない';
+export const SPEAKERS_NOTE = '話者数は概算: 各州の代表の民族（1 州に 1 つ）に、その州の全住民（人と、共に住む魔族）を割り当てた合計。魔族は自分の種族の言葉（魔族語）と併せて州の共通の言葉を話すと見なす（魔族の数は仮置きの係数による概算）。州内の少数派は計算していない';
 /** 信者数の意味: 州ごとの代表の宗教に、その州の全人口を割り当てた合計（概算） */
 export const BELIEVERS_NOTE = '信者数は概算: 各州の代表の宗教（1 州に 1 つ）に、その州の全人口を割り当てた合計。州内の少数派・無信仰は計算していない';
 /** 「国教」の意味: エンジンは首都の州の宗教を国の宗教として扱う（制度としての国教は計算していない） */
@@ -22,8 +23,10 @@ export interface LanguageRow {
   /** モデル言語の名前（「モデル: ○○」の ○○） */
   model: string | null;
   modelFamily: string | null;
-  /** 話者（概算: 州の代表の民族に州の全人口を割り当てた合計。SPEAKERS_NOTE） */
+  /** 話者（概算: 州の代表の民族に州の全住民（人 + 魔族）を割り当てた合計。SPEAKERS_NOTE） */
   speakers: number;
+  /** 話者のうち魔族（概算） */
+  demonSpeakers: number;
   provinces: number;
   /** 接触言語か（魔族と交易・共住し、共通の言葉を持つ） */
   contact: boolean;
@@ -33,12 +36,14 @@ export interface LanguageRow {
 /** その年に話者のいる言語（話者の多い順） */
 export function languageRows(h: History, year: number): LanguageRow[] {
   const s = snapshotAt(h, year);
-  const m = new Map<number, { pop: number; n: number }>();
+  const inh = inhabitantsAt(h, year);
+  const m = new Map<number, { pop: number; demon: number; n: number }>();
   for (let i = 0; i < s.culture.length; i++) {
     const c = s.culture[i];
     if (c < 0) continue;
-    const e = m.get(c) ?? { pop: 0, n: 0 };
-    e.pop += s.population[i];
+    const e = m.get(c) ?? { pop: 0, demon: 0, n: 0 };
+    e.pop += inh[i];
+    e.demon += inh[i] - s.population[i];
     e.n++;
     m.set(c, e);
   }
@@ -50,7 +55,7 @@ export function languageRows(h: History, year: number): LanguageRow[] {
     const contact = !!ct && ct.mode !== 'none' && ct.mode !== 'hostile' && ct.register !== 'none';
     rows.push({
       culture: c, name: L.name, familyName: L.familyName, model: L.model?.real ?? null, modelFamily: L.modelFamily,
-      speakers: v.pop, provinces: v.n, contact, contactLabel: ct ? CONTACT_LABEL[ct.mode] : null,
+      speakers: v.pop, demonSpeakers: v.demon, provinces: v.n, contact, contactLabel: ct ? CONTACT_LABEL[ct.mode] : null,
     });
   }
   return rows.sort((a, b) => b.speakers - a.speakers || a.culture - b.culture);

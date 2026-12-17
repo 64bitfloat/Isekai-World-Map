@@ -15,6 +15,7 @@ import { MinHeap } from './hydrology';
 import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
+import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 
@@ -235,6 +236,19 @@ export function milBonusFacts(side: '攻撃側' | '防衛側', milUse: number, t
     share: withMeta(ffact(`魔石分が総戦力に占める割合（${side}、上乗せ後の総戦力に対する比。上乗せ率とは別の量）`, r / (1 + r)), { target, formula: '上乗せ率 / (1 + 上乗せ率)' }),
   };
 }
+/**
+ * 魔族の魔法による戦力の上乗せ（戦力 = 基礎戦力 × (1 + MIL_BONUS × 軍事への配分の充足率) × (1 + MIL_BONUS × 魔族の魔法)）。
+ * 魔族の魔法 = 国の住民 1 人あたりの魔族の魔法（魔族の割合 × 補充率 × 上限、住民で加重）。魔石を使わない（体内エネルギー）
+ */
+export function demonMilFacts(side: '攻撃側' | '防衛側', demonMagic: number, target: string): { magic: Fact; rate: Fact } {
+  return {
+    magic: withMeta(ffact(`住民 1 人あたりの魔族の魔法（${side}）`, demonMagic), { target, formula: 'Σ 住民 × 魔族の割合 × 補充率 × 上限 / Σ 住民（州の魔族の発生から）' }),
+    rate: withMeta(ffact(`魔族の魔法による戦力の上乗せ率（${side}、魔族の魔法なしの戦力に対する増加率）`, MIL_BONUS * demonMagic), { target, formula: `MIL_BONUS ${MIL_BONUS} × 住民 1 人あたりの魔族の魔法` }),
+  };
+}
+/** 年代記の魔族の魔法の段の文（上乗せ率から作る） */
+export const demonMilStepQ = (nameA: string, nameB: string, rateA: Fact, rateB: Fact): QuantityText =>
+  qt`魔族の魔法: 体内のマナで魔法を使う魔族の兵で、${nameA}の戦力は魔族の魔法なしより +${q(rateA, 'pct', 0, { about: rateA.target })}、${nameB}は +${q(rateB, 'pct', 0, { about: rateB.target })}`;
 /** 年代記の魔石の段の文: 上乗せ率の計算値（rate）から作る（総戦力に占める割合は使わない） */
 //  戦時の消費の倍率（固定の係数）は文に入れず、モデルの規則の段で別に示す
 //  数量の主体（about）は各計算値の対象（攻撃側・防衛側）。監査は文中の直前の国名と照合する（取り違えの検出）
@@ -249,7 +263,7 @@ export const warRatioQ = (nameB: string, region: string, ratio: Fact, barrier: s
   return qcat(
     qt`能力: ${region}付近の局地的な兵力比は${nameB}の約 ${q(ratio, 'fixed', 1)} 倍（攻撃側 / 防衛側。`,
     fa.value ? qt`防衛側に加勢した ${q(fa, 'int')} か国の兵力の一部を含む。` : '加勢はない。',
-    qt`双方の兵力は人口 × 尚武の気風 × 富 × 魔石 × 勢いで、首都からの距離による兵站の減衰、国境の障壁「${barrier}」・砦・政体の防衛係数を考慮。国全体の動員力の比ではない）`,
+    qt`双方の兵力は人口 × 尚武の気風 × 富 × 魔石 × 魔族の魔法 × 勢いで、首都からの距離による兵站の減衰、国境の障壁「${barrier}」・砦・政体の防衛係数を考慮。国全体の動員力の比ではない）`,
   );
 };
 export const warRatioText = (nameB: string, region: string, ratio: Fact, barrier: string | SlotToken, allies: Fact | number) => warRatioQ(nameB, region, ratio, barrier, allies).text;
@@ -374,10 +388,10 @@ export interface KindCandidate {
 /**
  * 政体の成立理由（満たした地理の条件）。同じ辺境伯領でも、魔物に備えたものと遊牧民との境を守るものでは説明と効果が違う
  */
-export type KindBasis = 'nomadic' | 'sanctuary' | 'holyCity' | 'monsters' | 'nomadFrontier' | 'arcane' | 'riverMouth' | 'port' | 'inlandHub' | 'irrigation' | 'farming';
+export type KindBasis = 'nomadic' | 'sanctuary' | 'holyCity' | 'monsters' | 'nomadFrontier' | 'arcane' | 'demonMagic' | 'riverMouth' | 'port' | 'inlandHub' | 'irrigation' | 'farming';
 export const BASIS_LABEL: Record<KindBasis, string> = {
   nomadic: '遊牧適地', sanctuary: '聖地（マナの泉）', holyCity: '宗教が生まれた州', monsters: '魔物の脅威（尚武・要害）', nomadFrontier: '遊牧民との境',
-  arcane: '魔導適性', riverMouth: '大河の河口の港', port: '交易量の多い港', inlandHub: '内陸の水運の結節点', irrigation: '乾燥地の灌漑', farming: '農耕の人口',
+  arcane: '魔導適性と魔石の産地', demonMagic: '魔族の魔法', riverMouth: '大河の河口の港', port: '交易量の多い港', inlandHub: '内陸の水運の結節点', irrigation: '乾燥地の灌漑', farming: '農耕の人口',
 };
 /** 採用された候補の政体と成立理由の文（候補の名前は複数の理由をまとめたものなので、説明には実際に満たした理由を使う） */
 export const kindText = (c: KindCandidate) => `${KIND_NAME[c.kind === 'irrigation' ? 'kingdom' : c.kind]}（${(c.basis ?? []).map((b) => BASIS_LABEL[b]).join('・') || c.label}）`;
@@ -487,12 +501,35 @@ export function kindModelNotes(c: KindCandidate): Step[] {
   if (c.kind === 'merchant' && b.includes('inlandHub')) {
     out.push(mE(`→ 制度の効果: 大河か湖に面する州の交易の富 ×${KIND_EFFECT.merchant.portTrade}（内陸の水運。仮置き。川の可航性・積み替え・通行税と土地の収入の比較は計算していない）`));
   }
+  // 魔導国（優先度 1c）: 分裂・独立で立つ魔導国も、建国と同じく満たした成立条件の計算値を段に結ぶ（候補の facts。新しい因果は足さない）
+  if (c.kind === 'arcane') {
+    const f = (label: string) => c.facts.find((x) => x.label === label);
+    const fa = f(ARCANE_APT_LABEL), fc = f(ARCANE_CRYSTAL_LABEL), fd = f(ARCANE_DEMON_LABEL);
+    if (b.includes('arcane') && fa && fc) {
+      out.push(cF(qt`→ 成立の根拠: 魔導適性 ${q(fa)} が魔導国の基準 ${q(fa, 'fixed', 2, { role: 'threshold' })} を上回り、州か隣の州に掘れる魔石の鉱床がある（人は魔石を掘って魔法を使う）`, fc));
+    }
+    if (b.includes('demonMagic') && fd) {
+      out.push(cF(qt`→ 成立の根拠: 住民 1 人あたりの魔族の魔法 ${q(fd)} が魔族の魔導国の基準 ${q(fd, 'fixed', 2, { role: 'threshold' })} 以上（体内のマナで魔法を使う魔族が多く、魔石によらない）`),
+        mF(`→ モデルの規則: 魔族の魔法 = 魔族の割合 × 補充率 × 上限 ${DEMON_MAGIC_CAP}。魔族の割合はマナの濃さによる魔物の知性化と人の系統の変異から（係数は仮置き）`));
+    }
+  }
   return out;
 }
+/** 魔導国の候補の計算値の名前（建国・分裂・独立の段が同じ計算値を引く） */
+export const ARCANE_APT_LABEL = '魔導適性（マナ・魔石）';
+export const ARCANE_CRYSTAL_LABEL = '州か隣の州に掘れる魔石の鉱床がある（人は魔石を掘って魔法を使う）';
+export const ARCANE_DEMON_LABEL = '住民 1 人あたりの魔族の魔法（体内のマナ。魔石によらない）';
+/** 段が依存する計算値（記録の facts に入れる分） */
+export const stepUses = (ss: readonly Step[]): Fact[] => ss.flatMap((x) => (typeof x === 'string' ? [] : [...(x.uses ?? [])]));
 /** 辺境伯領の判定: 尚武・要害が、世界の定住地の平均（収容力加重）をこれだけ上回る */
 export const MARCH_MARGIN = { martial: 0.4, fortress: 0.5 };
 /** 魔導国の判定: 魔導適性が、世界の定住地の平均（収容力加重）をこれだけ上回る */
 export const ARCANE_MARGIN = 0.4;
+/**
+ * 魔族の魔導国の基準: 州の住民 1 人あたりの魔族の魔法（魔石を需要どおり使う人 = 1）がこれ以上なら、魔石がなくても魔導国になり得る。
+ * 0.1 は、補充が満ちた土地で住民の 2 割ほどが魔族（上限 0.5 の魔法）に当たる（仮置き）
+ */
+export const ARCANE_DEMON_MIN = 0.1;
 /**
  * 商業共和国の判定（交易量は世界最大 = 1）: 河口のない港は交易量がこれを超えるとき。
  * 内陸では、大河が流れるか湖に面する州（水運がある）で、交易量が INLAND_TRADE を超えるとき（海の輸送より高くつくので、港の倍）
@@ -716,6 +753,17 @@ export interface HistoryDiag {
 export const STATE_POP = 150_000;
 /** 統治の限界による独立の確率（50 年ごとの判定 1 回あたり。仮置き） */
 export const SECESSION_P = 0.35;
+/**
+ * 条件の文（test）の閾値の表示: 小数 1 桁を基本に、丸めると値との大小が逆に読める時だけ桁を足す
+ * （値 66.09・閾値 66.08 を「> 66.1」と書くと、満たしているのに満たさないように読める）
+ */
+export function thrText(thr: number, value: number): string {
+  for (let d = 1; d <= 6; d++) {
+    const s = thr.toFixed(d);
+    if ((value > Number(s)) === (value > thr)) return s;
+  }
+  return String(thr);
+}
 /** 独立の候補になる首都からの距離（統治の到達範囲に対する倍率）: 遠すぎる州 / 民族も信仰も支配層と違う州 */
 export const SECESSION_FAR = 1.6;
 export const SECESSION_ALIEN = 0.8;
@@ -835,8 +883,10 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 15（ループ 11）: 段の差し込み値（claim.slots）と同定の計算値（meaning が「同定: 」の facts）、出来事ごとの州の移転（moves）を記録し、
  *   因果・規則を含む段の文を分けた（征服の勢い・勝利の後の服属・凶作・魔石の充足率の段）。年代記の記録だけ変更。乱数の使い方・州の所有・人口などの歴史の結果は版 14 と同じ
  * 16（ループ 12）: 資源の鉱床の条件と国境の障壁の計算値に、計算した資源・地形の ID（ident）を記録した。年代記の記録だけ変更。乱数の使い方・州の所有・人口などの歴史の結果は版 15 と同じ
+ * 17（設定整合性 優先度 1）: 魔法を二系統にした（人は魔石、魔族は体内エネルギーでマナのフローを使う）。魔導産業の稼働度に魔族の側を足し、
+ *   戦力に魔族の魔法の上乗せを掛け、魔導国の成立条件に魔石の産地と魔族の魔法を入れた。乱数の引き方は版 16 と同じだが、歴史の結果は変わる
  */
-export const HISTORY_ENGINE_VERSION = 16;
+export const HISTORY_ENGINE_VERSION = 17;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1043,6 +1093,21 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // 魔導国も同じ: 魔術がどこでも使われる世界では、魔術師の評議会が治めるのは魔導適性が際立つ土地だけ
   const arcaneBase = P.reduce((s, p) => s + Math.max(0, p.capacity) * p.arcane, 0) / capSum;
   const arcaneMin = ARCANE_MARGIN + arcaneBase;
+  // 魔族の発生（州ごと、世界だけで決まる）: 魔法の二系統のうち魔族の側（体内エネルギー、マナのフローを使う）
+  const demonO = P.map((_, i) => demonOrigin(world, P, i));
+  /** 州の魔導産業の稼働度 = 人の側（人の割合 × 魔導適性 × 産業への魔石の充足率）+ 魔族の側（魔族の割合 × 補充率 × 上限） */
+  const magiOf = (i: number, use: number) => (1 - demonO[i].share) * P[i].arcane * use + demonO[i].magic;
+  /** 国の住民 1 人あたりの魔族の魔法（住民 = 人 × (1 + 人 1 に対する魔族の数) で加重） */
+  const demonMilOf = (id: number) => {
+    let inh = 0, m = 0;
+    for (let i = 0; i < n; i++) {
+      if (owner[i] !== id) continue;
+      const w = pop[i] * (1 + demonO[i].perHuman);
+      inh += w;
+      m += w * demonO[i].magic;
+    }
+    return inh > 0 ? m / inh : 0;
+  };
   const effectOf = (id: number) => KIND_EFFECT[polities[id].kind];
   /**
    * 辺境伯領の防衛の上乗せに使う州の強さ: 魔物に備えた辺境伯領は州の尚武（戦士団）、
@@ -1227,6 +1292,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const p = P[i];
     const marchExcess = Math.max(p.martial - marchMartial, p.fortress - marchFortress);
     const arcaneExcess = p.arcane - arcaneMin;
+    // 魔法の二系統（優先度 1c）: 人は魔石（ストック）を掘って魔法を使うので、人の魔導国には州か隣の州に掘れる魔石の鉱床が要る。
+    // 魔族は体内のマナ（フロー）で魔法を使うので、魔族の魔法が多い州は魔石がなくても魔導国になり得る
+    const crystalNearby = crystalAvail(i) || p.links.some((l) => crystalAvail(l.to));
+    const humanArcane = arcaneExcess > 0 && crystalNearby;
+    const demonMagicI = demonO[i].magic;
+    const demonArcane = demonMagicI >= ARCANE_DEMON_MIN;
     const nb = new Map<PolityKind, number>();
     const seen = new Set<number>();
     for (const l of p.links) {
@@ -1256,7 +1327,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ffact('魔物の脅威', p.threat),
         fact('遊牧の州と越えやすい陸の境で接する（尚武・要害がなくても）', nomadNb.length, '≥ 1', frontier, 'か所'),
       ] },
-      { kind: 'arcane', label: '魔術（魔導国）', met: arcaneExcess > 0, weight: 0.8 + 3 * Math.max(0, arcaneExcess), facts: [withMeta(ffact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0), { threshold: arcaneMin })] },
+      { kind: 'arcane', label: '魔術（魔導国）', met: humanArcane || demonArcane, weight: 0.8 + 3 * (humanArcane ? arcaneExcess : 0) + 3 * Math.max(0, demonMagicI - ARCANE_DEMON_MIN), facts: [
+        withMeta(ffact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0), { threshold: arcaneMin }),
+        fact(ARCANE_CRYSTAL_LABEL, crystalNearby ? 1 : 0, '= 1（人の魔導国の条件）', crystalNearby),
+        withMeta(ffact(ARCANE_DEMON_LABEL, demonMagicI, `≥ ${ARCANE_DEMON_MIN}（魔族の魔導国の条件）`, demonArcane), { threshold: ARCANE_DEMON_MIN }),
+      ] },
       { kind: 'merchant', label: '港・水運の結節点（商業共和国）', met: port || inlandHub, weight: (p.riverMouth ? 0.8 : 0.4) + 2 * traffic[i], facts: [
         fact('海に面する', p.coastal ? 1 : 0, '= 1（内陸なら水運と交易量の条件）', p.coastal),
         fact('海に注ぐ大河の河口がある', p.riverMouth ? 1 : 0, `= 1（なければ交易量 > ${PORT_TRADE}）`, p.riverMouth),
@@ -1274,7 +1349,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       horde: ['nomadic'],
       theocracy: [...(p.sanctuary > 0.5 ? ['sanctuary' as const] : []), ...(holyCity ? ['holyCity' as const] : [])],
       march: [...(marchExcess > 0 ? ['monsters' as const] : []), ...(frontier ? ['nomadFrontier' as const] : [])],
-      arcane: ['arcane'],
+      arcane: [...(humanArcane ? ['arcane' as const] : []), ...(demonArcane ? ['demonMagic' as const] : [])],
       merchant: p.riverMouth ? ['riverMouth'] : port ? ['port'] : ['inlandHub'],
       irrigation: ['irrigation'],
       kingdom: ['farming'],
@@ -1358,9 +1433,19 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       }
       steps.push('→ 辺境伯領が生まれる');
     } else if (chosen.kind === 'arcane') {
-      const fa = cf('魔導適性（マナ・魔石）');
-      steps.push(cF(qt`魔導適性 ${q(fa)} が魔導国の基準 ${q(fa, 'fixed', 2, { role: 'threshold' })} を上回る（マナと魔石）`),
-        mF(`→ モデルの規則: 魔導国の基準 = 世界の定住地の平均（収容力加重）+ ${ARCANE_MARGIN}（仮置き）`), iF('→ 魔術の知識が富と力になる（解釈）'), '→ 魔術師の評議会が治める魔導国が生まれる（解釈）');
+      if (b.includes('arcane')) {
+        const fa = cf('魔導適性（マナ・魔石）');
+        steps.push(cF(qt`魔導適性 ${q(fa)} が魔導国の基準 ${q(fa, 'fixed', 2, { role: 'threshold' })} を上回る（マナと魔石）`),
+          cF(ARCANE_CRYSTAL_LABEL, cf(ARCANE_CRYSTAL_LABEL)),
+          mF(`→ モデルの規則: 魔導国の基準 = 世界の定住地の平均（収容力加重）+ ${ARCANE_MARGIN}、かつ州か隣の州に掘れる魔石の鉱床（仮置き）`), iF('→ 魔術の知識が富と力になる（解釈）'));
+      }
+      if (b.includes('demonMagic')) {
+        const fd = cf(ARCANE_DEMON_LABEL);
+        steps.push(cF(qt`住民 1 人あたりの魔族の魔法 ${q(fd)} が魔族の魔導国の基準 ${q(fd, 'fixed', 2, { role: 'threshold' })} 以上（体内のマナで魔法を使う魔族が多い）`),
+          mF(`→ モデルの規則: 魔族の魔法 = 魔族の割合 × 補充率 × 上限 ${DEMON_MAGIC_CAP}。魔族の割合はマナの濃さによる魔物の知性化と人の系統の変異から（係数は仮置き）`),
+          iF('→ 魔石によらずに魔法を使う魔族の術者が力を持つ（解釈）'));
+      }
+      steps.push('→ 魔術師の評議会が治める魔導国が生まれる（解釈）');
     } else if (chosen.kind === 'merchant') {
       const ftr = cf('交易量（世界最大 = 1）');
       if (b.includes('riverMouth')) {
@@ -1455,7 +1540,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     // 富は傭兵・艦隊・兵站を買う。軍事に配った魔石は魔術兵・魔道具の武具として戦力を上げる（使えば減る）
     // 征服の勢い: 連勝した軍は経験と自信を持ち、戦利品で兵を雇い、周辺の諸勢力が加わる
-    return s * (1 + 0.35 * Math.min(4, wealthOf.get(id) ?? 0)) * (1 + MIL_BONUS * milUseOf(id)) * (1 + momentum[id]);
+    // 魔族の魔法（体内エネルギー）も兵の力になる。魔石を使わないので、戦時の消費や備蓄とは無関係
+    return s * (1 + 0.35 * Math.min(4, wealthOf.get(id) ?? 0)) * (1 + MIL_BONUS * milUseOf(id)) * (1 + MIL_BONUS * demonMilOf(id)) * (1 + momentum[id]);
   };
 
   // ---- 干ばつ: 毎ターン数か所に大規模な干ばつ域（半径 ~1500km）。乾燥地ほど影響が大きい
@@ -1827,12 +1913,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const { ind } = allocate(b.reserveBefore + minedIf * HISTORY_STEP, b.dInd, b.dMil, b.shareMil);
     const useIf = b.dInd > 0 ? ind / b.dInd : 0;
     let w = 0;
-    for (let i = 0; i < n; i++) if (owner[i] === o) w += MAGI_TRADE * effectOf(o).magi * P[i].arcane * useIf * (0.3 + 0.7 * traffic[i]);
+    for (let i = 0; i < n; i++) if (owner[i] === o) w += MAGI_TRADE * effectOf(o).magi * magiOf(i, useIf) * (0.3 + 0.7 * traffic[i]);
     return w;
   };
-  /** 領内の工房の稼働度 = 魔導適性 × 産業への配分の充足率（ターンの終わりの領土で） */
+  /** 領内の工房の稼働度 = 人の側（人の割合 × 魔導適性 × 産業への配分の充足率）+ 魔族の側（ターンの終わりの領土で） */
   const updateMagi = () => {
-    for (let i = 0; i < n; i++) magi[i] = owner[i] >= 0 ? P[i].arcane * indUseOf(owner[i]) : 0;
+    for (let i = 0; i < n; i++) magi[i] = owner[i] >= 0 ? magiOf(i, indUseOf(owner[i])) : 0;
   };
   /** 国 → 魔導産業の富の最盛期（値・年・その時の充足率・富に占める割合）と、衰退を記録済みか */
   const magiPeak = new Map<number, { w: number; year: number; use: number; share: number; declined: boolean }>();
@@ -2968,6 +3054,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const milB = milBonusFacts('防衛側', milUseOf(b), B);
       const fMilUseA = withMeta(ffact('軍事への魔石の配分の充足率（攻撃側）', milUseOf(a)), { target: A });
       const fMilUseB = withMeta(ffact('軍事への魔石の配分の充足率（防衛側）', milUseOf(b)), { target: B });
+      const dmA = demonMilFacts('攻撃側', demonMilOf(a), A), dmB = demonMilFacts('防衛側', demonMilOf(b), B);
       // 対象は加勢を受けた防衛側、加勢した国は一覧（members）
       const fAllies = withMeta(fact('加勢した国', allies.length, undefined, undefined, 'か国'), { target: B, members: allies.map(polityRef) });
       const fPWin = withMeta(fact('攻撃側の勝利確率', pWin), { target: ABT, formula: '兵力比² / (1 + 兵力比²)' });
@@ -2997,6 +3084,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         cE(warRatioQ(polities[b].name, regionName(t), fWRatio, sl(barrierName, `border:${best.kind}`, T, fBorder), fAllies), ...ratioInputFacts, fAllies),
         mE(`→ ${WAR_RATIO_RULE}`),
         ...(milUseOf(a) > 0 || milUseOf(b) > 0 ? [cF(milStepQ(polities[a].name, polities[b].name, milA.rate, milB.rate), fMilUseA, fMilUseB), mF(`→ モデルの規則: 戦時は魔石の消費が ${WAR_MULT} 倍になり、備蓄を使う（仮置き）`)] : []),
+        ...(dmA.magic.value > 0 || dmB.magic.value > 0 ? [cF(demonMilStepQ(polities[a].name, polities[b].name, dmA.rate, dmB.rate), dmA.magic, dmB.magic), mF(`→ モデルの規則: 魔族の魔法は魔石を使わず、領内のマナで補充される（上限は魔石を需要どおり使う人の ${DEMON_MAGIC_CAP} 倍。仮置き）`)] : []),
         ...(rIn.crisis ? [cE(`機会: ${polities[b].name}は王位継承の危機にある（防衛力の係数はモデルの規則の段）`, fCrisis)] : []),
         // 国名は加勢した国の計算値（members）と同じ一覧から書く
         ...(allies.length ? [cE(`勢力均衡: ${fAllies.members!.map(nameOf).join('・')}が${polities[b].name}に加勢`, fAllies), `→ ${polities[a].name}の膨張を恐れたと考えられる（解釈）`] : []),
@@ -3033,6 +3121,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           ...(win ? [fBudget!, fCapped!, tf!.peace, tf!.annex, tf!.total] : []),
           ...(submitted.length ? [fSubmitted] : []),
           fGoal, ...fSubMotives.filter((_, k) => motives[k + 1].facts.length), fBorder,
+          // 魔族の魔法（優先度 1b）: 使ったときだけ（使わない戦争の記録は版 16 と同じ形）
+          ...(dmA.magic.value > 0 || dmB.magic.value > 0 ? [dmA.magic, dmB.magic, dmA.rate, dmB.rate] : []),
         ],
       });
       // 聖戦の教義: 異教徒の国との戦争を重ねた宗教は、戦いを信仰で正当化する教えを育てうる（教義は戦争の結果であって前提ではない）
@@ -3178,9 +3268,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const OLD = polityRef(id), CORE = provinceRef(core);
         const OC = `${OLD},${CORE}`;
         // 満たしていても核の州が通らなかった分岐（人口が足りないなど）の条件は、文が主張しない参考値として印を付ける
-        const fDist = withMeta(fact('首都からの距離', dCore, `> ${(rp * SECESSION_FAR).toFixed(1)}（到達範囲の ${SECESSION_FAR} 倍。遠すぎる州の基準）`, dCore > rp * SECESSION_FAR, '日'), { target: OC, ...(farMet ? {} : { branchUnused: true as const }) });
+        const fDist = withMeta(fact('首都からの距離', dCore, `> ${thrText(rp * SECESSION_FAR, dCore)}（到達範囲の ${SECESSION_FAR} 倍。遠すぎる州の基準）`, dCore > rp * SECESSION_FAR, '日'), { target: OC, ...(farMet ? {} : { branchUnused: true as const }) });
         const fEthnic = withMeta(fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0, `= 1 なら、距離 > 到達範囲の ${SECESSION_ALIEN} 倍で候補`, ethnic), { target: OC, ...(alienMet ? {} : { branchUnused: true as const }) });
-        const fAlienDist = ethnic ? withMeta(fact('首都からの距離（異民族・異教の基準）', dCore, `> ${(rp * SECESSION_ALIEN).toFixed(1)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日'), { target: OC }) : null;
+        const fAlienDist = ethnic ? withMeta(fact('首都からの距離（異民族・異教の基準）', dCore, `> ${thrText(rp * SECESSION_ALIEN, dCore)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日'), { target: OC }) : null;
         const fReach = withMeta(fact('統治の到達範囲', rp, undefined, undefined, '日'), { target: OLD });
         // 年数は「核の州が旧支配国に奪われてから」なので、対象は旧支配国と核の州（文はどちらの名前も書く）
         const fYears = rebel ? withMeta(fact(`力で奪われてからの年数`, year - conqueredAt[core], `< ${CONQUEST_MEMORY}`, year - conqueredAt[core] < CONQUEST_MEMORY, '年'), { target: OC }) : null;
@@ -3282,7 +3372,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const fParentKind = idFact('分離元の政体', `polityKind:${polities[id].kind}`, OLD);
         slotFacts.push(fKindId, fBasisId, fParentKind);
         const basisQ = kb.length ? qcat(...kb.flatMap((b, k) => [...(k ? ['・'] : []), qt`${sl(BASIS_LABEL[b], `basis:${b}`, CORE, fBasisId)}`])) : ck.chosen.label;
-        origin.push(cE(qcat(qt`→ 政体は${sl(KIND_NAME[kk], `polityKind:${kk}`, CORE, fKindId)}（`, basisQ, qt`）（分離元は${sl(KIND_NAME[polities[id].kind], `polityKind:${polities[id].kind}`, OLD, fParentKind)}。重みで選ぶ）`), fKindP, fKindRoll), ...kindModelNotes(ck.chosen));
+        // 成立の根拠の計算値は核の州のもの（独立の出来事は旧支配国と新国にまたがるので、対象を核の州に明記する）
+        const kindNotes = kindModelNotes({ ...ck.chosen, facts: ck.chosen.facts.map((f) => (f.target ? f : withMeta(f, { target: CORE }))) });
+        slotFacts.push(...stepUses(kindNotes).filter((f) => !slotFacts.includes(f)));
+        origin.push(cE(qcat(qt`→ 政体は${sl(KIND_NAME[kk], `polityKind:${kk}`, CORE, fKindId)}（`, basisQ, qt`）（分離元は${sl(KIND_NAME[polities[id].kind], `polityKind:${polities[id].kind}`, OLD, fParentKind)}。重みで選ぶ）`), fKindP, fKindRoll), ...kindNotes);
         const secMoves: ProvinceMove[] = [];
         const coreFrom = owner[core];
         const nid = newPolity(core, year, ck.kind, origin, id, ck.cands);

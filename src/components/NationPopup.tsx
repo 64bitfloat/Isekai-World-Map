@@ -1,6 +1,7 @@
 // 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える。
 // 高さは固定（内容が多いタブは中でスクロール）で、タブを切り替えてもタブの列は動かない。上の帯をドラッグして動かせる（位置と大きさの基準は上辺）
 import { LINEAGE_NOTE } from '../engine/overview';
+import { DEMON_POP_NOTE, nationPopulation } from '../engine/demonPopulation';
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
@@ -196,7 +197,25 @@ export function NationPopup() {
             <dt className="text-slate-400">面積</dt>
             <dd className="font-mono text-slate-100">{fmtArea(areaOf(history, snap.owner, polity))}（陸の {landPct(history, snap.owner, polity)}・{cur.provinces} 区画）</dd>
             <dt className="text-slate-400">人口</dt>
-            <dd className="font-mono text-slate-100">{fmtPop(cur.population)}</dd>
+            <dd className="font-mono text-slate-100">
+              {(() => {
+                const np = nationPopulation(history, polity, year);
+                if (np.demon < 1) return fmtPop(cur.population);
+                return (
+                  <>
+                    {fmtPop(np.total)}
+                    <span className="font-sans text-slate-400">
+                      （人間 {fmtPop(np.human)}・
+                      <InfoTip label="魔族">
+                        <p>{DEMON_POP_NOTE}</p>
+                        <p className="mt-0.5 text-slate-400">魔族のうち 魔物の知性化 {fmtPop(np.uplift)}・人間型変異 {fmtPop(np.mutate)}</p>
+                      </InfoTip>{' '}
+                      {fmtPop(np.demon)}）
+                    </span>
+                  </>
+                );
+              })()}
+            </dd>
             <dt className="text-slate-400">富</dt>
             <dd className="font-mono text-slate-100">
               {snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 {snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 {snap.magiWealth[polity]?.toFixed(1) ?? '0'}）
