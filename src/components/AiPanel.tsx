@@ -362,6 +362,12 @@ function Chat({ ctx }: { ctx: PointContext }) {
   );
 }
 
+/** 語りの 1 文の根拠への入口の語（EvidenceChips の「根拠 N 件」と同じ形。引用のない語りは「根拠なし」、注だけなら「注」） */
+export function narrativeEntryLabel(x: Pick<CheckedSentence, 'evidence' | 'status' | 'note'>): string {
+  if (x.evidence.length > 0) return `根拠 ${x.evidence.length} 件`;
+  return x.status === 'story' ? '根拠なし' : '注';
+}
+
 /**
  * 物語（年代記の語り直し）: 2 つの層に分けて表示する（ループ 7 の P1-4）。
  *  - 計算済みの歴史: 物語が引用した出来事を、年代記の構造化した記録（年・題・計算値の段）から組み立てる。AI の文は使わない
@@ -422,20 +428,22 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
         </p>
         <p className="text-[10px] text-amber-200/80">{NARRATIVE_FICTION_NOTE}</p>
         <p className="mt-0.5 italic leading-relaxed">
-          {/* 引用の ID・根拠なし・注は本文に挟まず、文をタップしたときに出す。不採用だけは読み違えないよう本文に残す */}
+          {/* 本文は文だけで読ませ、引用の ID・根拠なし・注への入口は文の後ろの小さな「根拠 N 件」（EvidenceChips と同じ形）に置く。
+              引用のない語りは「根拠なし」、引用も語りの別もなく注だけの文は「注」を入口にする。不採用だけは読み違えないよう本文に残す */}
           {items.map((x, k) => (
             <span key={k} className={x.status === 'rejected' ? 'text-rose-300 line-through' : 'text-amber-100/90'}>
-              {x.evidence.length > 0 || x.status === 'story' || x.note ? (
-                <InfoTip label={x.text} className="italic">
-                  <p className="not-italic">{x.status === 'ok' ? `創作の文。引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '創作の文。根拠を引かない語り（根拠なし）' : '不採用'}</p>
-                  {x.evidence.length > 0 && <p className="font-mono text-[10px] text-sky-300">引用: {x.evidence.join(', ')}</p>}
-                  {x.note && <p className="text-amber-300">注: {x.note}</p>}
-                  {x.sources.length > 0 && <p className="text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</p>}
-                </InfoTip>
-              ) : (
-                x.text
-              )}
-              {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-rose-400">不採用</sup>}{' '}
+              {x.text}
+              {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-rose-400">不採用</sup>}
+              {(x.evidence.length > 0 || x.status === 'story' || x.note) && (
+                <span className="ml-1 text-[10px] not-italic text-sky-300">
+                  <InfoTip label={narrativeEntryLabel(x)}>
+                    <p>{x.status === 'ok' ? `創作の文。引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '創作の文。根拠を引かない語り（根拠なし）' : '不採用'}</p>
+                    {x.evidence.length > 0 && <p className="font-mono text-[10px] text-sky-300">引用: {x.evidence.join(', ')}</p>}
+                    {x.note && <p className="text-amber-300">注: {x.note}</p>}
+                    {x.sources.length > 0 && <p className="text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</p>}
+                  </InfoTip>
+                </span>
+              )}{' '}
             </span>
           ))}
         </p>

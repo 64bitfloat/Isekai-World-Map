@@ -48,11 +48,19 @@ const MINCHO = '"Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", "Noto
 const FONT_ENGRAVE = `"Cinzel", ${MINCHO}`;
 const FONT_OLDBOOK = `"IM Fell English", ${MINCHO}`;
 /** 地図の文字で先に読み込んでおく書体（読み込めたら描き直す） */
-const MAP_FONTS = ['700 20px "Cinzel"', '600 20px "Cinzel"', '400 12px "IM Fell English"', '500 20px "Shippori Mincho B1"', '600 20px "Shippori Mincho B1"', '700 20px "Shippori Mincho B1"'];
-/** 古地図の文字のインク（縁取りなしで紙の上に直接書く） */
-const INK_MAJOR = 'rgba(48,32,20,0.9)';
-const INK_MIDDLE = 'rgba(58,42,28,0.86)';
-const INK_MINOR = 'rgba(78,60,44,0.78)';
+const MAP_FONTS = ['700 20px "Cinzel"', '600 20px "Cinzel"', '400 12px "IM Fell English"', '500 20px "Shippori Mincho B1"', '600 20px "Shippori Mincho B1"', '700 20px "Shippori Mincho B1"', '800 20px "Shippori Mincho B1"'];
+/**
+ * 古地図の文字のインク（縁取り・光彩なしで紙の上に直接書く）。地形の陰影・国境の線に負けないよう、
+ * 主要国・中位の国は濃い墨、小国はそれより淡い墨にして階層を保つ
+ */
+const INK_MAJOR = 'rgba(36,22,12,0.97)';
+const INK_MIDDLE = 'rgba(42,28,16,0.95)';
+const INK_MINOR = 'rgba(78,60,44,0.8)';
+/** 字の太さ（主要国 > 中位の国 > 小国）。細い明朝は地形の上で線に紛れるので、主要国・中位の国は 1 段太くする */
+const WEIGHT_MAJOR = 800;
+const WEIGHT_MIDDLE = 700;
+/** 中位の国名の最小の字の大きさ（これより小さいと地形の上で読めない。描くかどうかの判定は元の大きさで行う） */
+const MIDDLE_MIN_PX = 11.5;
 
 /** 字間を広げて中央揃えで書く（古地図の字取り）。1 字ずつ置くので、どのブラウザでも同じ字間になる */
 function spacedText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, spacing: number): number {
@@ -645,11 +653,14 @@ export function MapCanvas() {
       for (const L of labels) {
         if (visible && !visible.has(L.id)) continue;
         const tier = tiers?.get(L.id);
-        const size = Math.min(mode === 'nation' ? (tier === 'major' ? 26 : 20) : 18, (4 + 2.4 * Math.sqrt(L.provinces)) * k * 1.15 * (tier === 'major' ? 1.15 : tier === 'minor' ? 0.85 : 1));
-        if (size < 9 || (L.provinces < 3 && size < 11) || (tier === 'minor' && k < 1.3)) continue;
+        const size0 = Math.min(mode === 'nation' ? (tier === 'major' ? 26 : 20) : 18, (4 + 2.4 * Math.sqrt(L.provinces)) * k * 1.15 * (tier === 'major' ? 1.15 : tier === 'minor' ? 0.85 : 1));
+        if (size0 < 9 || (L.provinces < 3 && size0 < 11) || (tier === 'minor' && k < 1.3)) continue;
+        // 中位の国名だけ最小の大きさを持ち上げる（主要国より大きくはならない: 主要国の上限 26・中位の上限 20）
+        const size = tier === 'minor' || tier === 'major' ? size0 : Math.max(size0, MIDDLE_MIN_PX);
         const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? hist.religions[L.id].name : polityTitleOf(hist, L.id, yr);
-        ctx.font = tier === 'minor' ? `500 ${size.toFixed(1)}px ${FONT_OLDBOOK}` : `${tier === 'major' ? 700 : 600} ${size.toFixed(1)}px ${FONT_ENGRAVE}`;
-        const spacing = size * (tier === 'major' ? 0.32 : 0.2);
+        ctx.font = tier === 'minor' ? `500 ${size.toFixed(1)}px ${FONT_OLDBOOK}` : `${tier === 'major' ? WEIGHT_MAJOR : WEIGHT_MIDDLE} ${size.toFixed(1)}px ${FONT_ENGRAVE}`;
+        // 字間: 主要国は古地図らしく広く取るが、離しすぎると 1 字ずつ地形に紛れるので少し詰める。中位の国は語のまとまりで読めるよう狭く
+        const spacing = size * (tier === 'major' ? 0.26 : 0.12);
         const tw2 = spacedWidth(ctx, title, spacing);
         for (const x0 of tiles) {
           const sx = x0 + L.x * k;

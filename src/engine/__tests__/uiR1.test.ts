@@ -119,3 +119,41 @@ describe('本文とメタ情報の分離', () => {
     expect(p.meta).toEqual(['戦争の判定で 0.42 を超えた']);
   });
 });
+
+// UI 周回ラウンド 2: 語りの根拠の入口を「根拠 N 件」に揃える・ドロワー見出しを 1 行に・国名の判読性
+describe('UI ラウンド 2', () => {
+  it('語りの文の根拠の入口は「根拠 N 件」。引用のない語りは「根拠なし」、注だけなら「注」', async () => {
+    const { narrativeEntryLabel } = await import('../../components/AiPanel');
+    expect(narrativeEntryLabel({ evidence: ['ev:1', 'ev:4'], status: 'ok', note: null })).toBe('根拠 2 件');
+    expect(narrativeEntryLabel({ evidence: [], status: 'story', note: null })).toBe('根拠なし');
+    expect(narrativeEntryLabel({ evidence: [], status: 'rejected', note: '計算していない出来事' })).toBe('注');
+  });
+
+  it('語りの本文の文そのものは入口にせず、文の後ろに入口を置く', async () => {
+    const { readFileSync } = await import('node:fs');
+    const panel = readFileSync(new URL('../../components/AiPanel.tsx', import.meta.url), 'utf8');
+    expect(panel).not.toMatch(/<InfoTip label=\{x\.text\}/);
+    expect(panel).toMatch(/<InfoTip label=\{narrativeEntryLabel\(x\)\}>/);
+  });
+
+  it('ドロワーの見出しは縮めず 1 行、注記の側を省略で詰める', async () => {
+    const { readFileSync } = await import('node:fs');
+    const drawer = readFileSync(new URL('../../components/SideDrawer.tsx', import.meta.url), 'utf8');
+    expect(drawer).toMatch(/<h2 className="shrink-0 whitespace-nowrap/);
+    expect(drawer).toMatch(/className="min-w-0 truncate/);
+  });
+
+  it('国名は縁取り・光彩なしのまま、主要国 > 中位 > 小国の太さと墨の濃さの階層を保つ', async () => {
+    const { readFileSync } = await import('node:fs');
+    const map = readFileSync(new URL('../../components/MapCanvas.tsx', import.meta.url), 'utf8');
+    const alpha = (name: string) => Number(map.match(new RegExp(`${name} = 'rgba\\([^)]*,([0-9.]+)\\)'`))![1]);
+    expect(alpha('INK_MAJOR')).toBeGreaterThanOrEqual(alpha('INK_MIDDLE'));
+    expect(alpha('INK_MIDDLE')).toBeGreaterThan(alpha('INK_MINOR'));
+    const w = (name: string) => Number(map.match(new RegExp(`${name} = (\\d+)`))![1]);
+    expect(w('WEIGHT_MAJOR')).toBeGreaterThan(w('WEIGHT_MIDDLE'));
+    expect(w('WEIGHT_MIDDLE')).toBeGreaterThan(500); // 小国は 500
+    // 国名の描画区間に縁取り（strokeText）・光彩（shadowBlur）を戻していない
+    const sect = map.slice(map.indexOf('// 国名と首都'), map.indexOf('// 首都（古地図の都の印'));
+    expect(sect).not.toMatch(/strokeText|shadowBlur|shadowColor/);
+  });
+});
