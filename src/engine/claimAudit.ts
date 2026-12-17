@@ -5,11 +5,11 @@
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
-import { BASIS_LABEL, BORDER_NAME, HISTORY_STEP, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
+import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
-import { TEMPLATE_SUPPORT, type TemplateSupport } from './claimTemplateSupport';
+import { CHECK_NAME, TEMPLATE_SUPPORT, type CheckSpec, type TemplateClaim, type TemplateSupport } from './claimTemplateSupport';
 
 /** 監査の結果を表示するときに添える範囲の注記 */
 export const AUDIT_SCOPE_NOTE =
@@ -618,11 +618,15 @@ export function movesCheck(h: History, e: HistEvent, ids: readonly number[], fro
 function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: number) => string, h?: History): Omit<BranchResult, 'unverifiable'> | null {
   const claims = e.claims ?? [];
   const stepOf = (f: Fact) => claims.findIndex((c) => (c.deps ?? []).includes(f.id ?? ''));
+  /** ループ 12 の P1-2: 計算値に依存するすべての段（なければ [-1] = 段に結ばれていない結果） */
+  const stepsOf = (f: Fact) => { const ks = claims.flatMap((c, k) => ((c.deps ?? []).includes(f.id ?? '') ? [k] : [])); return ks.length ? ks : [-1]; };
   const find = (prefix: string) => [...byId.values()].find((f) => f.label.startsWith(prefix));
   const problems: { step: number; fact: Fact; problem: string }[] = [];
   const unverifiableSteps: { step: number; reason: string }[] = [];
-  /** 照合できない結果を、その結果の計算値に依存する段に結ぶ */
-  const unv = (f: Fact | undefined, reason: string) => unverifiableSteps.push({ step: f ? stepOf(f) : -1, reason });
+  /** 照合できない結果を、その結果の計算値に依存するすべての段に結ぶ（ループ 12 の P1-2: 最初の 1 段だけにしない） */
+  const unv = (f: Fact | undefined, reason: string) => { for (const step of f ? stepsOf(f) : [-1]) unverifiableSteps.push({ step, reason }); };
+  /** 問題を、その計算値に依存するすべての段に結ぶ（ループ 12 の P1-2） */
+  const prob = (f: Fact, problem: string) => { for (const step of stepsOf(f)) problems.push({ step, fact: f, problem }); };
   /**
    * ループ 10 の P1-2: 州の一覧（members）の各州が、前の記録（1 ターン前）で from の州、この年の記録で to のどれかの州か。
    * 件数だけでなく州ごとに照合する。前後の記録がない・同じターンの別の出来事が同じ州を動かした場合は照合できない（unverifiable に理由を残す）
@@ -630,13 +634,13 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
   const movedCheck = (f: Fact, from: number, to: readonly number[], what: string) => {
     const ms = f.members ?? [];
     const ids = ms.filter((m) => m.startsWith('province:')).map((m) => Number(m.slice(9)));
-    if (ids.length !== ms.length || new Set(ids).size !== ids.length) { problems.push({ step: stepOf(f), fact: f, problem: `${what}の一覧（${ms.join(',')}）に州でない対象か重複がある` }); return; }
+    if (ids.length !== ms.length || new Set(ids).size !== ids.length) { prob(f, `${what}の一覧（${ms.join(',')}）に州でない対象か重複がある`); return; }
     if (!h) { unv(f, `${what}: 歴史の記録が渡されていない`); return; }
     // ループ 11 の P1-2: 出来事ごとの移転の記録（moves）があれば、同じターンの移転を順番に並べた連鎖で照合する
     if (e.moves) {
       const r = movesCheck(h, e, ids, from, to);
       for (const x of r.unverifiable) unv(f, `${what}: ${x}`);
-      for (const x of r.problems) problems.push({ step: stepOf(f), fact: f, problem: `${what}: ${x}（出来事ごとの移転の記録との照合。件数ではなく州ごとの照合）` });
+      for (const x of r.problems) prob(f, `${what}: ${x}（出来事ごとの移転の記録との照合。件数ではなく州ごとの照合）`);
       return;
     }
     const before = snapshotAt(h, e.year - HISTORY_STEP), after = snapshotAt(h, e.year);
@@ -646,14 +650,14 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const unowned = ids.filter((i) => before.owner[i] === -1 && to.includes(after.owner[i]));
     if (unowned.length) unv(f, `${what}: 前の記録で無主の州（同じターンの拡大で元の国に入ったかを記録で確かめられない）`);
     const bad = ids.filter((i) => !unowned.includes(i) && (before.owner[i] !== from || !to.includes(after.owner[i])));
-    if (bad.length) problems.push({ step: stepOf(f), fact: f, problem: `${what}の一覧のうち ${bad.map((i) => `province:${i}（前 polity:${before.owner[i]} → 後 polity:${after.owner[i]}）`).join('・')} は、前の記録で polity:${from} の州からこの年の記録で ${to.map((x) => `polity:${x}`).join('・')} の州へ移っていない（件数ではなく州ごとの照合）` });
+    if (bad.length) prob(f, `${what}の一覧のうち ${bad.map((i) => `province:${i}（前 polity:${before.owner[i]} → 後 polity:${after.owner[i]}）`).join('・')} は、前の記録で polity:${from} の州からこの年の記録で ${to.map((x) => `polity:${x}`).join('・')} の州へ移っていない（件数ではなく州ごとの照合）`);
   };
   /** 分立・独立した新しい国が、記録上 from から分かれてこの年に成立した国か（親・成立年） */
   const newPolityCheck = (f: Fact, p: number, from: number, what: string) => {
     if (!h) return;
     const q = h.polities[p];
-    if (!q) problems.push({ step: stepOf(f), fact: f, problem: `${what} polity:${p} が国の一覧にない` });
-    else if (q.parent !== from || q.founded !== e.year) problems.push({ step: stepOf(f), fact: f, problem: `${what} polity:${p} の記録（分離元 polity:${q.parent}・成立 ${q.founded} 年）が、出来事（元の国 polity:${from}・${e.year} 年）と合わない` });
+    if (!q) prob(f, `${what} polity:${p} が国の一覧にない`);
+    else if (q.parent !== from || q.founded !== e.year) prob(f, `${what} polity:${p} の記録（分離元 polity:${q.parent}・成立 ${q.founded} 年）が、出来事（元の国 polity:${from}・${e.year} 年）と合わない`);
   };
   /**
    * 分立（内戦・中央崩壊）の結果を前後の記録と照合する（ループ 10 の P1-2）: 分立した国の一覧の計算値（自立した勢力の数・分立した新しい国）が split.parties と同じか、
@@ -664,13 +668,13 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const want = split.parties.map((p) => `polity:${p}`);
     if (list) {
       const got = list.members ?? [];
-      if (got.length !== want.length || !want.every((x) => got.includes(x))) problems.push({ step: stepOf(list), fact: list, problem: `${what}の分立した国の計算値の一覧（${got.join(',')}）が、出来事の分立した国（${want.join(',')}）と違う` });
+      if (got.length !== want.length || !want.every((x) => got.includes(x))) prob(list, `${what}の分立した国の計算値の一覧（${got.join(',')}）が、出来事の分立した国（${want.join(',')}）と違う`);
     }
     for (const p of split.parties) newPolityCheck(list ?? roll, p, split.from, `${what}で分立した国`);
     if (h && e.moves) {
       // ループ 11 の P1-2: 出来事ごとの移転の記録があれば、各新国がこの出来事で州を得たか（立った時点で州を持つか）を記録で照合する
       const empty = split.parties.filter((p) => !e.moves!.some((m) => m.to === p && m.from === split.from));
-      if (empty.length) problems.push({ step: stepOf(list ?? roll), fact: list ?? roll, problem: `${what}で分立した国 ${empty.map((p) => `polity:${p}`).join('・')} に、元の国から移った州の記録（moves）がない` });
+      if (empty.length) prob(list ?? roll, `${what}で分立した国 ${empty.map((p) => `polity:${p}`).join('・')} に、元の国から移った州の記録（moves）がない`);
     } else if (h) {
       const after = snapshotAt(h, e.year);
       if (after.year !== e.year) unv(list ?? roll, `${what}: この年の記録がない`);
@@ -680,7 +684,7 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
         const busy = gone.filter((p) => h.events.some((x) => x !== e && x.year === e.year && x.polities.includes(p)));
         if (busy.length) unv(list ?? roll, `${what}: 分立した国が、同じ年の別の出来事に関わり、この年の記録で州を持たず、出来事ごとの移転の記録（moves）もない（古い保存）`);
         const bad = gone.filter((p) => !busy.includes(p));
-        if (bad.length) problems.push({ step: stepOf(list ?? roll), fact: list ?? roll, problem: `${what}で分立した国 ${bad.map((p) => `polity:${p}`).join('・')} が、この年の記録で州を持たない` });
+        if (bad.length) prob(list ?? roll, `${what}で分立した国 ${bad.map((p) => `polity:${p}`).join('・')} が、この年の記録で州を持たない`);
       }
     }
     if (e.kind === 'civilwar') {
@@ -692,10 +696,10 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const roll = find('勝敗の乱数');
     if (!roll) return { checked: false, problems };
     const { attacker, defender } = e.roles;
-    if (roll.met !== e.success) problems.push({ step: stepOf(roll), fact: roll, problem: `勝敗の乱数の成否（${roll.met}）と出来事の勝敗（success = ${e.success}）が違う` });
+    if (roll.met !== e.success) prob(roll, `勝敗の乱数の成否（${roll.met}）と出来事の勝敗（success = ${e.success}）が違う`);
     const winner = e.success ? attacker : defender;
-    if (e.outcome && e.outcome.winner !== winner) problems.push({ step: stepOf(roll), fact: roll, problem: `出来事の勝者（outcome.winner = polity:${e.outcome.winner}）が勝敗（${e.success ? '攻撃側' : '防衛側'} polity:${winner}）と違う` });
-    if (e.outcome && !e.success && e.outcome.gained.length) problems.push({ step: stepOf(roll), fact: roll, problem: '防衛に成功した戦争で州が移っている（outcome.gained）' });
+    if (e.outcome && e.outcome.winner !== winner) prob(roll, `出来事の勝者（outcome.winner = polity:${e.outcome.winner}）が勝敗（${e.success ? '攻撃側' : '防衛側'} polity:${winner}）と違う`);
+    if (e.outcome && !e.success && e.outcome.gained.length) prob(roll, '防衛に成功した戦争で州が移っている（outcome.gained）');
     const k = stepOf(roll);
     if (k >= 0) {
       const said = e.success ? `${nameOf(attacker)}が勝利` : `${nameOf(defender)}が防衛に成功`;
@@ -711,7 +715,7 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
       for (const m of sub.members ?? []) {
         const c = Number(m.slice(7));
         const ok = h.events.some((x) => x.kind === 'annex' && x.year === e.year && x.outcome?.how === 'submit' && x.outcome.winner === attacker && x.outcome.loser === c);
-        if (!ok) problems.push({ step: stepOf(sub), fact: sub, problem: `服属した国 ${m} に、同じ年の「服属」の出来事（勝者 polity:${attacker}）がない` });
+        if (!ok) prob(sub, `服属した国 ${m} に、同じ年の「服属」の出来事（勝者 polity:${attacker}）がない`);
       }
     } else if (sub && (sub.members ?? []).length) unv(sub, '勝利の後の服属: 歴史の記録が渡されていない');
     return { checked: true, problems, unverifiableSteps };
@@ -719,21 +723,42 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
   if (e.kind === 'annex' && e.outcome?.how === 'submit') {
     const roll = find('服属の乱数');
     if (!roll) return { checked: false, problems };
-    if (roll.met !== true) problems.push({ step: stepOf(roll), fact: roll, problem: `服属の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は服属` });
+    if (roll.met !== true) prob(roll, `服属の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は服属`);
     // ループ 11 の P1-2: 服属で移った州（outcome.gained）を、出来事ごとの移転の記録で州ごとに照合する
     if (h && e.moves) {
       const r = movesCheck(h, e, e.outcome.gained, e.outcome.loser, [e.outcome.winner]);
       for (const x of r.unverifiable) unv(roll, `服属で移った州: ${x}`);
-      for (const x of r.problems) problems.push({ step: stepOf(roll), fact: roll, problem: `服属で移った州: ${x}（出来事ごとの移転の記録との照合）` });
+      for (const x of r.problems) prob(roll, `服属で移った州: ${x}（出来事ごとの移転の記録との照合）`);
+    } else {
+      // ループ 12 の P1-2: 移転の記録（moves）のない服属（古い保存）・歴史を渡さない呼び出しは、移った州を照合できない。照合済み（checked）にせず、照合不能として段に伝える
+      unv(roll, h ? '服属で移った州: 出来事ごとの移転の記録（moves）がない（古い保存。移った州を州ごとに照合できない）' : '服属で移った州: 歴史の記録が渡されていない');
     }
+    return { checked: true, problems, unverifiableSteps };
+  }
+  // ループ 12 の P1-1: 講和の後の併合（同じ年の戦争の講和の移転の二重記録）も、結ばれた戦争（transferOf）と移転の記録で照合する
+  if (e.kind === 'annex' && e.outcome?.how === 'peaceAnnex') {
+    const total = find('移転した州の総数');
+    if (!total) return { checked: false, problems };
+    const { winner, loser, gained } = e.outcome;
+    const ids = (total.members ?? []).filter((m) => m.startsWith('province:')).map((m) => Number(m.slice(9)));
+    if (ids.length !== gained.length || !gained.every((i) => ids.includes(i))) prob(total, `移転した州の計算値の一覧（${ids.length} 州）が、出来事の移った州（outcome.gained ${gained.length} 州）と違う`);
+    if (!h) { unv(total, '講和・併合で移った州: 歴史の記録が渡されていない'); return { checked: true, problems, unverifiableSteps }; }
+    const w = e.transferOf !== undefined ? h.events.find((x) => x.id === e.transferOf) : undefined;
+    if (!w) { unv(total, '講和・併合で移った州: 結ばれた同じ年の戦争の記録（transferOf）がない（古い保存）'); return { checked: true, problems, unverifiableSteps }; }
+    if (w.kind !== 'war' || w.year !== e.year || !w.roles || w.roles.attacker !== winner || w.roles.defender !== loser || w.success !== true) prob(total, `講和・併合が結ぶ戦争（${w.id}）の記録（種類・年・攻撃側・防衛側・勝敗）が、併合の勝者 polity:${winner}・敗者 polity:${loser} と合わない`);
+    else if (w.moves) {
+      const r = movesCheck(h, w, gained, loser, [winner]);
+      for (const x of r.unverifiable) unv(total, `講和・併合で移った州: ${x}`);
+      for (const x of r.problems) prob(total, `講和・併合で移った州: ${x}（結ばれた戦争の移転の記録との照合）`);
+    } else unv(total, '講和・併合で移った州: 結ばれた戦争に出来事ごとの移転の記録（moves）がない（古い保存）');
     return { checked: true, problems, unverifiableSteps };
   }
   if (e.kind === 'civilwar') {
     const roll = find('内戦の乱数');
     if (!roll) return { checked: false, problems };
     // カードで決めた内戦は乱数を使わない（met 未定義）。乱数で決めたなら満たしている
-    if (roll.met === false) problems.push({ step: stepOf(roll), fact: roll, problem: '内戦の乱数の判定が満たされていない（met = false）のに、出来事は内戦' });
-    if (!e.split || !e.split.parties.length) problems.push({ step: stepOf(roll), fact: roll, problem: '内戦の出来事に分立した国（split.parties）がない' });
+    if (roll.met === false) prob(roll, '内戦の乱数の判定が満たされていない（met = false）のに、出来事は内戦');
+    if (!e.split || !e.split.parties.length) prob(roll, '内戦の出来事に分立した国（split.parties）がない');
     else splitCheck(roll, e.split, '内戦');
     return { checked: true, problems, unverifiableSteps };
   }
@@ -743,11 +768,11 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     if (!moved) return { checked: false, problems };
     const roll = find('独立の乱数');
     // カードで決めた独立は乱数を使わない（計算値なし）。乱数で決めたなら満たしている
-    if (roll && roll.met !== true) problems.push({ step: stepOf(roll), fact: roll, problem: `独立の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は独立` });
-    if (!roll && !e.decision) problems.push({ step: stepOf(moved), fact: moved, problem: '独立の乱数の計算値も、選んだカード（decision）もない' });
+    if (roll && roll.met !== true) prob(roll, `独立の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は独立`);
+    if (!roll && !e.decision) prob(moved, '独立の乱数の計算値も、選んだカード（decision）もない');
     const [nid, old] = e.polities;
-    if (moved.target !== `polity:${nid},polity:${old}`) problems.push({ step: stepOf(moved), fact: moved, problem: `独立した州の計算値の対象（${moved.target}）が、出来事の新国・旧支配国（polity:${nid},polity:${old}）と違う` });
-    if (!(moved.value >= 1) || (moved.members ?? []).length !== moved.value) problems.push({ step: stepOf(moved), fact: moved, problem: `独立した州の数（${moved.value}）と一覧（${(moved.members ?? []).length} 州）が合わないか、0 州` });
+    if (moved.target !== `polity:${nid},polity:${old}`) prob(moved, `独立した州の計算値の対象（${moved.target}）が、出来事の新国・旧支配国（polity:${nid},polity:${old}）と違う`);
+    if (!(moved.value >= 1) || (moved.members ?? []).length !== moved.value) prob(moved, `独立した州の数（${moved.value}）と一覧（${(moved.members ?? []).length} 州）が合わないか、0 州`);
     // ループ 10: 一覧の各州が実際に旧支配国から新国へ移ったか、新国の記録（分離元・成立年）が出来事と合うか
     movedCheck(moved, old, [nid], '独立した州');
     newPolityCheck(moved, nid, old, '独立した国');
@@ -756,9 +781,9 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
   if (e.kind === 'collapse') {
     const roll = find('中央崩壊の乱数');
     if (!roll) return { checked: false, problems };
-    if (roll.met !== true) problems.push({ step: stepOf(roll), fact: roll, problem: `中央崩壊の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は中央崩壊` });
-    if (!e.split || !e.split.parties.length) problems.push({ step: stepOf(roll), fact: roll, problem: '中央崩壊の出来事に分立した国（split.parties）がない' });
-    else if (e.split.from !== e.polities[0]) problems.push({ step: stepOf(roll), fact: roll, problem: `分立の元の国（split.from = polity:${e.split.from}）が出来事の主体（polity:${e.polities[0]}）と違う` });
+    if (roll.met !== true) prob(roll, `中央崩壊の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は中央崩壊`);
+    if (!e.split || !e.split.parties.length) prob(roll, '中央崩壊の出来事に分立した国（split.parties）がない');
+    else if (e.split.from !== e.polities[0]) prob(roll, `分立の元の国（split.from = polity:${e.split.from}）が出来事の主体（polity:${e.polities[0]}）と違う`);
     else splitCheck(roll, e.split, '中央崩壊');
     return { checked: true, problems, unverifiableSteps };
   }
@@ -767,14 +792,14 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const left = find('首都を失った後の残りの領土');
     if (!cap || !left) return { checked: false, problems };
     const { winner, loser } = e.outcome;
-    if (cap.met !== true || cap.target !== `polity:${loser},polity:${winner}`) problems.push({ step: stepOf(cap), fact: cap, problem: `首都の占領の計算値（対象 ${cap.target}・成否 ${cap.met}）が、出来事の負けた側・勝った側（polity:${loser},polity:${winner}）の占領と合わない` });
-    if (left.met !== true || left.value !== 0 || left.target !== `polity:${loser}`) problems.push({ step: stepOf(left), fact: left, problem: `残りの領土の計算値（対象 ${left.target}・値 ${left.value}）が、負けた側の残り 0 州と合わない` });
+    if (cap.met !== true || cap.target !== `polity:${loser},polity:${winner}`) prob(cap, `首都の占領の計算値（対象 ${cap.target}・成否 ${cap.met}）が、出来事の負けた側・勝った側（polity:${loser},polity:${winner}）の占領と合わない`);
+    if (left.met !== true || left.value !== 0 || left.target !== `polity:${loser}`) prob(left, `残りの領土の計算値（対象 ${left.target}・値 ${left.value}）が、負けた側の残り 0 州と合わない`);
     return { checked: true, problems };
   }
   if (e.kind === 'religion' && e.about?.variant === 'militant') {
     const roll = find('乱数');
     if (!roll) return { checked: false, problems };
-    if (roll.met !== true) problems.push({ step: stepOf(roll), fact: roll, problem: `聖戦の教義の乱数の判定が満たされていない（met = ${roll.met}）のに、教義が育った` });
+    if (roll.met !== true) prob(roll, `聖戦の教義の乱数の判定が満たされていない（met = ${roll.met}）のに、教義が育った`);
     return { checked: true, problems };
   }
   return null;
@@ -1008,7 +1033,163 @@ export function templateMatch(h: History, e: HistEvent, c: Pick<Claim, 'text' | 
   return { skeleton, known, support: known ? TEMPLATE_SUPPORT[e.kind]?.[skeleton] ?? null : null };
 }
 
-// ------------------------------------------------------------------ 差し込み値の照合（ループ 11 の P1-1）
+// ------------------------------------------------------------------ 差し込み値の照合（ループ 11 の P1-1、ループ 12 の P1-1）
+/**
+ * 差し込み値の元の計算状態への結び（ループ 12 の P1-1）: 同定の計算値（idFact）は生成時に差し込み値から作る記録なので、
+ * 差し込み値と同定の計算値の一致は自己一致にすぎない。差し込み値ごとに、同定の計算値とは別の、計算の入力・結果（地図の鉱床と境、
+ * 年ごとの記録、宗教・民族・国の一覧、出来事の構造化記録、計算に使った条件の計算値の ident）のどれと照合したかを記録する。
+ * どれとも照合できない差し込み値は、照合できない（unverifiable）として段を歴史の枠から外す
+ */
+export type SlotGround = 'record' | 'religionList' | 'cultureList' | 'polityList' | 'snapshot' | 'deposit' | 'border';
+export const SLOT_GROUND_NAME: Record<SlotGround, string> = {
+  record: '出来事の構造化記録（動機・宗教・民族の about）',
+  religionList: '宗教の一覧（教義・成立した州）',
+  cultureList: '民族の一覧（分化の元・成立した州と年）',
+  polityList: '国の一覧（政体・成立理由）',
+  snapshot: '年ごとの記録（州の宗教・民族、国の首都）',
+  deposit: '地図の鉱床と、計算に使った鉱床の条件の計算値（ident）・前のターンの記録の領土',
+  border: '地図の境の種類と障壁、計算に使った障壁の計算値（ident）・前のターンの記録の領土',
+};
+/** 同じ年の記録（ターンの終わり）が、出来事の時点の州の宗教・民族と同じになる出来事の種類（宗教・民族はターンの前半で決まり、後半で変わらない） */
+const SAME_YEAR_SNAPSHOT_KINDS = new Set(['war', 'secession', 'convert']);
+
+/** このターン（year）のすべての移転（出来事ごとの moves と、記録しない移転 expansions）。古い保存（expansions なし）は null */
+function turnMoves(h: History, year: number): { p: number; from: number; to: number }[] | null {
+  if (!h.expansions) return null;
+  return [...h.events.filter((x) => x.year === year).flatMap((x) => x.moves ?? []), ...h.expansions.filter((x) => x.year === year)];
+}
+
+/**
+ * 1 つの差し込み値を、同定の計算値とは別の計算の入力・結果と照合する（ループ 12 の P1-1）。
+ * grounds = 照合できた根拠、problems = 食い違い、unverifiable = 照合を試みたが確かめられなかった理由
+ */
+export function groundSlot(h: History, e: HistEvent, c: Pick<Claim, 'deps'>, x: ClaimSlot, f: Fact, byId: Map<string, Fact>): { grounds: SlotGround[]; problems: string[]; unverifiable: string[]; snapshotChecked: number } {
+  const grounds: SlotGround[] = [], problems: string[] = [], unverifiable: string[] = [];
+  let snapshotChecked = 0;
+  const kind = slotKindOf(x.ref);
+  const key = x.ref.slice(x.ref.indexOf(':') + 1);
+  const n = Number(key);
+  const m = f.meaning ?? f.label;
+  const at = `差し込み値「${x.label}」（${x.ref}）`;
+  const deps = (c.deps ?? []).map((d) => byId.get(d)).filter((y): y is Fact => !!y && y !== f);
+  const before = snapshotAt(h, e.year - HISTORY_STEP);
+  const hasBefore = before.year === e.year - HISTORY_STEP;
+  switch (kind) {
+    case 'motive':
+      if (e.motives) grounds.push('record');
+      break;
+    case 'doctrine':
+      if (x.about.startsWith('religion:') && h.religions[Number(x.about.slice(9))]) grounds.push('religionList');
+      break;
+    case 'polityKind': case 'basis':
+      if (e.kind === 'secession' && (m === '同定: 選ばれた政体' || m === '同定: 分離元の政体' || m === '同定: 政体の成立理由')) grounds.push('polityList');
+      break;
+    case 'religion':
+      if ((e.kind === 'convert' && m === '同定: 領内で最も多い信仰') || (e.kind === 'religion' && e.about?.variant === 'militant')) grounds.push('record');
+      if (m === '同定: この州で生まれた宗教') grounds.push('religionList');
+      break;
+    case 'culture':
+      // 民族の分化: 分化の元の民族を、民族の一覧（新しい民族の分化の元・成立した州・成立年）と照合する
+      if (e.kind === 'culture' && m.startsWith('同定: 分化の元の民族')) {
+        const nc = e.about?.culture !== undefined ? h.cultures[e.about.culture] : undefined;
+        if (!nc) unverifiable.push(`${at}: 出来事の新しい民族が民族の一覧にない`);
+        else {
+          grounds.push('cultureList');
+          if (nc.parent !== n) problems.push(`${at} が、民族の一覧の分化の元（${nc.name} の parent = culture:${nc.parent}）と違う`);
+          if (x.about !== `province:${nc.origin}` || nc.founded !== e.year) problems.push(`${at} の州・年（${x.about}・${e.year} 年）が、民族の一覧の新しい民族の成立（province:${nc.origin}・${nc.founded} 年）と違う`);
+        }
+      }
+      break;
+    case 'resource': {
+      // 計算に使った鉱床の条件の計算値（自国の領内の鉱床の州数・相手の州の鉱床）に付けた資源の ID と照合する
+      const used = deps.filter((y) => y.ident?.startsWith('resource:'));
+      if (!used.length) { unverifiable.push(`${at}: 段の依存に、計算に使った鉱床の条件の計算値（資源の ID つき）がない（版 16 より前の保存）`); break; }
+      const other = used.filter((y) => y.ident !== x.ref);
+      if (other.length) problems.push(`${at} が、計算に使った鉱床の条件（${[...new Set(other.map((y) => `${y.label} = ${y.ident}`))].join('・')}）の資源と違う`);
+      // 地図の鉱床: 相手の州にこの資源の鉱床がある
+      const tProv = used.flatMap((y) => (y.target ?? '').split(',')).filter((r) => r.startsWith('province:')).map((r) => Number(r.slice(9)));
+      if (!tProv.length) unverifiable.push(`${at}: 鉱床の条件の計算値に相手の州の対象がない`);
+      for (const t of tProv) {
+        const pr = h.map.provinces[t];
+        if (!pr) problems.push(`${at}: 相手の州 province:${t} が地図にない`);
+        else if (!(pr.resources as readonly string[]).includes(key)) problems.push(`${at}: 地図の相手の州 province:${t} に ${key} の鉱床がない（鉱床は ${pr.resources.join('・') || 'なし'}）`);
+      }
+      // 時代: 鉄は鉄器時代、銅・錫は青銅器時代
+      if (key === 'iron' && e.year < IRON_START) problems.push(`${at}: ${e.year} 年は鉄器時代（${IRON_START} 年〜）より前`);
+      if ((key === 'copper' || key === 'tin') && e.year >= BRONZE_END) problems.push(`${at}: ${e.year} 年は青銅器時代（〜${BRONZE_END} 年）より後`);
+      // 自国の領内: 前のターンの記録で主体の国の州のうち、このターンに国の外へ移った記録のない州に、この資源の鉱床がない
+      if (x.about.startsWith('polity:')) {
+        const p = Number(x.about.slice(7));
+        if (!hasBefore) unverifiable.push(`${at}: 前のターンの記録がなく、自国の領内の鉱床を確かめられない`);
+        else {
+          const tm = turnMoves(h, e.year);
+          const left = new Set((tm ?? []).filter((y) => y.from === p).map((y) => y.p));
+          const owned = [...before.owner.keys()].filter((i) => before.owner[i] === p && (h.map.provinces[i]?.resources as readonly string[] | undefined)?.includes(key));
+          const kept = owned.filter((i) => !left.has(i));
+          if (kept.length && !tm) unverifiable.push(`${at}: 前のターンの記録で自国の州に鉱床があり、同じターンの移転の記録（expansions）のない古い保存では確かめられない`);
+          else if (kept.length) problems.push(`${at}: 前のターンの記録で ${x.about} の州 ${kept.map((i) => `province:${i}`).join('・')} に ${key} の鉱床があり、このターンに国の外へ移った記録もない（「領内に鉱床がない」と合わない）`);
+        }
+      }
+      if (!problems.length && !unverifiable.length) grounds.push('deposit');
+      break;
+    }
+    case 'border': {
+      // 計算に使った障壁の計算値（兵力比の入力）に付けた地形の ID と、地図の境（種類・障壁）と照合する
+      const used = deps.filter((y) => y.ident?.startsWith('border:'));
+      if (!used.length) { unverifiable.push(`${at}: 段の依存に、計算に使った障壁の計算値（地形の ID つき）がない（版 16 より前の保存）`); break; }
+      if (used.some((y) => y.ident !== x.ref)) problems.push(`${at} が、計算に使った障壁の計算値の地形（${[...new Set(used.map((y) => y.ident))].join('・')}）と違う`);
+      const t = x.about.startsWith('province:') ? Number(x.about.slice(9)) : -1;
+      const pt = h.map.provinces[t];
+      const atk = e.roles?.attacker;
+      if (!pt || atk === undefined) { unverifiable.push(`${at}: 争う州か攻撃側の記録がない`); break; }
+      for (const b of used) {
+        // 争う州に接する州 j の、t への境で、種類と障壁が計算値と同じもの
+        const js = pt.links.map((l) => l.to).filter((j) => h.map.provinces[j]?.links.some((l) => l.to === t && l.kind === key && Math.abs(l.barrier - b.value) < 1e-9));
+        if (!js.length) { problems.push(`${at}: 地図の争う州 province:${t} に、地形 ${key}・障壁 ${b.value} の境がない`); continue; }
+        if (!hasBefore) { unverifiable.push(`${at}: 前のターンの記録がなく、境の向こうの州が攻撃側の州かを確かめられない`); continue; }
+        const tm = turnMoves(h, e.year);
+        const ok = js.some((j) => before.owner[j] === atk || (tm ?? []).some((y) => y.p === j && y.to === atk));
+        if (!ok && !tm) unverifiable.push(`${at}: 境の向こうの州が前のターンの記録で攻撃側の州でなく、同じターンの移転の記録（expansions）のない古い保存では確かめられない`);
+        else if (!ok) problems.push(`${at}: 地形 ${key}・障壁 ${b.value} の境の向こうの州（${js.map((j) => `province:${j}`).join('・')}）が、前のターンの記録でもこのターンの移転でも攻撃側 polity:${atk} の州でない`);
+      }
+      if (!problems.length && !unverifiable.length) grounds.push('border');
+      break;
+    }
+  }
+  // 宗教・民族を年ごとの記録と照合する: 出来事より前の年の値はその年の記録、同じ年の値は（宗教・民族がターンの前半で決まる出来事の種類だけ）この年の記録
+  if ((kind === 'religion' || kind === 'culture') && f.year !== undefined) {
+    const sameYear = f.year === e.year;
+    const snap = snapshotAt(h, f.year);
+    if (snap.year === f.year && (!sameYear || SAME_YEAR_SNAPSHOT_KINDS.has(e.kind))) {
+      let provs: number[] = [];
+      /** 同じターンに首都が移った（前のターンの記録とこの年の記録で首都が違う・どちらかにない）: 出来事の時点の首都を記録から一意に決められない */
+      let capitalMoved = false;
+      if (x.about.startsWith('province:')) provs = [Number(x.about.slice(9))];
+      else if (x.about.startsWith('polity:')) {
+        const p = Number(x.about.slice(7));
+        if (!sameYear) provs = [snap.capital[p] ?? -1];
+        else if (e.kind === 'convert') provs = [hasBefore && before.capital[p] !== undefined ? before.capital[p] : snap.capital[p] ?? -1]; // 国教化はターンの前半（戦争の前）
+        else if (e.kind === 'secession') provs = [snap.capital[p] ?? -1]; // 独立はターンの最後（首都はもう動かない）
+        else {
+          // 戦争: 同じターンの別の戦争で首都が移ることがあるので、前のターンの首都とこの年の首都のどちらか
+          const b0 = hasBefore ? before.capital[p] : undefined, a0 = snap.capital[p];
+          capitalMoved = b0 === undefined || b0 < 0 || a0 === undefined || a0 < 0 || b0 !== a0;
+          provs = [...new Set([b0, a0].filter((v): v is number => v !== undefined && v >= 0))];
+        }
+      }
+      provs = provs.filter((i) => i >= 0);
+      if (provs.length) {
+        snapshotChecked++;
+        const vs = provs.map((i) => `${kind}:${kind === 'religion' ? snap.religion[i] : snap.culture[i]}`);
+        if (vs.includes(x.ref)) grounds.push('snapshot');
+        else if (capitalMoved) unverifiable.push(`${at}: 同じターンに首都が移るか滅び（前のターンとこの年の記録の首都: ${provs.map((i) => `province:${i}`).join('・') || 'なし'}）、出来事の時点の首都を記録から一意に決められず、記録の首都の${kind === 'religion' ? '宗教' : '民族'}（${vs.join('・')}）とも違う`);
+        else problems.push(`${at} が、${f.year} 年の記録（province:${provs[0]} の${kind === 'religion' ? '宗教' : '民族'} ${vs[0]}）と違う`);
+      }
+    }
+  }
+  return { grounds: [...new Set(grounds)], problems, unverifiable, snapshotChecked };
+}
+
 /**
  * 段の差し込み値（claim.slots）を、ID・根拠の計算値・主体・時点・出来事の構造化記録と照合する。問題の一覧を返す:
  *  - 文中の位置に名前があり、名前が ID から作り直した名前と同じ（別の宗教・民族の名前に差し替えた文を検出する）
@@ -1016,11 +1197,15 @@ export function templateMatch(h: History, e: HistEvent, c: Pick<Claim, 'text' | 
  *  - 主体の文脈: 主体が国なら文中で直前に書いた国、州なら直前の州の呼び名（生成時の州 ID）、宗教なら直前の宗教の差し込み値と同じ
  *  - 出来事の構造化記録との照合: 戦争目的・副次の動機は出来事の動機（motives）、改宗・聖戦の宗教と民族の分化の元の民族は出来事の about、
  *    聖都の宗教は宗教の成立した州、教義は宗教の一覧の教義、独立の政体・成立理由・分離元の政体は国の一覧の記録
- *  - 前のターンの終わりに観測した宗教・民族（計算値の時点が出来事の年より前で、年ごとの記録がある）は、その年の記録の州（国なら首都の州）の宗教・民族と照合する
+ *  - ループ 12 の P1-1: 元の計算状態への結び（groundSlot）。資源は計算に使った鉱床の条件の計算値の資源 ID・地図の鉱床・時代・前のターンの領土、
+ *    国境の地形は計算に使った障壁の計算値の地形 ID・地図の境の種類と障壁・攻撃側の州、宗教・民族は前の年だけでなく同じ年の記録とも照合する。
+ *    どの計算の入力・結果とも照合できなかった差し込み値は unverifiable に理由を残す（段は歴史の枠に入らない）
  * 結ばれていない宗教・民族の名前（文中にあるが差し込み値がない）も問題とする
  */
-export function auditSlots(h: History, e: HistEvent, c: Pick<Claim, 'text' | 'deps' | 'slots' | 'regions'>, byId: Map<string, Fact>, nameOf: (p: number) => string = (p) => h.polities[p]?.name ?? ''): { problems: string[]; snapshotChecked: number } {
+export function auditSlots(h: History, e: HistEvent, c: Pick<Claim, 'text' | 'deps' | 'slots' | 'regions'>, byId: Map<string, Fact>, nameOf: (p: number) => string = (p) => h.polities[p]?.name ?? ''): { problems: string[]; snapshotChecked: number; unverifiable: string[]; grounds: { ref: string; label: string; by: SlotGround[] }[] } {
   const problems: string[] = [];
+  const unverifiable: string[] = [];
+  const grounds: { ref: string; label: string; by: SlotGround[] }[] = [];
   let snapshotChecked = 0;
   const slots = [...(c.slots ?? [])].sort((a, b) => a.at - b.at);
   const named = namedPolitiesAt(c.text, h.polities.map((p) => p.id), nameOf, nonPolityNames(h));
@@ -1050,19 +1235,13 @@ export function auditSlots(h: History, e: HistEvent, c: Pick<Claim, 'text' | 'de
       if (before && before.ref !== x.about) problems.push(`${at} の直前の宗教 ${before.ref} が、差し込み値の主体 ${x.about} と違う`);
     }
     problems.push(...structuredSlotCheck(h, e, x, f));
-    // 前のターンの終わりに観測した宗教・民族は、年ごとの記録と照合する
-    const kind = slotKindOf(x.ref);
-    if ((kind === 'religion' || kind === 'culture') && f.year !== undefined && f.year < e.year) {
-      const snap = snapshotAt(h, f.year);
-      if (snap.year === f.year) {
-        const prov = x.about.startsWith('province:') ? Number(x.about.slice(9)) : x.about.startsWith('polity:') ? snap.capital[Number(x.about.slice(7))] : -2;
-        if (prov >= 0) {
-          snapshotChecked++;
-          const v = kind === 'religion' ? snap.religion[prov] : snap.culture[prov];
-          if (`${kind}:${v}` !== x.ref) problems.push(`${at} が、${f.year} 年の記録（province:${prov} の${kind === 'religion' ? '宗教' : '民族'} ${kind}:${v}）と違う`);
-        }
-      }
-    }
+    // ループ 12 の P1-1: 元の計算状態への結び
+    const g = groundSlot(h, e, c, x, f, byId);
+    snapshotChecked += g.snapshotChecked;
+    problems.push(...g.problems);
+    unverifiable.push(...g.unverifiable);
+    grounds.push({ ref: x.ref, label: x.label, by: g.grounds });
+    if (!g.grounds.length && !g.problems.length && !g.unverifiable.length) unverifiable.push(`${at}: 同定の計算値のほかに照合できる計算の入力・結果がない（差し込み値と同定の計算値の一致だけでは自己一致）`);
   }
   // 結ばれていない宗教・民族の名前（固有名）。差し込み値の範囲は除く
   let rest = c.text;
@@ -1070,7 +1249,7 @@ export function auditSlots(h: History, e: HistEvent, c: Pick<Claim, 'text' | 'de
   for (const nm of [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name)].filter(Boolean)) {
     if (rest.includes(nm)) problems.push(`宗教・民族の名前「${nm}」を、生成時の ID と根拠の計算値に結んでいない（差し込み値がない）`);
   }
-  return { problems: [...new Set(problems)], snapshotChecked };
+  return { problems: [...new Set(problems)], snapshotChecked, unverifiable: [...new Set(unverifiable)], grounds };
 }
 /** 差し込み値と出来事の構造化記録（動機・about・宗教と国の一覧）の照合 */
 function structuredSlotCheck(h: History, e: HistEvent, x: ClaimSlot, f: Fact): string[] {
@@ -1135,6 +1314,84 @@ export const VERIFIED_RECORD_SCOPE =
   '分岐の結果を照合できなかった段（同じターンの移転の連鎖が記録で確かめられないなど）を外し、計算していない種類の出来事（疫病・災害・暗殺など）の語と因果の接続（〜ため・〜ので・〜により など）を含まないもの。' +
   '定型文の一覧は指定の歴史（CLAIM_TEMPLATE_SOURCE）から集めたもので、そこに現れなかった生成側の文は照合できない段に分かれる。意味の対応の判定は人の読みによるもので、文の意味を独立に証明したものではなく、段の間の因果も保証しない。' +
   '段の間の因果のつながり（段の頭の「→」）は照合しないので、照合した段は個別の記録として並べる。照合できない段は 0 件に含めず、理由つきで別に示す。';
+
+/**
+ * 閾値との比較の主張（ループ 12 の P1-1）: 段の閾値の数量（role = threshold）ごとに、その計算値が条件を満たさなかった（met = false）ものでなく、
+ * 値と閾値の大小が比較の式（test の先頭の ≥ > ≤ < =）と合うか。比較の式がない・読めないものは照合できない
+ */
+export function thresholdClaims(c: Pick<Claim, 'quantities'>, byId: Map<string, Fact>): { checked: number; problems: string[]; unreadable: number } {
+  const out = { checked: 0, problems: [] as string[], unreadable: 0 };
+  for (const x of (c.quantities ?? []).filter((y) => y.role === 'threshold')) {
+    const f = byId.get(x.factId);
+    const m = (f?.test ?? '').match(/^\s*(≥|>|≤|<|=)\s*(-?\d+(?:\.\d+)?)?/);
+    if (!f || !m || f.threshold === undefined && m[2] === undefined || !Number.isFinite(f.value) && f.infinite === undefined) { out.unreadable++; continue; }
+    const th = f.threshold ?? Number(m[2]);
+    const v = f.infinite ? f.infinite * Infinity : f.value;
+    const ok = m[1] === '≥' ? v >= th : m[1] === '>' ? v > th : m[1] === '≤' ? v <= th : m[1] === '<' ? v < th : v === th;
+    out.checked++;
+    if (f.met === false) out.problems.push(`閾値 ${x.display} の計算値 ${f.label} は条件を満たしていない（met = false）のに、文は基準を満たしたと書く`);
+    else if (!ok) out.problems.push(`閾値 ${x.display} の計算値 ${f.label} の値 ${v} が、比較の式（${f.test}）を満たさない`);
+  }
+  return out;
+}
+
+/** 定型文の主張の検査が段で働いたかを判定するのに使う、段の照合の結果（verifyEventRecord が作る） */
+export interface StepCheckState {
+  quantities: number;
+  threshold: { checked: number; problems: string[]; unreadable: number };
+  slots: number;
+  slotsGrounded: boolean;
+  polityNamed: number;
+  polityOk: boolean;
+  region: boolean;
+  role: boolean;
+  branch: boolean;
+  decision: boolean;
+}
+/**
+ * 定型文の主張ごとの検査（claimTemplateSupport.ts の claims）が、この段で実際に働いたか（ループ 12 の P1-1）。
+ * 働かなかった主張を返す（verifyEventRecord はその段を歴史の枠に入れない）
+ */
+export function templateClaimChecks(claims: readonly TemplateClaim[], c: Pick<Claim, 'deps'>, byId: Map<string, Fact>, st: StepCheckState, namedIds: ReadonlySet<number>, nameOf: (p: number) => string): { claim: TemplateClaim; why: string }[] {
+  const deps = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f);
+  const failed: { claim: TemplateClaim; why: string }[] = [];
+  const namedNames = new Set([...namedIds].map(nameOf));
+  for (const cl of claims) {
+    const spec: CheckSpec = cl.check;
+    let ok = false, why = '';
+    if (spec.startsWith('met:')) {
+      const pats = spec.slice(4).split('|');
+      ok = deps.some((f) => pats.some((pt) => f.label.includes(pt)) && f.met === true);
+      why = `ラベルに「${pats.join('」か「')}」を含み条件を満たした計算値が段の依存にない`;
+    } else if (spec.startsWith('value:')) {
+      const [pt, v] = spec.slice(6).split('=');
+      ok = deps.some((f) => f.label.includes(pt) && f.value === Number(v));
+      why = `ラベルに「${pt}」を含み値が ${v} の計算値が段の依存にない`;
+    } else if (spec.startsWith('members:')) {
+      const pt = spec.slice(8);
+      const f = deps.find((y) => y.label.includes(pt));
+      const ms = (f?.members ?? []).filter((m) => m.startsWith('polity:')).map((m) => Number(m.slice(7)));
+      ok = !!f && ms.length > 0 && ms.every((p) => namedIds.has(p) || namedNames.has(nameOf(p)));
+      why = `「${pt}」の計算値の一覧の国が、文にすべて書かれていない`;
+    } else {
+      switch (spec as string) {
+        case 'quantity': ok = st.quantities > 0; why = '数量の根拠がない'; break;
+        case 'threshold': ok = st.threshold.checked > 0 && !st.threshold.unreadable && !st.threshold.problems.length; why = st.threshold.problems.join(' / ') || '閾値の数量の比較の式を読めない・閾値の数量がない'; break;
+        case 'slot': ok = st.slots > 0 && st.slotsGrounded; why = '差し込み値がないか、同定の計算値とは別の計算の入力・結果と照合できなかった'; break;
+        case 'polity': ok = st.polityNamed > 0 && st.polityOk; why = '文の国名が、段の依存する計算値の対象にない'; break;
+        case 'region': ok = st.region; why = '州の呼び名を州 ID で依存の州の対象と照合できなかった'; break;
+        case 'role': ok = st.role; why = '役割の向きを照合できなかった'; break;
+        case 'branch': ok = st.branch; why = '分岐の結果をすべて照合できなかった'; break;
+        case 'decision': ok = st.decision; why = '出来事に選択の記録（decision）がない'; break;
+        case 'definition': ok = true; break;
+        default: why = `知らない検査 ${spec}`;
+      }
+    }
+    if (!ok) failed.push({ claim: cl, why });
+  }
+  return failed;
+}
+const checkLabel = (spec: CheckSpec) => CHECK_NAME[(spec.includes(':') ? spec.slice(0, spec.indexOf(':')) : spec) as keyof typeof CHECK_NAME] ?? spec;
 
 /** 計算済みの歴史として表示する記録（照合した段だけ。照合できなかった段・モデル・解釈は別の欄） */
 export interface VerifiedEventRecord {
@@ -1241,7 +1498,31 @@ export function verifyEventRecord(h: History, index: number, nameOf: (polity: nu
     else if (!tm.support) reasons.push('定型文の意味の対応（文のどの主張をどの計算値が支えるか）が未判定');
     else if (tm.support.verdict === 'unchecked') reasons.push(`定型文の関係を照合する検査がない: ${tm.support.note}`);
     // 差し込み値（宗教・民族・資源・教義・政体・成立理由・動機・地形）を ID・根拠の計算値・主体・時点・構造化記録と照合する
-    reasons.push(...auditSlots(h, e, c, byId, nameOf).problems);
+    // ループ 12 の P1-1: 同定の計算値とは別の、計算の入力・結果（地図・年ごとの記録・一覧・計算に使った条件）とも照合し、照合できなければ外す
+    const sa = auditSlots(h, e, c, byId, nameOf);
+    reasons.push(...sa.problems);
+    for (const u of sa.unverifiable) reasons.push(`差し込み値を元の計算状態と照合できない: ${u}`);
+    // ループ 12 の P1-1: 定型文の主張ごとの検査が、この段で実際に働いたか（働かなかった主張がある段は歴史の枠に入れない）
+    if (tm.known && tm.support?.verdict === 'record') {
+      if (!tm.support.claims?.length) reasons.push('定型文の主張ごとの検査が書かれていない（claimTemplateSupport.ts）');
+      else {
+        const namedAll = namedPolities(c.text, all, nameOf, mask);
+        const polityOk = namedAll.every((p) => h.polities.some((q) => nameOf(q.id) === nameOf(p) && stepRefs.has(`polity:${q.id}`)));
+        const st: StepCheckState = {
+          quantities: (c.quantities ?? []).length,
+          threshold: thresholdClaims(c, byId),
+          slots: (c.slots ?? []).length,
+          slotsGrounded: !sa.problems.length && !sa.unverifiable.length && sa.grounds.every((g) => g.by.length > 0),
+          polityNamed: namedAll.length,
+          polityOk,
+          region: rc.checked && !rc.problems.length && !rc.unbound,
+          role: rd.checked > 0 && !rd.problems.length,
+          branch: !!br && br.checked && !unvSteps.has(k) && !unvSteps.has(-1),
+          decision: !!e.decision,
+        };
+        for (const x of templateClaimChecks(tm.support.claims, c, byId, st, new Set(namedAll), nameOf)) reasons.push(`定型文の主張「${x.claim.claim}」を照合する検査（${checkLabel(x.claim.check)}）がこの段で働かなかった: ${x.why}`);
+      }
+    }
     const unm = c.text.match(UNMODELED_RECORD_TERMS);
     if (unm) reasons.push(`計算していない種類の出来事・技術の語「${unm[0]}」がある`);
     const causal = c.text.replace(/^→\s*/, '').match(CAUSAL_TERMS);
@@ -1251,6 +1532,92 @@ export function verifyEventRecord(h: History, index: number, nameOf: (polity: nu
     if (tm.known && tm.support?.verdict === 'model') { out.interpretive.push({ text: c.text, nature: 'model' }); return; }
     if (reasons.length) out.unverified.push({ text: c.text, reason: [...new Set(reasons)].join(' / ') });
     else out.computed.push(c.text);
+  });
+  return out;
+}
+
+// ------------------------------------------------------------------ 新しい記録そのものの検証（ループ 12 の P2-4）
+/**
+ * ループ 11 で足した記録（出来事ごとの移転 moves・記録しない移転 expansions・段の差し込み値 slots・同定の計算値）と、ループ 12 の ident の中身を、
+ * 版比較で消して比べるのではなく、それ自体として検証する:
+ *  - 移転の再生: 年ごとに、前のターンの記録の所有から、そのターンのすべての移転（moves と expansions）を順番（seq）に当て、
+ *    各移転の from がその時点の所有と同じか、当て終えた所有がこの年の記録と州ごとに一致するか。順番の重複・同じ国への移転も数える
+ *  - 同定の計算値: 名前の ID がちょうど 1 件（成立理由は 0 件以上）・対象と時点があり出来事の年以前か。どの差し込み値からも使われない計算値は参考の件数（unused）
+ *  - 差し込み値: 元の計算状態への結び（groundSlot）の根拠の種類ごとの件数・照合できない件数・問題の件数
+ *  - ident: 資源・地形の ID の名前が、計算値のラベルの名前と同じか
+ */
+export interface NewRecordAudit {
+  moves: { turns: number; moves: number; fromMismatch: number; ownerMismatch: number; seqDuplicate: number; selfMoves: number; examples: string[] };
+  /**
+   * badShape = 形の問題（名前の ID が 1 件でない・対象や時点がない・出来事より後の時点）。
+   * unused = どの差し込み値からも使われない同定の計算値（分岐の文がその段を書かなかったもの。表示する主張を支えないので問題ではなく参考の件数。
+   * 例: 戦争目的の同定は勝って講和の段を書いたときだけ使う）
+   */
+  idFacts: { total: number; badShape: number; unused: number; examples: string[]; unusedExamples: string[] };
+  slots: { total: number; grounds: Record<string, number>; ungrounded: number; unverifiable: number; problems: number; examples: string[] };
+  ident: { total: number; labelMismatch: number; examples: string[] };
+}
+export function newRecordAudit(h: History): NewRecordAudit {
+  const out: NewRecordAudit = {
+    moves: { turns: 0, moves: 0, fromMismatch: 0, ownerMismatch: 0, seqDuplicate: 0, selfMoves: 0, examples: [] },
+    idFacts: { total: 0, badShape: 0, unused: 0, examples: [], unusedExamples: [] },
+    slots: { total: 0, grounds: {}, ungrounded: 0, unverifiable: 0, problems: 0, examples: [] },
+    ident: { total: 0, labelMismatch: 0, examples: [] },
+  };
+  const ex = (xs: string[], s: string) => { if (xs.length < 10) xs.push(s); };
+  // 移転の再生
+  if (h.expansions) {
+    const byYear = new Map<number, { p: number; from: number; to: number; seq: number }[]>();
+    for (const e of h.events) for (const m of e.moves ?? []) (byYear.get(e.year) ?? byYear.set(e.year, []).get(e.year)!).push(m);
+    for (const x of h.expansions) (byYear.get(x.year) ?? byYear.set(x.year, []).get(x.year)!).push(x);
+    const seqs = new Set<number>();
+    for (let k = 1; k < h.snapshots.length; k++) {
+      const prev = h.snapshots[k - 1], cur = h.snapshots[k];
+      const owner = Array.from(prev.owner);
+      const ms = [...(byYear.get(cur.year) ?? [])].sort((a, b) => a.seq - b.seq);
+      out.moves.turns++;
+      for (const m of ms) {
+        out.moves.moves++;
+        if (seqs.has(m.seq)) out.moves.seqDuplicate++;
+        seqs.add(m.seq);
+        if (m.from === m.to) out.moves.selfMoves++;
+        if (owner[m.p] !== m.from) { out.moves.fromMismatch++; ex(out.moves.examples, `${cur.year} 年 province:${m.p} の移転 polity:${m.from} → polity:${m.to}（順番 ${m.seq}）の前の所有が polity:${owner[m.p]}`); }
+        owner[m.p] = m.to;
+      }
+      for (let i = 0; i < owner.length; i++) if (owner[i] !== cur.owner[i]) { out.moves.ownerMismatch++; ex(out.moves.examples, `${cur.year} 年 province:${i}: 移転を当てた所有 polity:${owner[i]} ≠ 記録 polity:${cur.owner[i]}`); }
+    }
+  }
+  h.events.forEach((e) => {
+    const facts = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
+    const byId = new Map(facts.filter((f) => f.id).map((f) => [f.id!, f]));
+    const usedBySlot = new Set((e.claims ?? []).flatMap((c) => (c.slots ?? []).map((x) => x.factId)));
+    for (const f of facts) {
+      if (f.ident) {
+        out.ident.total++;
+        const [k, v] = [f.ident.slice(0, f.ident.indexOf(':')), f.ident.slice(f.ident.indexOf(':') + 1)];
+        const nm = k === 'resource' ? (RESOURCE_INFO as Record<string, { name: string } | undefined>)[v]?.name : k === 'border' ? BORDER_NAME[v] : undefined;
+        if (!nm || !f.label.includes(nm)) { out.ident.labelMismatch++; ex(out.ident.examples, `${e.year} ${e.title}: ${f.label} の ident ${f.ident}`); }
+      }
+      if (!(f.meaning ?? '').startsWith('同定: ')) continue;
+      out.idFacts.total++;
+      const isBasis = f.meaning === '同定: 政体の成立理由';
+      const bad = (!isBasis && (f.members ?? []).length !== 1) || !f.target || f.year === undefined || f.year > e.year;
+      if (bad) { out.idFacts.badShape++; ex(out.idFacts.examples, `${e.year} ${e.title}: ${f.label}（members ${(f.members ?? []).length}・対象 ${f.target}・時点 ${f.year}）`); }
+      // 同定の計算値は分岐ごとに作り、文がその分岐の段を書いたときだけ差し込み値から使う。使われないものは表示の主張を支えないので参考の件数にする（成立理由が 0 件の政体を除く）
+      if (f.id && !usedBySlot.has(f.id) && !(isBasis && !(f.members ?? []).length)) { out.idFacts.unused++; ex(out.idFacts.unusedExamples, `${e.year} ${e.title}: どの差し込み値からも使われない ${f.label}`); }
+    }
+    for (const c of e.claims ?? []) {
+      for (const x of c.slots ?? []) {
+        out.slots.total++;
+        const f = byId.get(x.factId);
+        if (!f) { out.slots.problems++; continue; }
+        const g = groundSlot(h, e, c, x, f, byId);
+        for (const b of g.grounds) out.slots.grounds[b] = (out.slots.grounds[b] ?? 0) + 1;
+        if (g.problems.length) { out.slots.problems++; ex(out.slots.examples, `${e.year} ${e.title}: ${g.problems[0]}`); }
+        else if (g.unverifiable.length) { out.slots.unverifiable++; ex(out.slots.examples, `${e.year} ${e.title}: 照合できない ${g.unverifiable[0]}`); }
+        else if (!g.grounds.length) { out.slots.ungrounded++; ex(out.slots.examples, `${e.year} ${e.title}: 元の計算状態に結べない ${x.ref}`); }
+      }
+    }
   });
   return out;
 }

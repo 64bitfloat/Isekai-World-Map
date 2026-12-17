@@ -10,13 +10,13 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, HISTORY_YEARS, snapshotAt, simulateHistory, type HistEvent, type History } from '../history';
-import { CONDITION_AUDIT_SCOPE_NOTE, VERIFIED_RECORD_SCOPE, conditionAudit, verifyEventRecord } from '../claimAudit';
+import { CONDITION_AUDIT_SCOPE_NOTE, SLOT_GROUND_NAME, VERIFIED_RECORD_SCOPE, conditionAudit, newRecordAudit, verifyEventRecord } from '../claimAudit';
 import { CONQUEST_MIN_PROVINCES, movedProvincesOf, personsOf, sameTurnMoves, verifiedFall, verifiedSecession, verifiedSplit, verifiedTransfer } from '../persons';
 import { capitalInfo, ruinsAt } from '../capitals';
 import { HistorySession } from '../historySession';
 import { AUDIT_POLICY } from '../decisionAudit';
 import { buildPhase1, newPhase1 } from '../continentSpec';
-import { GROUNDS_NOTE, IMPLEMENTATION_ALLOW, MEDIEVAL_SCAN_LIMITS, auditCoverage, formatMedievalAudit, implementationTechScan, medievalAudit } from '../medievalAudit';
+import { BIBLIO_CHECK, GROUNDS_NOTE, IMPLEMENTATION_ALLOW, MEDIEVAL_IMPLEMENTATION_SCOPE, MEDIEVAL_SCAN_LIMITS, auditCoverage, formatMedievalAudit, implementationTechScan, medievalAudit } from '../medievalAudit';
 import { buildGazetteer } from '../gazetteer';
 import * as templateModule from '../claimTemplates';
 
@@ -81,6 +81,13 @@ function inventory(label: string, h: History): string[] {
   });
   L.push(`計算済みの歴史の記録（verifyEventRecord）: 照合した計算値の段 ${comp}・モデルと解釈の段 ${interp}・照合できない計算値の段 ${unver}・題を出さない出来事 ${title}。` +
     (typeof templateSource === 'object' && templateSource ? ` 段の定型文の一覧（ループ 10）: ${Object.values(templates ?? {}).flat().length} 種、集めた歴史 ${(templateSource as { histories: string[] }).histories.join('・')}。` : ''), `分岐の結果を照合できなかった出来事 ${brEvents}（結果 ${brResults} 件）・そのために歴史の枠から外した段 ${brSteps}。計算値の型だが定型文の意味の対応がモデル・解釈のため歴史の枠の外に置いた段 ${modelTpl}。歴史の枠に入れた段の差し込み値（ID で照合済み）${slots}。`, ...Object.entries(unverReasons).map(([k, v]) => `- 照合できない理由: ${k}（${v} 段）`), '', VERIFIED_RECORD_SCOPE, '');
+  // ループ 12 の P2-4: 新しい記録（移転・同定の計算値・差し込み値・ident）そのものの検証（版比較で消して比べるのとは別）
+  const na = newRecordAudit(h);
+  L.push(`新しい記録の検証（newRecordAudit）: 移転の再生 ${na.moves.turns} ターン・${na.moves.moves} 件（前の所有と合わない ${na.moves.fromMismatch}・当てた所有が記録と合わない州 ${na.moves.ownerMismatch}・順番の重複 ${na.moves.seqDuplicate}・同じ国への移転 ${na.moves.selfMoves}）。` +
+    `同定の計算値 ${na.idFacts.total}（形の問題 ${na.idFacts.badShape}・どの差し込み値からも使われない参考 ${na.idFacts.unused}）。` +
+    `差し込み値 ${na.slots.total}（元の計算状態と食い違う ${na.slots.problems}・照合できない ${na.slots.unverifiable}・結べない ${na.slots.ungrounded}）。ident ${na.ident.total}（ラベルと合わない ${na.ident.labelMismatch}）。`, '',
+    '| 差し込み値を照合した元の計算状態 | 件数 |', '|---|---|', ...Object.entries(na.slots.grounds).map(([k, v]) => `| ${SLOT_GROUND_NAME[k as keyof typeof SLOT_GROUND_NAME] ?? k} | ${v} |`), '',
+    ...[...na.moves.examples, ...na.idFacts.examples, ...na.slots.examples, ...na.ident.examples].map((x) => `- 例: ${cell(x)}`), '');
   // 人物
   const ps = personsOf(h);
   const total: Record<string, number> = {}, skipped: Record<string, number> = {}, reasons: Record<string, number> = {};
@@ -148,7 +155,7 @@ describe.skipIf(!RUN)('ループ 8・9 の監査の実出力', () => {
     const allowedBy: Record<string, number> = {};
     for (const x of scan.allowed) bump(allowedBy, `${x.term} — ${x.reason}`);
     L.push('許可した文脈（件数）:', ...Object.entries(allowedBy).map(([k, v]) => `- ${k}: ${v}`), '', '許可の規則:', ...IMPLEMENTATION_ALLOW.map((a) => `- ${a.reason}（語: \`${a.re.source}\`${a.path ? `、対象: \`${a.path.source}\`` : ''}）`), '');
-    L.push('範囲: 語の一覧による探索で、技術・制度・数式が地球の知見と中世上限に適合することの証明ではない。仮定の係数の実証的な根拠は一覧の「調整用の仮定」に書いたとおりない。', '', MEDIEVAL_SCAN_LIMITS);
+    L.push('範囲: 語の一覧による探索で、技術・制度・数式が地球の知見と中世上限に適合することの証明ではない。仮定の係数の実証的な根拠は一覧の「調整用の仮定」に書いたとおりない。', '', MEDIEVAL_SCAN_LIMITS, '', MEDIEVAL_IMPLEMENTATION_SCOPE, '', `書誌の照合（${BIBLIO_CHECK.date}）: ${BIBLIO_CHECK.status === 'unverified' ? '照合できた文献 0 件' : `照合した文献 ${BIBLIO_CHECK.verified.length} 件`}。${BIBLIO_CHECK.reason}`);
     writeFileSync(new URL(`loop-${TAG}-medieval.md`, OUT), L.join('\n') + '\n');
     expect(scan.hits).toEqual([]);
   }, 1_800_000);

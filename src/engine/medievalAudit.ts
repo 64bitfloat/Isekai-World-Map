@@ -247,6 +247,58 @@ export const SPECIALTY_SOURCES: Record<string, { source: string; supports: strin
   porcelain: { source: 'R. Kerr & N. Wood, Science and Civilisation in China, Vol. 5 Part XII: Ceramic Technology (2004)', supports: '白い粘土（カオリン）と高温の窯による磁器の技術（伝わる速さは含まない）' },
 };
 /**
+ * 複合定義の主張ごとの支持（ループ 12 の P1-3）: 名前に 2 つ以上の産物・利用を並べた定義（「牡蠣と海藻」など）は、
+ * 定義全体に 1 つの文献を付けると、文献が扱わない側の主張まで支持されたように見える。主張ごとに、支持するとした文献の範囲か
+ * 「所在なし」（source = null）を書く。範囲の対応づけは手書きで、文献の該当箇所との照合はしていない（書誌も未照合。BIBLIO_CHECK）
+ */
+export const COMPOSITE_SPECIALTY_CLAIMS: readonly { id: string; claims: readonly { claim: string; source: string | null; supports: string }[] }[] = [
+  { id: 'oyster', claims: [
+    { claim: '牡蠣', source: 'M. Kurlansky, The Big Oyster: History on the Half Shell (2006)', supports: '河口・浅い湾の牡蠣床と、その利用' },
+    { claim: '海藻', source: null, supports: '' },
+  ] },
+  { id: 'sulfur', claims: [
+    { claim: '硫黄', source: 'H. Sigurdsson (ed.), Encyclopedia of Volcanoes (2000)', supports: '火山の噴気孔での硫黄の昇華' },
+    { claim: '黒曜石', source: 'H. Sigurdsson (ed.), Encyclopedia of Volcanoes (2000)', supports: '溶岩の急冷による黒曜石の成因' },
+  ] },
+  { id: 'grape', claims: [
+    { claim: 'ブドウ（栽培の気候）', source: 'FAO, ECOCROP database（作物ごとの気温・降水・土壌の生育範囲）', supports: '作物の生育に適した気温・降水・土壌の定性的な範囲' },
+    { claim: 'ワイン（醸造・利用）', source: null, supports: '' },
+  ] },
+  { id: 'olive', claims: [
+    { claim: 'オリーブ（栽培の気候）', source: 'FAO, ECOCROP database（作物ごとの気温・降水・土壌の生育範囲）', supports: '作物の生育に適した気温・降水・土壌の定性的な範囲' },
+    { claim: '油（搾油・利用）', source: null, supports: '' },
+  ] },
+  { id: 'flax', claims: [
+    { claim: '亜麻（栽培の気候）', source: 'FAO, ECOCROP database（作物ごとの気温・降水・土壌の生育範囲）', supports: '作物の生育に適した気温・降水・土壌の定性的な範囲' },
+    { claim: '亜麻布（製織）', source: null, supports: '' },
+  ] },
+  { id: 'sugarcane', claims: [
+    { claim: 'サトウキビ（栽培の気候）', source: 'FAO, ECOCROP database（作物ごとの気温・降水・土壌の生育範囲）', supports: '作物の生育に適した気温・降水・土壌の定性的な範囲' },
+    { claim: '砂糖（製糖）', source: null, supports: '' },
+  ] },
+  { id: 'cheese', claims: [
+    { claim: 'チーズ', source: 'P. S. Kindstedt, Cheese and Culture (2012)', supports: '冷涼湿潤な牧草地の酪農と、乳の保存としてのチーズ' },
+    { claim: 'バター', source: null, supports: '' },
+  ] },
+  { id: 'honey', claims: [
+    { claim: '蜂蜜', source: 'E. Crane, The World History of Beekeeping and Honey Hunting (1999)', supports: '温帯の森・野での蜂蜜の採取' },
+    { claim: '蜜蝋', source: 'E. Crane, The World History of Beekeeping and Honey Hunting (1999)', supports: '蜜蝋の採取' },
+  ] },
+  { id: 'ironware', claims: [
+    { claim: '鉄器（製鉄・鍛冶）', source: 'V. F. Buchwald, Iron and Steel in Ancient Times (2005)', supports: '鉄鉱石と木炭による製鉄・鍛冶' },
+    { claim: '刀剣（武具の産地）', source: null, supports: '' },
+  ] },
+];
+/**
+ * 中世上限の、語句の探索とは別の確認範囲（ループ 12 の P1-3）。語句の探索（excludedTechScan・implementationTechScan）が 0 件でも、
+ * 実装・表示の全体が中世以内であることの証明ではないので、何を確かめ、何を確かめていないかを書く
+ */
+export const MEDIEVAL_IMPLEMENTATION_SCOPE =
+  '中世上限の確認範囲（語句の探索とは別）: (実装) 監査表は、特産・政体・選択肢・動機の登録元（auditRegistries）をすべて行にし（auditCoverage で登録元との漏れを照合）、ほかに手で加えた行（技術の時代・魔石など）とあわせて解禁の年・前提・計算上の効果・最大値を一覧にする。登録元のない計算（戦争の兵力・人口の式など）は監査表の行に含まれず、語句の探索だけが対象。' +
+  '解禁の年は、鉄器・磁器・絹など中世以前の地球の技術に対応づけたもの（対応づけは手書き）。歴史の計算の出来事の種類は年代記の種類（建国・戦争・服属・内戦・独立・中央崩壊・滅亡・農耕・民族・宗教・改宗・飢饉・枯渇・衰退）に限り、それ以外の種類の出来事は計算していない（題と段の検査で UNMODELED_RECORD_TERMS を外す）。' +
+  '(表示) 年代記の題・段・計算値のラベル、人物、地名、首都、遺跡の文を監査で生成して語を探す。AI の物語・返答は禁止語の検査（ai/common.ts）で別に扱い、創作の欄として表示する。' +
+  '確認していないもの: 画面の部品が実行時に組み立てる文の全件、語を使わずに近代的な制度・技術を表す文（言い換え）、選択ありの歴史の全分岐、指定のシード以外の世界。登録元にない効果（係数の組み合わせが結果として近代的な規模の国家・人口を生む）は、分布の統計（distributionStats）で国の数・規模を見るだけで、中世の水準との定量的な照合はしていない。';
+/**
  * 書誌の照合の状態（ループ 11 の P1-3）。EARTH_SOURCES・SPECIALTY_SOURCES の文献の著者・年・題名を、書誌データベース・出版社の頁で照合したか。
  * 照合できた文献は verified に入れる。今回（2026-12-17）は、実行環境から Web の頁の取得が許可されず（取得の権限で拒否）、照合できた文献はない。
  * 書誌はいずれも記憶に基づく記載で、著者・年・題名の正確さと、本文の該当箇所は確かめていない
@@ -254,7 +306,7 @@ export const SPECIALTY_SOURCES: Record<string, { source: string; supports: strin
 export const BIBLIO_CHECK: { status: 'unverified' | 'partial' | 'verified'; verified: readonly string[]; reason: string; date: string } = {
   status: 'unverified',
   verified: [],
-  reason: '実行環境から書誌データベース・出版社の頁の取得が許可されず（Web の取得の権限で拒否）、著者・年・題名を照合できなかった。記載は記憶に基づく',
+  reason: '実行環境から書誌データベース・出版社の頁の取得が許可されず（ループ 11: Web の取得の権限で拒否。ループ 12: Web 検索の権限が与えられず、Web 取得の代理（34 件を Open Library・Crossref で引く指示）も取得の権限で拒否）、著者・年・題名を照合できなかった。記載は記憶に基づく。本文の該当箇所も照合していない',
   date: '2026-12-17',
 };
 const SUPPORTS = '地球由来の知見の欄に書いた定性的な傾向・類型（式の形・係数・閾値は含まない）';
@@ -271,8 +323,11 @@ export function groundsOf(r: AuditRow): Grounds {
     const earth = '地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの';
     const assumption = '適性の区間・係数（台形関数の境界値）と伝播の速さ・解禁の年は調整用の仮定';
     const src = d ? SPECIALTY_SOURCES[d.id] : null;
+    // ループ 12 の P1-3: 複合定義（牡蠣と海藻など）は、主張ごとに支持する文献の範囲を分けて書く（支持のない主張は「所在なし」）
+    const comp = d ? COMPOSITE_SPECIALTY_CLAIMS.find((x) => x.id === d.id) : undefined;
+    const supports = src && comp ? `${src.supports}。主張ごとの支持: ${comp.claims.map((x) => `${x.claim} → ${x.source === null ? '所在なし（支持する文献を示していない）' : `${x.source === src.source ? '同上の文献' : x.source}が支持するとした範囲「${x.supports}」`}`).join('／')}` : src?.supports ?? '';
     return src
-      ? { earth, assumption, source: src.source, check: 'cited', supports: src.supports }
+      ? { earth, assumption, source: src.source, check: 'cited', supports }
       : { earth, assumption, source: '所在なし（この定義の文献の所在を示していない）', check: 'none', supports: '—（所在なし。地球由来とした条件は要約に書いた一般的な知見で、文献で裏づけていない）' };
   }
   if (r.source?.startsWith('polity:')) {
@@ -366,7 +421,7 @@ export function formatMedievalAudit(rows = medievalAudit()): string {
 export function formatAuditScope(rows = medievalAudit(), h?: History): string {
   const cov = auditCoverage(rows).map((c) => `${c.registry} ${c.total - c.missing.length}/${c.total}${c.missing.length ? `（未掲載: ${c.missing.join('・')}）` : ''}`).join('、');
   const scan = excludedTechScan(h);
-  return `監査の範囲: 登録元との照合 ${cov}。含まないものは一覧上の宣言で、探索した対象は ${scan.searched.join('・')}（見つかった語 ${scan.hits.length} 件）に限る。実装全体に該当する機能がないことの証明ではない。${MEDIEVAL_SCAN_LIMITS}${GROUNDS_NOTE}`;
+  return `監査の範囲: 登録元との照合 ${cov}。含まないものは一覧上の宣言で、探索した対象は ${scan.searched.join('・')}（見つかった語 ${scan.hits.length} 件）に限る。実装全体に該当する機能がないことの証明ではない。${MEDIEVAL_SCAN_LIMITS}${MEDIEVAL_IMPLEMENTATION_SCOPE}${GROUNDS_NOTE}`;
 }
 
 /**

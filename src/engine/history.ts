@@ -171,6 +171,11 @@ export interface Fact {
   meaning?: string;
   /** 比較の閾値の数値（文に閾値を書くときは、test の文字列ではなくこの値から作る） */
   threshold?: number;
+  /**
+   * この計算値が何についての値か（ループ 12 の P1-1）: 資源の鉱床の条件なら `resource:<資源>`、国境の障壁なら `border:<地形>`。
+   * 文の差し込み値（同定の計算値）が、計算に実際に使った条件の対象と同じかを監査が照合する（同定の計算値どうしの自己一致にしない）
+   */
+  ident?: string;
   /** 条件は満たしたが、この出来事の文が使わなかった分岐の参考値（条件の根拠の棚卸しの対象外。文はこの条件を主張しない） */
   branchUnused?: true;
 }
@@ -183,7 +188,7 @@ export function fact(label: string, value: number, test?: string, met?: boolean,
 }
 /** 計算値に、個別の対象（target）・導出の式（formula）・対象の一覧（members）を付ける。
  *  record は target を持つ計算値の対象を上書きしない（攻撃側・防衛側・争う州を区別する） */
-export function withMeta(f: Fact, meta: Pick<Fact, 'target' | 'formula' | 'members' | 'meaning' | 'threshold' | 'year' | 'branchUnused'>): Fact {
+export function withMeta(f: Fact, meta: Pick<Fact, 'target' | 'formula' | 'members' | 'meaning' | 'threshold' | 'year' | 'branchUnused' | 'ident'>): Fact {
   return { ...f, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined)) };
 }
 /**
@@ -829,8 +834,9 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 14（ループ 9）: 出来事に安定 ID（id）と、講和の後の併合から同じ年の戦争への結び（transferOf）を記録した（年代記の記録だけ変更。州の所有・人口などの歴史の結果は版 13 と同じ）
  * 15（ループ 11）: 段の差し込み値（claim.slots）と同定の計算値（meaning が「同定: 」の facts）、出来事ごとの州の移転（moves）を記録し、
  *   因果・規則を含む段の文を分けた（征服の勢い・勝利の後の服属・凶作・魔石の充足率の段）。年代記の記録だけ変更。乱数の使い方・州の所有・人口などの歴史の結果は版 14 と同じ
+ * 16（ループ 12）: 資源の鉱床の条件と国境の障壁の計算値に、計算した資源・地形の ID（ident）を記録した。年代記の記録だけ変更。乱数の使い方・州の所有・人口などの歴史の結果は版 15 と同じ
  */
-export const HISTORY_ENGINE_VERSION = 15;
+export const HISTORY_ENGINE_VERSION = 16;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -2589,8 +2595,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               break;
             }
             const w = r === 'iron' || r === 'tin' ? 0.5 : 0.3;
-            const fNoRes = onA(fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true, '州'));
-            const fHasRes = onT(fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true));
+            // ループ 12 の P1-1: 鉱床の条件の計算値に、計算した資源の ID（ident）を付ける（差し込み値の資源と照合する）
+            const fNoRes = withMeta(fact(`領内の${RESOURCE_INFO[r].name}鉱床の州数`, 0, '= 0', true, '州'), { target: polityRef(a), ident: `resource:${r}` });
+            const fHasRes = withMeta(fact(`相手の州の${RESOURCE_INFO[r].name}鉱床`, 1, '= 1', true), { target: provinceRef(t), ident: `resource:${r}` });
             const fEra = onA(fact('年', year, r === 'iron' ? `≥ ${IRON_START}（鉄器時代）` : r === 'tin' || r === 'copper' ? `< ${BRONZE_END}（青銅器時代）` : undefined, true));
             const fResKind = idFact('求める資源（自国の領内に鉱床がなく、相手の州にある資源）', `resource:${r}`, polityRef(a));
             motives.push({ kind: 'resource', weight: w, facts: [fNoRes, fHasRes, fEra, fResKind], chain: [
@@ -2942,7 +2949,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         defPower: withMeta(fact('兵力比の入力: 防衛側の兵力（国全体）', rIn.defPower), { target: B }),
         defDist: withMeta(fact('兵力比の入力: 防衛側の首都から争う州までの統治距離', rIn.defDist), { target: `${B},${T}` }),
         defReach: withMeta(fact('兵力比の入力: 防衛側の到達範囲', rIn.defReach), { target: B }),
-        barrier: withMeta(fact(`兵力比の入力: 国境の障壁（${barrierName}）`, rIn.barrier), { target: T }),
+        // ループ 12 の P1-1: 障壁の計算値に、境の地形の ID（ident）を付ける（差し込み値の地形と照合する）
+        barrier: withMeta(fact(`兵力比の入力: 国境の障壁（${barrierName}）`, rIn.barrier), { target: T, ident: `border:${best.kind}` }),
         fortress: withMeta(fact('兵力比の入力: 争う州の砦', rIn.fortress), { target: T }),
         defenseMult: withMeta(fact('政体による防衛の係数（防衛側）', rIn.defenseMult), { target: `${B},${T}`, formula: '1 + 係数 × 争う州の尚武か遊牧民との境の砦' }),
         atWar: withMeta(fact('兵力比の入力: 防衛側は別の戦争の最中', rIn.atWar), { target: B }),
@@ -2985,7 +2993,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ...motives[0].chain,
         // 副次の動機も計算した条件（動機の計算値）に結ぶ（ループ 6: 条件の根拠の棚卸し）
         ...motives.slice(1).map((m, k) => (m.facts.length ? cE(qt`（加えて: ${sl(MOTIVE_INFO[m.kind].name, `motive:${m.kind}`, A, fSubMotives[k])}。条件は動機の根拠の計算値）`, ...m.facts) : `（加えて: ${MOTIVE_INFO[m.kind].name}）`)),
-        cE(warRatioQ(polities[b].name, regionName(t), fWRatio, sl(barrierName, `border:${best.kind}`, T, fBorder), fAllies), ...ratioInputFacts),
+        // ループ 12 の P1-1: 「加勢はない」も加勢した国の計算値（0 か国）に結ぶ（段の依存に入れる）
+        cE(warRatioQ(polities[b].name, regionName(t), fWRatio, sl(barrierName, `border:${best.kind}`, T, fBorder), fAllies), ...ratioInputFacts, fAllies),
         mE(`→ ${WAR_RATIO_RULE}`),
         ...(milUseOf(a) > 0 || milUseOf(b) > 0 ? [cF(milStepQ(polities[a].name, polities[b].name, milA.rate, milB.rate), fMilUseA, fMilUseB), mF(`→ モデルの規則: 戦時は魔石の消費が ${WAR_MULT} 倍になり、備蓄を使う（仮置き）`)] : []),
         ...(rIn.crisis ? [cE(`機会: ${polities[b].name}は王位継承の危機にある（防衛力の係数はモデルの規則の段）`, fCrisis)] : []),
@@ -3182,7 +3191,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         // 判定の前提（6 州以上の国だけ判定する）。年代記の前提の段の依存にする
         const fStates = withMeta(fact('国の州数', mine.length, '≥ 6', mine.length >= 6, '州'), { target: OLD, threshold: 6 });
         const fReason = withMeta(fact(`独立の分岐（${reasons.map((r) => SECESSION_REASON_NAME[r]).join('・')}）`, reasons.length, '≥ 1', reasons.length > 0, '件'), { target: CORE });
-        const fMomSec = withMeta(fact('国の征服の勢い', momentum[id]), { target: OLD, threshold: 0.15 });
+        // ループ 12 の P1-1: 文の「反乱の条件 < 0.15」を比較の式（test）でも記録する（閾値との比較を照合できるように。met は付けない = 判定の条件の計算値は別）
+        const fMomSec = withMeta(fact('国の征服の勢い', momentum[id], '< 0.15'), { target: OLD, threshold: 0.15 });
         // 核の州が通った分岐の距離の閾値（到達範囲の丸める前の値 × 倍率）。距離の段の文はこの値から作る
         const fThr = basis.threshold === null ? null : secessionThresholdFact(basis, OLD);
         const coreFacts = [

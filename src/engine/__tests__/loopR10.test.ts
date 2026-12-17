@@ -52,7 +52,7 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
         const c = x.claims!.find((y) => y.text === t)!;
         expect(templateMatch(h, x, c).known, t).toBe(true);
       }
-      miss += r.unverified.filter((u) => u.reason.includes('定型文')).length;
+      miss += r.unverified.filter((u) => u.reason.split(' / ').some((x) => x.includes('定型文') && !x.startsWith('定型文の主張「'))).length; // ループ 12: 主張ごとの検査が働かなかった理由（差し込み値の照合不能などの帰結）は定型文の不一致ではない
     });
     expect(comp).toBeGreaterThan(9000);
     // 一覧を集めた歴史（isekai を含む）では、定型文に一致しない計算値の段はない
@@ -75,7 +75,7 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
     hz.events.forEach((_, k) => {
       const r = verifyEventRecord(hz, k);
       comp += r.computed.length;
-      miss += r.unverified.filter((u) => u.reason.includes('定型文')).length;
+      miss += r.unverified.filter((u) => u.reason.split(' / ').some((x) => x.includes('定型文') && !x.startsWith('定型文の主張「'))).length; // ループ 12: 主張ごとの検査が働かなかった理由（差し込み値の照合不能などの帰結）は定型文の不一致ではない
     });
     expect(comp).toBeGreaterThan(9000);
     expect(miss).toBe(0);
@@ -317,7 +317,7 @@ describe('R10 P1-3 特産ごとの知見の所在・参照先が支持する範�
       if (d.basis === 'mana') { expect(g.check, d.id).toBe('fictional'); continue; }
       expect(d.id in SPECIALTY_SOURCES, d.id).toBe(true);
       const src = SPECIALTY_SOURCES[d.id];
-      if (src) { expect(g.check).toBe('cited'); expect(g.source).toBe(src.source); expect(g.supports).toBe(src.supports); }
+      if (src) { expect(g.check).toBe('cited'); expect(g.source).toBe(src.source); expect(g.supports.startsWith(src.supports)).toBe(true); } // ループ 12: 複合定義は主張ごとの支持を後ろに足す
       else { expect(g.check).toBe('none'); expect(g.source).toContain('所在なし'); }
       // 参照先が支持するとした範囲と、調整用の仮定（式・係数）は別の欄
       expect(g.assumption).toMatch(/仮定/);

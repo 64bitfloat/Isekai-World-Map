@@ -193,8 +193,11 @@ describe('R8 P1-2 計算済みの歴史: 段と題を fact・対象・時点に�
     });
     // ループ 10 の P1-2: 関係する国に同じ名前の別の国がある段（例「X が X に加勢」）は、役割の向きを ID で照合できないので照合できない段に分ける（名前の一致では通さない）
     const sameName = bad.filter((x) => x.includes('同じ名前の別の国'));
-    expect(bad.filter((x) => !sameName.includes(x))).toEqual([]);
+    // ループ 12 の P1-1: 差し込み値を元の計算状態（年ごとの記録の首都など）と照合できない段は、自己一致で通さず照合できない段に分ける（食い違いではなく照合不能）
+    const ungrounded = bad.filter((x) => !sameName.includes(x) && x.slice(x.indexOf(': ') + 2).split(' / ').every((p) => p.startsWith('差し込み値を元の計算状態と照合できない') || p.startsWith('定型文の主張「')));
+    expect(bad.filter((x) => !sameName.includes(x) && !ungrounded.includes(x))).toEqual([]);
     expect(sameName.length).toBeLessThanOrEqual(5);
+    expect(ungrounded.length).toBeLessThanOrEqual(10);
     expect(computed).toBeGreaterThan(1000);
     expect(interp).toBeGreaterThan(1000);
   });
