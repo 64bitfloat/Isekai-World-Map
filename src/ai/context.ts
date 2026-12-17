@@ -15,6 +15,7 @@ import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
 import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
 import { NATURE_LABEL, type ClaimNature, type ClaimSubject } from '../engine/claims';
+import { verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
 
 export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '国の特色' | '因果';
 
@@ -158,14 +159,11 @@ export interface Evidence {
    */
   event?: EventRecord;
 }
-/** 年代記の出来事の構造化した記録（AI の文を含まない） */
-export interface EventRecord {
-  index: number;
-  year: number;
-  title: string;
-  /** 計算値の段の文（生成時に型を決めたもの。解釈・モデルの段は含まない） */
-  computed: string[];
-}
+/**
+ * 年代記の出来事の構造化した記録（AI の文を含まない）。ループ 8 の P1-2 から、計算値の段は照合したものだけを computed に入れ、
+ * 照合できなかった段（unverified）とモデル・解釈の段（interpretive）を分け、題を照合できなければ titleProblem に理由を持つ
+ */
+export type EventRecord = VerifiedEventRecord;
 /** 根拠の数量（生成時に設定したものがなければ、値の文字列から単位つきで取り出し、役割は「未確認」にする） */
 export const quantitiesOf = (e: Evidence): Quantity[] => e.quantities ?? parseQuantities(e.value, e.label, 'unverified');
 
@@ -261,11 +259,12 @@ export function buildPointContext(world: World, history: History | null, gx: num
       ...(opts.quantities ? { quantities: opts.quantities } : {}),
       ...(opts.event ? { event: opts.event } : {}),
     });
-  /** 出来事の構造化した記録（計算値の段の文だけ。型のない古い保存は段を含めない） */
+  /** 出来事の構造化した記録（計算値の段は fact・対象・時点に照合したものだけ。ループ 8 の P1-2） */
+  const records = new Map<number, EventRecord>();
   const recordOf = (k: number): EventRecord => {
-    const x = history!.events[k];
-    const typed = x.claims && x.claims.length === x.chain.length ? x.claims : [];
-    return { index: k, year: x.year, title: x.title, computed: typed.filter((c) => c.nature === 'computed').map((c) => c.text) };
+    let r = records.get(k);
+    if (!r) { r = verifyEventRecord(history!, k); records.set(k, r); }
+    return r;
   };
   const e = world.elevation[i];
   const ocean = e < 0;

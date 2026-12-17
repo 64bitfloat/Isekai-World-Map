@@ -262,7 +262,8 @@ describe('R6 P0-5 物語: 検査した範囲を正確に示し、出来事・因
     expect(a.unverified).toMatch(/出来事・因果・目的・人物・所属が、引用した根拠のとおりかは検査していない/);
     expect(a.sources[0]).toContain(ev.label);
     expect(NARRATIVE_SCOPE_NOTE).toMatch(/同じ年の別の出来事を語っても/);
-    expect(NARRATIVE_SCOPE_NOTE).toMatch(/返答（reply）の文は検査の対象外/);
+    // ループ 8 の P1-2: 返答は検査の対象外のまま、未検証・創作扱いの枠で表示し、計算していない出来事の語を警告する
+    expect(NARRATIVE_SCOPE_NOTE).toMatch(/返答（reply）の文は根拠の照合をしないので「未検証・創作扱い」/);
   });
 
   it('根拠のない語り（story）も、出来事・因果は未検証と明示する', () => {

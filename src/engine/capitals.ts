@@ -55,6 +55,14 @@ export interface CapitalInfo {
   ruin: Ruin | null;
 }
 
+/**
+ * 「滅亡の後に首都になった」を確かめた前の根拠（ループ 8 の P1-4）。成立と前の首都の記録を別々の根拠として持つ:
+ *  - founded: その国の成立が滅亡より後（根拠 = 国の成立年）
+ *  - none: 前の記録（year）でその国の首都の記録がない（国が記録にない・首都 −1。「首都は別の州」とは書かない）
+ *  - other: 前の記録（year）でその国の首都は別の州（province）
+ */
+export type RuinPrior = { kind: 'founded'; year: number } | { kind: 'none'; year: number } | { kind: 'other'; year: number; province: number };
+
 export interface Ruin {
   /** 滅亡前に最後に記録された首都の州（記録から取れなければ -1 = 不明）。滅亡の時点の首都とは限らない */
   province: number;
@@ -69,7 +77,7 @@ export interface Ruin {
    * after = 前の記録（滅亡より後の記録でその国の首都が別の州・その国の成立が滅亡より後）から、滅亡より後に首都になったと確かめられた。
    * false なら、滅亡より前から別の国の首都だった可能性を記録から除外できない（「後に首都になった」とは書かない）
    */
-  reused: { polity: number; year: number; after: boolean; since: number | null }[];
+  reused: { polity: number; year: number; after: boolean; since: number | null; prior: RuinPrior | null }[];
   reasons: Claim[];
 }
 
@@ -171,15 +179,17 @@ export function ruinsAt(h: History, year: number): Ruin[] {
         // 滅亡より後に首都になったかの確認: その国の成立が滅亡より後か、滅亡以降・この記録より前の記録で首都が別の州（または国がない）
         const q = h.polities[id];
         let since: number | null = null;
-        if (q && q.founded > p.fell) since = q.founded;
+        let prior: RuinPrior | null = null;
+        if (q && q.founded > p.fell) { since = q.founded; prior = { kind: 'founded', year: q.founded }; }
         else {
           for (let r = y - HISTORY_STEP; r >= p.fell; r -= HISTORY_STEP) {
             const sr = snapshotAt(h, r);
             if (sr.year !== r) break;
-            if (id >= sr.capital.length || sr.capital[id] !== cap) { since = r; break; }
+            if (id >= sr.capital.length || sr.capital[id] < 0) { since = r; prior = { kind: 'none', year: r }; break; }
+            if (sr.capital[id] !== cap) { since = r; prior = { kind: 'other', year: r, province: sr.capital[id] }; break; }
           }
         }
-        reused.push({ polity: id, year: y, after: since !== null, since });
+        reused.push({ polity: id, year: y, after: since !== null, since, prior });
       }
     }
     const nm = provinceName(h, cap);
@@ -189,10 +199,9 @@ export function ruinsAt(h: History, year: number): Ruin[] {
       claim('model', 'earth', `記録は 10 年ごと: ${seen} 年の記録から ${p.fell} 年の滅亡までの間に首都が移ったかは記録していないので、滅亡の時点の首都（最後の首都）とは断定しない`),
       claim('model', 'earth', 'モデル: 滅んだ国の、滅亡前に最後に記録された首都の州を遺跡の州とする（城壁・建物が残ったか、どこにあったかは計算していない）'),
       claim('model', 'earth', `地名は最初に住んだ民族の言葉のまま残る（基層地名）: ${nm.etymology}`),
-      ...reused.map((r) => claim('computed', 'earth', r.after
-        ? `${r.year} 年の記録で、同じ州（州 #${cap}）が${h.polities[r.polity].name}の首都。${h.polities[r.polity].founded > p.fell! ? `この国の成立（${h.polities[r.polity].founded} 年）は滅亡より後` : `${r.since} 年の記録ではこの国の首都は別の州`}なので、滅亡の後に首都になった（州単位の一致。正確な年は ${r.since}〜${r.year} 年の間）`
-        : `${r.year} 年の記録で、同じ州（州 #${cap}）が${h.polities[r.polity].name}の首都（州単位の一致）。滅亡より前からこの国の首都だった可能性を前の記録で除外できないので、首都になった時期は決めない`,
-      { id: `ruin:${p.id}/reuse:${r.polity}`, target: `polity:${r.polity},province:${cap}`, year: r.year })),
+      // 後の首都化（ループ 8 の P1-4）: 後の首都の記録・前の根拠（成立か前の首都の記録）・結論を別々の根拠にする。
+      // 結論は、滅亡・前の根拠・後の記録の 3 つに依存する（1 つの参照にまとめない）
+      ...reused.flatMap((r) => reuseClaims(h, p.id, p.fell!, cap, r)),
       ...(reused.length ? [
         claim('model', 'earth', '州の一致は、同じ地点に都を建てた・遺跡の建物を再利用したことを意味しない（都の地点・建物の残存は計算していない）'),
         ...(reused.some((r) => r.after) ? [claim('inference', 'earth', '前の都の城壁・道・人の集まりを引き継げる州なので再び都になったと考えることもできる（再利用は計算していない: 解釈）')] : []),
@@ -201,6 +210,29 @@ export function ruinsAt(h: History, year: number): Ruin[] {
     out.push({ province: cap, name: nm.name, lastSeen: seen, polity: p.id, fell: p.fell, reused, reasons });
   }
   return out;
+}
+
+/** 後の首都化の根拠の ID（遺跡の国 x・後の国 q） */
+export const reuseRefId = (x: number, q: number, part?: 'prior' | 'after') => `ruin:${x}/reuse:${q}${part ? `/${part}` : ''}`;
+
+/** 遺跡の州が後に別の国の首都になったことの根拠（後の記録・前の根拠・結論を別々の主張にする） */
+function reuseClaims(h: History, x: number, fell: number, cap: number, r: Ruin['reused'][number]): Claim[] {
+  const qn = h.polities[r.polity].name;
+  const late = claim('computed', 'earth', r.after
+    ? `${r.year} 年の記録で、同じ州（州 #${cap}）が${qn}の首都（州単位の一致）`
+    : `${r.year} 年の記録で、同じ州（州 #${cap}）が${qn}の首都（州単位の一致）。滅亡より前からこの国の首都だった可能性を前の記録で除外できないので、首都になった時期は決めない`,
+  { id: reuseRefId(x, r.polity), target: `polity:${r.polity},province:${cap}`, year: r.year });
+  if (!r.after || !r.prior) return [late];
+  const pr = r.prior;
+  const priorClaim = pr.kind === 'founded'
+    ? claim('computed', 'earth', `${qn}の成立は ${pr.year} 年（${h.polities[x].name}の滅亡 ${fell} 年より後）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity}`, year: pr.year })
+    : pr.kind === 'none'
+      ? claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都の記録がない（首都なし: その国が記録にないか、首都を持たない）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity}`, year: pr.year })
+      : claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都は別の州（${provinceName(h, pr.province).name}、州 #${pr.province}）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},province:${pr.province}`, year: pr.year });
+  const deps = [`ruin:${x}/fell`, reuseRefId(x, r.polity, 'prior'), reuseRefId(x, r.polity)];
+  const after = { ...claim('computed', 'earth', `→ 滅亡（${fell} 年）・${pr.kind === 'founded' ? `成立（${pr.year} 年）` : `${pr.year} 年の記録（${pr.kind === 'none' ? '首都なし' : '首都は別の州'}）`}・${r.year} 年の記録から、滅亡の後に首都になった（正確な年は ${r.since}〜${r.year} 年の間）`,
+    { id: reuseRefId(x, r.polity, 'after'), target: `polity:${x},polity:${r.polity},province:${cap}`, year: r.year }), deps };
+  return [late, priorClaim, after];
 }
 
 /** 国の首都と、そこにある理由（year の時点）。国がなければ null */
@@ -283,8 +315,13 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
   chain.push(...moveNotes);
   const ruin = ruinsAt(h, year).find((r) => r.province === cap && r.polity !== polity && r.reused.some((u) => u.polity === polity)) ?? null;
   if (ruin) {
-    const u = ruin.reused.find((x) => x.polity === polity)!;
-    facts.push(claim('computed', 'earth', `首都の州は、${h.polities[ruin.polity].name}（${ruin.fell} 年に滅亡）の滅亡前に最後に記録された首都（${ruin.lastSeen} 年の記録）と同じ州（${u.year} 年の記録で一致。州単位の一致${u.after ? '' : '。滅亡より前からこの国の首都だった可能性は除外できない'}）`, { id: `ruin:${ruin.polity}/reuse:${polity}`, target: `polity:${ruin.polity},polity:${polity},province:${cap}`, year: u.year }));
+    // 遺跡の根拠は、滅亡（国・滅亡年）・滅亡前の首都の記録（国と州・観測年）・後の首都の記録・前の根拠・結論を別々に引く（ループ 8 の P1-4）
+    const own = (c: Claim) => {
+      const id = c.ref?.id ?? '';
+      return id === `ruin:${ruin.polity}/fell` || id === `ruin:${ruin.polity}/seen` || id === reuseRefId(ruin.polity, polity) || id.startsWith(`${reuseRefId(ruin.polity, polity)}/`);
+    };
+    facts.push(claim('computed', 'earth', `首都の州は、${h.polities[ruin.polity].name}の遺跡の州（滅亡前に最後に記録された首都）と同じ州（州単位の一致。根拠は下の各記録）`, { id: `capital:${polity}@${year}/ruin`, target: `polity:${polity},province:${cap}`, year }));
+    facts.push(...ruin.reasons.filter((c) => c.nature === 'computed' && own(c)));
     rule.push(claim('model', 'earth', '州が同じでも、前の都の遺跡の上に建つか・建物を再利用したかは計算していない'));
   }
   return { polity, year, province: cap, name: nm.name, etymology: nm.etymology, since, founding, ranks, verdict, criterion, facts, rule, chain, moves, ruin };

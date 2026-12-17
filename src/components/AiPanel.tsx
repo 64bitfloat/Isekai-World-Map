@@ -5,7 +5,7 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, checkReply, type ReplyCheck, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
 import type { EventRecord } from '../ai/context';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
@@ -100,6 +100,8 @@ interface Entry {
   narrative?: CheckedSentence[];
   /** 物語が引用した出来事の構造化した記録（計算済みの歴史） */
   history?: EventRecord[];
+  /** 返答の扱い（未検証・創作。計算していない出来事の語の警告） */
+  replyCheck?: ReplyCheck;
 }
 
 function Chat({ ctx }: { ctx: PointContext }) {
@@ -151,7 +153,7 @@ function Chat({ ctx }: { ctx: PointContext }) {
     try {
       const r = await ask(key, model, ctx, hist, text);
       setHist(r.history);
-      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, proposals: r.turn.proposals, narrative: r.turn.narrative, history: r.turn.history ?? [] }]);
+      setLog((l) => [...l, { role: 'ai', text: r.turn.reply, replyCheck: r.turn.replyCheck ?? checkReply(r.turn.reply), proposals: r.turn.proposals, narrative: r.turn.narrative, history: r.turn.history ?? [] }]);
     } catch (err) {
       const e = err instanceof AiError ? err : null;
       setLog((l) => [...l, { role: 'error', kind: e?.kind ?? 'other', text: e ? e.message : 'エラーが発生しました。もう一度お試しください。' }]);
@@ -290,7 +292,13 @@ function Chat({ ctx }: { ctx: PointContext }) {
                 </p>
               ) : (
                 <div key={k} className="space-y-1.5 rounded bg-slate-800/70 px-2 py-1.5 text-[11px] text-slate-200">
-                  <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                  {/* 返答は根拠の照合の対象外: 未検証・創作扱いの枠で出し、計算していない出来事の語は警告する（ループ 8 の P1-2） */}
+                  {m.text && (
+                    <section className="rounded border border-dashed border-slate-600 px-1.5 py-1">
+                      <p className={`text-[10px] ${(m.replyCheck ?? checkReply(m.text)).unmodeled.length ? 'text-rose-300' : 'text-slate-400'}`}>{(m.replyCheck ?? checkReply(m.text)).note}</p>
+                      <p className="whitespace-pre-wrap leading-relaxed">{m.text}</p>
+                    </section>
+                  )}
                   {m.narrative && m.narrative.length > 0 && <NarrativeView items={m.narrative} history={m.history ?? []} />}
                   {m.proposals?.map((p, j) => (
                     <ProposalCard key={j} p={p} ctx={ctx} done={adopted.has(`${k}:${j}`)} onAdopt={() => adopt(p, `${k}:${j}`)} />
@@ -358,9 +366,26 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
           <ol className="mt-0.5 space-y-0.5 text-[11px] text-slate-100">
             {history.map((r) => (
               <li key={r.index}>
-                <span className="font-mono text-[10px] text-slate-400">{r.year}年</span> {r.title}
+                <span className="font-mono text-[10px] text-slate-400">{r.year}年</span>{' '}
+                {r.titleProblem ? <span className="text-[10px] text-amber-300">（題は照合できないので出さない: {r.titleProblem}）</span> : r.title}
                 <span className="ml-1 font-mono text-[9px] text-slate-500">ev:{r.index}</span>
-                {r.computed.length > 0 && <div className="pl-2 text-[10px] text-slate-300">{r.computed.join(' ')}</div>}
+                {/* 照合した計算値の段だけ。段の頭の「→」（因果のつながり）は計算した値ではないので外し、個別の記録として並べる */}
+                {r.computed.length > 0 && (
+                  <ul className="pl-2 text-[10px] text-slate-300">
+                    {r.computed.map((t, j) => <li key={j}>・{t.replace(/^→\s*/, '')}</li>)}
+                  </ul>
+                )}
+                {(r.unverified.length > 0 || r.interpretive.length > 0) && (
+                  <details className="pl-2 text-[10px] text-slate-400">
+                    <summary className="cursor-pointer py-0.5 text-slate-400">
+                      計算済みの歴史に入れない段（モデル・解釈 {r.interpretive.length}・照合できない計算値 {r.unverified.length}）
+                    </summary>
+                    <ul className="pl-1">
+                      {r.interpretive.map((x, j) => <li key={`i${j}`} className="text-slate-400">{x.nature === 'model' ? 'モデルの規則' : '解釈'}: {x.text}</li>)}
+                      {r.unverified.map((x, j) => <li key={`u${j}`} className="text-amber-300/90">照合できない: {x.text}（{x.reason}）</li>)}
+                    </ul>
+                  </details>
+                )}
               </li>
             ))}
           </ol>

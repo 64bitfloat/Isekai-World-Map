@@ -164,6 +164,23 @@ export function fact(label: string, value: number, test?: string, met?: boolean,
 export function withMeta(f: Fact, meta: Pick<Fact, 'target' | 'formula' | 'members' | 'meaning' | 'threshold' | 'year' | 'branchUnused'>): Fact {
   return { ...f, ...Object.fromEntries(Object.entries(meta).filter(([, v]) => v !== undefined)) };
 }
+/**
+ * 年代記の文に書く州の呼び名（例: 「沿岸（12°N）」）。一意ではない（同じ呼び名の州が複数ありうる）。
+ * 条件の監査（claimAudit）が、文中の呼び名と計算値の州の対象（province:）を照合するために共有する（ループ 8 の P1-3）
+ */
+export function regionLabel(p: { riverMouth: boolean; coastal: boolean; nomadic: boolean }, irrigated: boolean, latDeg: number): string {
+  const r = p.riverMouth ? '大河の河口' : irrigated ? '河川沿いの平野' : p.coastal ? '沿岸' : p.nomadic ? '草原' : latDeg > 0 ? '北方' : '南方';
+  return `${r}（${Math.abs(Math.round(latDeg))}°${latDeg >= 0 ? 'N' : 'S'}）`;
+}
+/** 州の呼び名を、保存した歴史から作り直す（年代記の生成と同じ式） */
+export function regionLabelOf(h: Pick<History, 'world' | 'map'>, i: number): string {
+  const g = getGrid();
+  const p = h.map.provinces[i];
+  const latDeg = (g.rowLat[Math.floor(p.center / g.W)] * 180) / Math.PI;
+  return regionLabel(p, p.cells.some((c) => h.world.ecology.irrigable[c] === 1), latDeg);
+}
+/** 文中の州の呼び名 */
+export const REGION_LABEL_RE = /(?:大河の河口|河川沿いの平野|沿岸|草原|北方|南方)（\d+°[NS]）/g;
 /** 対象の書き方（年代記の計算値・主張の根拠で共通） */
 export const polityRef = (id: number) => `polity:${id}`;
 export const provinceRef = (id: number) => `province:${id}`;
@@ -1005,11 +1022,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // ---- 塩: 産地の生産能力（地理）。収支は交易の更新ごとに、その時の人口と交易路で計算する
   const saltCap = saltCapacity(world, P);
   let salt = null as SaltBalance | null;
-  const regionName = (i: number) => {
-    const p = P[i];
-    const r = p.riverMouth ? '大河の河口' : irrigated[i] ? '河川沿いの平野' : p.coastal ? '沿岸' : p.nomadic ? '草原' : lat[i] > 0 ? '北方' : '南方';
-    return `${r}（${Math.abs(Math.round(lat[i]))}°${lat[i] >= 0 ? 'N' : 'S'}）`;
-  };
+  const regionName = (i: number) => regionLabel(P[i], irrigated[i], lat[i]);
 
   // ---- 状態
   const owner = new Int16Array(n).fill(-1);

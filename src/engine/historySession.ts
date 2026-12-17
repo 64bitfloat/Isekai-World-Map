@@ -121,8 +121,8 @@ export class HistorySession {
   pending: Decision | null = null;
   private gen: Generator<HistoryYield, History, DecisionReply | undefined>;
   private reply: DecisionReply | undefined;
-  /** 再生用: 分岐点 id → 選ばれたカード */
-  private forced = new Map<string, string>();
+  /** 再生用: 分岐点 id → 選ばれたカードと選び方（ループ 8: 選び方 multi も再生の出来事の記録に残す） */
+  private forced = new Map<string, { key: string; mode: DecisionReply['mode'] }>();
   /** 再生中は止めない */
   private replaying = false;
   /** 再開: この id の分岐点では、手動の条件によらず止める（保存時に止まっていたカード）。ほかの分岐点では止めない */
@@ -170,7 +170,7 @@ export class HistorySession {
 
   private replay(choices: ChoiceRecord[], toYear: number, pending: string | null = null) {
     // result が '' のもの（ランダム）は、再生でも乱数に任せる
-    for (const c of choices) if (c.result !== null) this.forced.set(c.id, c.result);
+    for (const c of choices) if (c.result !== null) this.forced.set(c.id, { key: c.result, mode: c.mode === 'multi' ? 'multi' : 'pick' });
     this.replaying = true;
     if (toYear >= 0) this.advance({ untilYear: toYear });
     if (pending) this.stopAt = pending;
@@ -288,7 +288,8 @@ export class HistorySession {
       const d = y.decision;
       const forced = this.forced.get(d.id);
       if (forced !== undefined) {
-        this.reply = forced === '' ? undefined : { key: forced, mode: 'pick' };
+        // 以前は再生で選び方を常に pick にしていたので、multi で選んだ出来事の記録（decision.mode）が保存前と違った（ループ 8 の保存再生比較で検出）
+        this.reply = forced.key === '' ? undefined : { key: forced.key, mode: forced.mode };
         continue;
       }
       const ask = this.stopAt !== null ? d.id === this.stopAt : !this.autoAll && this.shouldAsk(d);

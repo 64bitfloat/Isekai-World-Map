@@ -35,12 +35,78 @@ export interface VerifiedTransfer { winner: number; loser: number; gained: numbe
 
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && new Set(a).size === a.length && b.every((x) => a.includes(x));
 
+/** 州の一覧（`province:<id>`）を番号にする。形が違えば null */
+const provinceIds = (members: readonly string[] | undefined): number[] | null => {
+  if (!members) return null;
+  const out: number[] = [];
+  for (const m of members) {
+    const x = /^province:(\d+)$/.exec(m);
+    if (!x) return null;
+    out.push(Number(x[1]));
+  }
+  return out;
+};
+
+/**
+ * 出来事単位の移転記録（ループ 8 の P0）: この出来事が持ち主を変えた州。
+ * outcome.gained（戦争・併合・服属）、「独立した州」「分立した州」の計算値の一覧
+ */
+export function movedProvincesOf(e: HistEvent): number[] {
+  const out = new Set<number>(e.outcome?.gained ?? []);
+  for (const f of e.facts ?? []) {
+    if (f.label.startsWith('独立した州') || f.label.startsWith('分立した州')) for (const i of provinceIds(f.members) ?? []) out.add(i);
+  }
+  return [...out];
+}
+
+/** 同じ出来事か（反例のテストは写しを渡すので、同一性ではなく年・種類・題・州で見る） */
+const sameEvent = (a: HistEvent, b: HistEvent) => a === b || (a.year === b.year && a.kind === b.kind && a.title === b.title && a.province === b.province);
+
+/**
+ * 同じターン（同じ年）の別の出来事も、この州のどれかを動かしたか（ループ 8 の P0）。
+ * 動かしていれば、前後の記録（10 年ごとのスナップショット）だけでは、この出来事の移転を確かめられない
+ */
+export function sameTurnMoves(h: History, e: HistEvent, provinces: readonly number[]): boolean {
+  if (!provinces.length) return false;
+  const set = new Set(provinces);
+  return h.events.some((x) => x.year === e.year && !sameEvent(x, e) && !sameTransfer(x, e) && movedProvincesOf(x).some((i) => set.has(i)));
+}
+
+/**
+ * 同じ移転の二重記録か: 戦争と、同じ年のその講和の後の併合は、同じ勝者・敗者・同じ州の一覧を別の出来事として記録する（移転は 1 回）
+ */
+const sameTransfer = (a: HistEvent, b: HistEvent) => {
+  const x = a.outcome, y = b.outcome;
+  if (!x || !y || x.winner !== y.winner || x.loser !== y.loser || x.gained.length !== y.gained.length) return false;
+  const ys = new Set(y.gained);
+  return x.gained.every((i) => ys.has(i));
+};
+
+/**
+ * 移転の前後を記録で確かめる（ループ 8 の P0）: 前の記録（1 ターン前）ですべて from の州、
+ * この年の記録ですべて to の州（to が配列ならそのどれか）。同じターンの別の出来事が同じ州を動かしていれば、確かめられないので false
+ */
+export function transferRecorded(h: History, e: HistEvent, provinces: readonly number[], from: number, to: number | readonly number[]): boolean {
+  if (!provinces.length) return false;
+  const before = snapshotAt(h, e.year - HISTORY_STEP);
+  const after = snapshotAt(h, e.year);
+  if (before.year !== e.year - HISTORY_STEP || after.year !== e.year) return false;
+  const dest = typeof to === 'number' ? [to] : to;
+  if (!provinces.every((i) => before.owner[i] === from && dest.includes(after.owner[i]))) return false;
+  return !sameTurnMoves(h, e, provinces);
+}
+
+/** 計算値の時点（観測年・記録年）が出来事の年と同じか（ループ 8 の P0: 別の年の値を照合済みとしない） */
+const atYear = (f: { year?: number; recordedYear?: number }, year: number) => f.year === year && (f.recordedYear === undefined || f.recordedYear === year);
+
 /**
  * 移った州を、出来事の明示的な役割（outcome）と、計算値（値・対象・所属州の一覧）・前の記録で確かめる（ループ 6 の P0-4、ループ 7 の P0-1）。
  *  - outcome.how が出来事の種類と合い、winner・loser・gained（負けた側から勝った側へ移った州）が記録されている
  *  - 支持する計算値（戦争・講和の併合 = 勝者を対象にした「移転した州の総数」、服属 = 服属した小国を対象にした「小国の州数」）があり、
  *    その値・所属州の一覧（members）が outcome.gained と同じ
- *  - 前の記録（10 年前のスナップショット）で、移った州はすべて負けた側の州だった（移転の向き）
+ *  - 計算値の時点（観測年・記録年）が出来事の年と同じ（ループ 8 の P0）
+ *  - 前の記録（10 年前のスナップショット）で、移った州はすべて負けた側の州で、この年の記録ですべて勝った側の州（移転の前後。ループ 8 の P0）
+ *  - 同じターンの別の出来事が同じ州を動かしていない（動かしていれば前後の記録では判定できないので語らない）
  *  - 服属: 小国はこの年に滅んだ（宗主の国に入った）。条件の計算値は満たした（met = true）
  * どれかが確かめられなければ null（その値を語らない）
  */
@@ -55,9 +121,9 @@ export function verifiedTransfer(h: History, e: HistEvent): VerifiedTransfer | n
     : (e.facts ?? []).find((x) => x.label.startsWith('移転した州の総数') && x.target === `polity:${o.winner}`);
   if (!f || !f.id) return null;
   if (how === 'submit' && f.met !== true) return null;
+  if (!atYear(f, e.year)) return null;
   if (f.value !== o.gained.length || !sameSet(f.members ?? [], o.gained.map((i) => `province:${i}`))) return null;
-  const before = snapshotAt(h, e.year - HISTORY_STEP);
-  if (before.year >= e.year || !o.gained.every((i) => before.owner[i] === o.loser)) return null;
+  if (!transferRecorded(h, e, o.gained, o.loser, o.winner)) return null;
   if (how === 'submit' && h.polities[o.loser]?.fell !== e.year) return null;
   return { winner: o.winner, loser: o.loser, gained: [...o.gained], factId: f.id };
 }
@@ -71,7 +137,8 @@ export function verifiedGain(h: History, e: HistEvent): VerifiedTransfer | null 
  * 首都を落として滅ぼした（ループ 7 の P0-1）: 役割（outcome.how = fall）と計算値の値・対象・成否、滅亡の年・後の記録を照合する。
  *  - 「首都を占領した国」の計算値: 対象が「負けた側, 勝った側」、値 1、満たした
  *  - 「首都を失った後の残りの領土」: 対象が負けた側、値 0、満たした
- *  - 負けた側はこの年に滅び、この年の記録で州を持たない
+ *  - 計算値の時点が出来事の年と同じ（ループ 8 の P0）
+ *  - 負けた側は前の記録で州を持ち、この年に滅び、この年の記録で州を持たない
  */
 export function verifiedFall(h: History, e: HistEvent): { winner: number; loser: number; capturedId: string; leftId: string } | null {
   const o = e.outcome;
@@ -79,6 +146,10 @@ export function verifiedFall(h: History, e: HistEvent): { winner: number; loser:
   const cap = (e.facts ?? []).find((x) => x.label.startsWith('首都を占領した国') && x.target === `polity:${o.loser},polity:${o.winner}`);
   const left = (e.facts ?? []).find((x) => x.label.startsWith('首都を失った後の残りの領土') && x.target === `polity:${o.loser}`);
   if (!cap?.id || !left?.id || cap.value !== 1 || cap.met !== true || left.value !== 0 || left.met !== true) return null;
+  if (!atYear(cap, e.year) || !atYear(left, e.year)) return null;
+  // 前の記録で負けた側は州を持っていた（この年に滅んだのであって、すでに消えていたのではない）
+  const before = snapshotAt(h, e.year - HISTORY_STEP);
+  if (before.year !== e.year - HISTORY_STEP || !before.owner.some((x) => x === o.loser)) return null;
   if (h.polities[o.loser]?.fell !== e.year) return null;
   const after = snapshotAt(h, e.year);
   if (after.year !== e.year || after.owner.some((x) => x === o.loser)) return null;
@@ -88,7 +159,8 @@ export function verifiedFall(h: History, e: HistEvent): { winner: number; loser:
 /**
  * 分立（内戦・中央崩壊、ループ 7 の P0-1）: 新しく立った国（split.parties）を、計算値の値・対象・一覧と国の記録で照合する。
  *  - 「自立した勢力の数」（内戦）/「分立した新しい国」（中央崩壊）: 対象が元の国、値が新しい国の数、一覧（members）が split.parties と同じ
- *  - 新しい国はそれぞれ、元の国を親にこの年に成立した
+ *  - 計算値の時点が出来事の年と同じ（ループ 8 の P0）
+ *  - 新しい国はそれぞれ、元の国を親にこの年に成立し、この年の記録で州を持つ
  * 確かめられれば、各国を示す計算値の ID（一覧の計算値。内戦は分立した州の計算値も）を返す
  */
 export function verifiedSplit(h: History, e: HistEvent): { from: number; parties: number[]; deps: string[] } | null {
@@ -96,25 +168,34 @@ export function verifiedSplit(h: History, e: HistEvent): { from: number; parties
   const { from, parties } = e.split;
   const label = e.kind === 'civilwar' ? '自立した勢力の数' : '分立した新しい国';
   const f = (e.facts ?? []).find((x) => x.label.startsWith(label) && x.target === `polity:${from}`);
-  if (!f?.id || f.value !== parties.length || !sameSet(f.members ?? [], parties.map((p) => `polity:${p}`))) return null;
+  if (!f?.id || !atYear(f, e.year) || f.value !== parties.length || !sameSet(f.members ?? [], parties.map((p) => `polity:${p}`))) return null;
   if (!parties.every((p) => h.polities[p] && h.polities[p].parent === from && h.polities[p].founded === e.year)) return null;
+  // この年の記録で、新しい国はそれぞれ州を持つ（立った直後に記録から消えた国の祖は置かない。ループ 8 の P0）
+  const after = snapshotAt(h, e.year);
+  if (after.year !== e.year || !parties.every((p) => after.owner.some((x) => x === p))) return null;
   const deps = [f.id];
   if (e.kind === 'civilwar') {
+    // 分立した州: 値・一覧・時点に加え、元の国 → 新しい国への移転を前後の記録で確かめたときだけ依存にする
     const moved = (e.facts ?? []).find((x) => x.label.startsWith('分立した州') && x.target === parties.map((p) => `polity:${p}`).join(','));
-    if (moved?.id && moved.value === (moved.members ?? []).length) deps.push(moved.id);
+    const ids = provinceIds(moved?.members);
+    if (moved?.id && ids && atYear(moved, e.year) && moved.value === ids.length && transferRecorded(h, e, ids, from, parties)) deps.push(moved.id);
   }
   return { from, parties: [...parties], deps };
 }
 
 /**
- * 独立（ループ 7 の P0-1）: 「独立した州」の計算値の対象が「新国, 旧支配国」で、値が一覧の州数と同じ。新国は旧支配国を親にこの年に成立した
+ * 独立（ループ 7 の P0-1、ループ 8 の P0）: 「独立した州」の計算値の対象が「新国, 旧支配国」で、値が一覧の州数と同じ、時点が出来事の年。
+ * 新国は旧支配国を親にこの年に成立した。一覧の州はそれぞれ、前の記録で旧支配国の州、この年の記録で新国の州（件数だけでなく移転の向きを照合）。
+ * 同じターンの別の出来事が同じ州を動かしていれば判定できないので語らない
  */
 export function verifiedSecession(h: History, e: HistEvent): { rebel: number; from: number; moved: number; factId: string } | null {
   if (e.kind !== 'secession' || e.polities.length < 2) return null;
   const [nid, old] = e.polities;
   const f = (e.facts ?? []).find((x) => x.label.startsWith('独立した州') && x.target === `polity:${nid},polity:${old}`);
-  if (!f?.id || f.value !== (f.members ?? []).length || f.value < 1) return null;
+  const ids = provinceIds(f?.members);
+  if (!f?.id || !ids || !atYear(f, e.year) || f.value !== ids.length || f.value < 1 || new Set(ids).size !== ids.length) return null;
   if (!h.polities[nid] || h.polities[nid].parent !== old || h.polities[nid].founded !== e.year) return null;
+  if (!transferRecorded(h, e, ids, old, nid)) return null;
   return { rebel: nid, from: old, moved: f.value, factId: f.id };
 }
 

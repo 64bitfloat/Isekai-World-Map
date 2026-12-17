@@ -1,0 +1,54 @@
+// 版間比較・保存再生比較の要約を JSON に書く（ループ 8 の P2-6）。重いので既定では実行しない。
+// 単独で実行: LOOP_R8_DIGEST=/tmp/out.json npx vitest run loopR8Digest
+// 版間比較: scripts/audit-version-compare.sh <比べるコミット>（このファイルと historyDigest.ts を古いコミットの作業ツリーに写して両方で実行する）
+// 依存するのは版 13 以降にある API（generateWorld・simulateHistory・HistorySession・AUDIT_POLICY・buildPhase1）だけ。
+import { execSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { generateWorld } from '../world';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, simulateHistory } from '../history';
+import { HistorySession, parseSave } from '../historySession';
+import { AUDIT_POLICY } from '../decisionAudit';
+import { buildPhase1, newPhase1 } from '../continentSpec';
+import { choicesDigest, historyDigest } from '../historyDigest';
+
+const OUT = process.env.LOOP_R8_DIGEST;
+export const DIGEST_SEEDS = ['isekai', 'alpha'];
+export const DIGEST_UNTIL = 1200;
+type Chooser = (keys: string[], n: number) => string[];
+export const DIGEST_CHOOSERS: Record<string, Chooser> = {
+  first: (k) => [k[0]],
+  last: (k) => [k[k.length - 1]],
+  alternate: (k, n) => (n % 3 === 0 ? [k[0]] : n % 3 === 1 ? k : []),
+};
+
+const sh = (c: string) => { try { return execSync(c, { cwd: new URL('../../../', import.meta.url) }).toString().trim(); } catch { return '?'; } };
+
+describe.skipIf(!OUT)('ループ 8 の要約（版間比較・保存再生比較）', () => {
+  it('要約を JSON に書く', () => {
+    const rows: Record<string, unknown>[] = [];
+    for (const seed of DIGEST_SEEDS) {
+      // 選択なし（全期間）
+      const h = simulateHistory(generateWorld({ seed }));
+      rows.push({ seed, mode: 'none', live: historyDigest(h) });
+      // 選択あり（全分岐点を提示し、選び方ごとに DIGEST_UNTIL 年まで）と、その保存 → JSON → 読み直し → 再生
+      const spec = newPhase1({ seed });
+      const w = buildPhase1(spec);
+      for (const [name, ch] of Object.entries(DIGEST_CHOOSERS)) {
+        const s = new HistorySession(w, spec, AUDIT_POLICY);
+        for (let n = 0; n < 50_000; n++) {
+          if (s.advance({ untilYear: DIGEST_UNTIL }) !== 'card') break;
+          s.resolve(ch(s.pending!.options.map((o) => o.key), n), () => (n * 0.618) % 1);
+        }
+        const r = HistorySession.restore(w, parseSave(JSON.parse(JSON.stringify(s.save())))!);
+        rows.push({ seed, mode: name, choices: s.choices.length, choicesLive: choicesDigest(s.choices), choicesRestored: choicesDigest(r.choices), live: historyDigest(s.history!), restored: historyDigest(r.history!), mismatch: r.mismatch ?? null });
+      }
+    }
+    const meta = {
+      commit: sh('git rev-parse HEAD'), dirtyFiles: Number(sh('git status --porcelain | wc -l')), engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION,
+      node: process.version, seeds: DIGEST_SEEDS, until: DIGEST_UNTIL, policy: 'AUDIT_POLICY（全分岐点を提示）', choosers: Object.keys(DIGEST_CHOOSERS), rand: '(n × 0.618) mod 1',
+    };
+    writeFileSync(OUT!, JSON.stringify({ meta, rows }, null, 1));
+    expect(rows.length).toBe(DIGEST_SEEDS.length * (1 + Object.keys(DIGEST_CHOOSERS).length));
+  }, 3_600_000);
+});

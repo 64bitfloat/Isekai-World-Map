@@ -1,6 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
+import { UNMODELED_TERMS } from '../engine/claimAudit';
 import { contextToText, meaningBefore, parseQuantities, quantitiesOf, SCOPE_LABEL, THRESHOLD_MARK, type Evidence, type EvidenceGroup, type PointContext, type Quantity, type QuantityRole, type EventRecord } from './context';
 
 /**
@@ -67,8 +68,33 @@ export interface CheckedSentence extends NarrativeSentence {
   /** 引用した根拠のうち計算値の出来事・値（構造化した記録の文。物語の文と見比べるため） */
   sources: string[];
 }
+/**
+ * 返答（reply）の扱い（ループ 8 の P1-2）: 返答の文は根拠の照合をしないので、創作・未検証として表示する。
+ * 計算していない種類の出来事（疫病・災害など）の語は物語と同じ語の一覧で探し、見つかれば警告を付ける（文は消さない）
+ */
+export interface ReplyCheck {
+  /** 常に 'unverified'（返答は根拠の照合の対象外） */
+  status: 'unverified';
+  /** 計算していない種類の出来事・技術の語（見つかった順。なければ空） */
+  unmodeled: string[];
+  note: string;
+}
+export const REPLY_NOTE = 'AI の返答（未検証・創作扱い）: 根拠の照合をしていない文。歴史・数値の事実は「計算済みの歴史」と根拠の一覧で確かめること。';
+export function checkReply(text: string): ReplyCheck {
+  const re = new RegExp(UNMODELED_TERMS.source, 'g');
+  const unmodeled = [...new Set([...text.matchAll(re)].map((m) => m[0]))];
+  return {
+    status: 'unverified', unmodeled,
+    note: unmodeled.length
+      ? `${REPLY_NOTE} 「${unmodeled.join('・')}」はこの世界で計算していない（疫病・災害は未実装、技術は中世まで）。この返答のその部分は計算済みの歴史ではない。`
+      : REPLY_NOTE,
+  };
+}
+
 export interface AiTurn {
   reply: string;
+  /** 返答の扱い（未検証・創作。計算していない出来事の語の警告） */
+  replyCheck?: ReplyCheck;
   proposals: CheckedProposal[];
   /** 物語として語った文（求められていなければ空）。AI の自由文（創作）で、計算済みの歴史ではない */
   narrative: CheckedSentence[];
@@ -393,14 +419,14 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
  * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術。
  * 物語にこれらを書いた文は、引用が正しくても計算値の出来事の捏造になるので採用しない
  */
-export const UNMODELED_IN_TEXT = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+export const UNMODELED_IN_TEXT = UNMODELED_TERMS;
 /** 物語の検査が確かめないこと（通った文にも付ける） */
 export const NARRATIVE_UNVERIFIED = '文の出来事・因果・目的・人物・所属が、引用した根拠のとおりかは検査していない（検査したのは引用 ID の実在・対象範囲と時点・認識できた単位つきの数値だけ）';
 /**
  * 物語の表示を 2 つの層に分ける（ループ 7 の P1-4）。禁止語の一覧では未計算の出来事（大火・城の築造など）を防げないので、
  * 計算済みの歴史として見せる部分は AI の文を使わず、年代記の構造化した記録（出来事の年・題・計算値の段）から組み立てる
  */
-export const NARRATIVE_HISTORY_NOTE = '計算済みの歴史: 物語が引用した年代記の出来事を、シミュレーションの記録（年・題・計算値の段）から組み立てたもの。AI の文は含まない。';
+export const NARRATIVE_HISTORY_NOTE = '計算済みの歴史: 物語が引用した年代記の出来事を、シミュレーションの記録（年・題・計算値の段）から組み立てたもの。AI の文は含まない。計算値の段は、依存する計算値の実在・対象・時点・数量・国名・州の呼び名・条件の対応を照合したものだけを載せ、照合できなかった段と、モデルの規則・解釈（段の間の因果のつながりを含む）は別に示す。';
 export const NARRATIVE_FICTION_NOTE = 'AI の創作（自由文）: 下の文は AI が書いた語りで、計算済みの歴史ではない。引用が照合できた文でも、文が語る出来事・因果・人物・所属（例: 大火・城の築造）は計算していないことがある。歴史の事実は上の「計算済みの歴史」で確かめること。';
 
 /** 物語が引用した根拠から、年代記の出来事の構造化した記録を集める（不採用の文の引用は使わない。年の順） */
@@ -424,7 +450,7 @@ export function narrativeHistory(ctx: PointContext, items: readonly CheckedSente
 /** 物語の検査が確かめること・確かめないこと（画面の見出しに出す） */
 export const NARRATIVE_SCOPE_NOTE =
   '物語の検査は、引用した根拠 ID の実在・対象範囲と時点・文中の単位つきの数値（年を含む）と引用した計算値・モデルの値の一致・計算していない種類の出来事（疫病・地震・噴火など）の語の有無だけを機械的に確かめる。' +
-  '文の出来事・因果・目的・所属が根拠どおりかは検査していない（同じ年の別の出来事を語っても、正しい年の根拠を引けば通りうる）。そのため物語の文はすべて「AI の創作」として表示し、計算済みの歴史は年代記の構造化した記録から別の欄に組み立てる。返答（reply）の文は検査の対象外。';
+  '文の出来事・因果・目的・所属が根拠どおりかは検査していない（同じ年の別の出来事を語っても、正しい年の根拠を引けば通りうる）。そのため物語の文はすべて「AI の創作」として表示し、計算済みの歴史は年代記の構造化した記録（照合した計算値の段だけ）から別の欄に組み立てる。返答（reply）の文は根拠の照合をしないので「未検証・創作扱い」の枠で表示し、計算していない種類の出来事の語があれば警告する。';
 
 /**
  * 物語の文の検査（年代記の語り直し）。提案と同じく、物語でも計算値の主張は根拠必須:
@@ -503,7 +529,8 @@ export function parseTurn(ctx: PointContext, text: string): AiTurn {
     return { text: str(q.text), evidence: Array.isArray(q.evidence) ? q.evidence.filter((y): y is string => typeof y === 'string') : [] };
   }).filter((x) => x.text);
   const checked = checkNarrative(ctx, narrative);
-  return { reply: str(o.reply), proposals: checkProposals(ctx, proposals), narrative: checked, ...(checked.length ? { history: narrativeHistory(ctx, checked) } : {}) };
+  const reply = str(o.reply);
+  return { reply, replyCheck: checkReply(reply), proposals: checkProposals(ctx, proposals), narrative: checked, ...(checked.length ? { history: narrativeHistory(ctx, checked) } : {}) };
 }
 
 /** エラー文からキーを取り除く（念のため。キーを画面やログに出さない） */

@@ -5,7 +5,7 @@
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity } from './claims';
-import type { Fact, History } from './history';
+import { KIND_NAME, MOTIVE_INFO, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, type Fact, type HistEvent, type History } from './history';
 
 /** 監査の結果を表示するときに添える範囲の注記 */
 export const AUDIT_SCOPE_NOTE =
@@ -343,12 +343,15 @@ export function uncoveredSummary(rows: readonly UncoveredCondition[]): Record<st
  * 段ごとに「その段の主張」と「依存する条件の計算値」の対象・比較方向・分岐を対応させる
  */
 export const CONDITION_AUDIT_SCOPE_NOTE =
-  '条件の監査の範囲: 判定の条件の計算値（met が true / false のもの）を依存に持つ段ごとに、(1) 段に書いた国名が条件の計算値の対象（target・members）にあるか、' +
-  '(2) 段の中でその計算値の数量の直後に書いた比較の向き（超える・上回る・以上 / 未満・下回る・届かない）が、計算値の値と閾値の大小と一致するか、' +
+  '条件の監査の範囲: 判定の条件の計算値（met が true / false のもの）を依存に持つ段ごとに、(1) 段に書いた国名が条件の計算値の対象（target・members）にあるか。' +
+  '段に複数の国を書いたときは、書いた国それぞれが段の依存する計算値のどれかの対象にあるか（1 国の一致では通さない。ループ 8）、' +
+  '(2) 段の中でその計算値の数量の直後に書いた比較の向き（超える・上回る・以上 / 未満・下回る・届かない・以下）が、計算値の値と閾値の大小と一致するか。値と閾値が等しいときに厳密な比較（超える・上回る・未満・下回る）を書いていないか（ループ 8）、' +
   '(3) 前期比などの比の数量の直後に書いた変化の向き（増えた・伸びた / 減った・落ちた）が、比が 1 より大きいか小さいかと一致するか、' +
-  '(4) 文が使わない分岐（branchUnused）を依存にしていないか、(5) 満たした条件の計算値が、対象の合う段（国名を書かない段か、書いた国名が対象にある段）の依存に入っているか、を機械的に確かめる。' +
-  '州の名前（「沿岸（12°N）」など）は一意でないので、州の対象は数量の主体（about）の照合だけで、文中の州名からは照合しない。' +
-  '数量の直後に比較・変化の語がない段の向き、因果・解釈の正しさは照合しない（0 件は「この規則で検出できる問題が 0 件」の意味）。';
+  '(4) 文が使わない分岐（branchUnused）を依存にしていないか、(5) 満たした条件の計算値が、対象の合う段（国名を書かない段か、書いた国名が対象にある段）の依存に入っているか、' +
+  '(6) 州の名前（「沿岸（12°N）」などの呼び名）を書いた段では、その呼び名の州が段の依存する計算値の州の対象（province:）にあるか（州の名前は一意でないので、同じ呼び名の別の州との取り違えは検出できない。ループ 8）、' +
+  '(7) 分岐の結果の構造化照合: 戦争の勝敗の乱数の成否・勝敗（success）・勝者（outcome.winner）・段に書いた勝者、服属・内戦の乱数の成否と出来事の結果（ループ 8）、を機械的に確かめる。' +
+  '照合できない段（国名・州名・比較の語・分岐の結果のどれもなく、対象も向きも照合しなかった段）と、比較の語のない条件の数量は、0 件に含めず unverifiable に件数と理由を残す。' +
+  '因果・解釈の正しさは照合しない（0 件は「この規則で検出できる問題が 0 件」の意味）。';
 
 export interface ConditionIssue {
   event: number;
@@ -362,25 +365,38 @@ export interface ConditionIssue {
 }
 export interface ConditionExclusion {
   reason: string;
-  /** 除外した件数（出来事なら出来事の数、計算値なら計算値の数） */
+  /** 除外した件数（出来事なら出来事の数、計算値なら計算値の数、段なら段の数、数量なら数量の数） */
   count: number;
-  unit: '出来事' | '計算値';
+  unit: '出来事' | '計算値' | '段' | '数量';
 }
 export interface ConditionAudit {
-  /** 監査した段の数・照合した（段, 条件の計算値）の組の数 */
-  checked: { steps: number; pairs: number; directions: number; changes: number };
+  /**
+   * 監査した段の数・照合した（段, 条件の計算値）の組の数・比較と変化の向きを照合した数・
+   * 段の国名を役割（依存の対象）で照合した数・州の呼び名を照合した数・分岐の結果を照合した出来事の数
+   */
+  checked: { steps: number; pairs: number; directions: number; changes: number; polityRoles: number; regions: number; branches: number };
   issues: ConditionIssue[];
   /** 満たした条件で、どの段の依存にも入らないもの（uncoveredConditions と同じ） */
   uncovered: UncoveredCondition[];
   /** 監査の対象から外したものと理由 */
   excluded: ConditionExclusion[];
+  /** 対象に入れたが照合できなかったもの（0 件に含めない。件数と理由。ループ 8 の P1-3） */
+  unverifiable: ConditionExclusion[];
 }
 
-/** 比較の向きの語（文の主張）: up = 値が閾値より大きい、down = 小さい */
-const DIRECTION_WORDS: { re: RegExp; dir: 'up' | 'down' }[] = [
-  { re: /^[^。→]{0,14}?(?:を超え|を上回|以上|より大きい|より多い|超)/, dir: 'up' },
-  { re: /^[^。→]{0,14}?(?:未満|を下回|に届かな|より小さい|より少ない|以下)/, dir: 'down' },
-];
+/** 比較の語 → 向き（up = 値が閾値より大きい、down = 小さい）と厳密さ（strict = 等号を含まない） */
+const DIRECTION_WORD: Record<string, { dir: 'up' | 'down'; strict: boolean }> = {
+  'を超え': { dir: 'up', strict: true }, 'を上回': { dir: 'up', strict: true }, 'より大きい': { dir: 'up', strict: true }, 'より多い': { dir: 'up', strict: true }, '超': { dir: 'up', strict: true },
+  '以上': { dir: 'up', strict: false },
+  '未満': { dir: 'down', strict: true }, 'を下回': { dir: 'down', strict: true }, 'に届かな': { dir: 'down', strict: true }, 'より小さい': { dir: 'down', strict: true }, 'より少ない': { dir: 'down', strict: true },
+  '以下': { dir: 'down', strict: false },
+};
+const DIRECTION_RE = new RegExp(`^[^。→]{0,14}?(${Object.keys(DIRECTION_WORD).sort((a, b) => b.length - a.length).join('|')})`);
+/** 数量の直後の比較の語（なければ null） */
+export function directionAfter(after: string): { word: string; dir: 'up' | 'down'; strict: boolean } | null {
+  const m = after.match(DIRECTION_RE);
+  return m ? { word: m[1], ...DIRECTION_WORD[m[1]] } : null;
+}
 /** 変化の向きの語（比の数量の直後）: up = 増えた、down = 減った */
 const CHANGE_WORDS: { re: RegExp; dir: 'up' | 'down' }[] = [
   { re: /^[^。→]{0,10}?(?:に増え|増加|に伸び|伸長|に拡大|に上昇)/, dir: 'up' },
@@ -401,9 +417,13 @@ function thresholdOf(f: Fact): { op: '>' | '<' | '='; at: number } | null {
  */
 export function conditionAudit(h: History, nameOf: (polity: number) => string = (p) => h.polities[p]?.name ?? ''): ConditionAudit {
   const issues: ConditionIssue[] = [];
-  const checked = { steps: 0, pairs: 0, directions: 0, changes: 0 };
+  const checked = { steps: 0, pairs: 0, directions: 0, changes: 0, polityRoles: 0, regions: 0, branches: 0 };
   const ex = { untyped: 0, metFalseUnused: 0, branchUnused: 0, reference: 0, noId: 0, inferenceOnly: 0 };
+  const un = { steps: 0, quantities: 0, regionNoProvince: 0, branches: 0 };
   const mask = [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name)];
+  const labelCache = new Map<number, string>();
+  const labelOf = (i: number) => { let v = labelCache.get(i); if (v === undefined) { v = i >= 0 && i < h.map.provinces.length ? regionLabelOf(h, i) : ''; labelCache.set(i, v); } return v; };
+  const refsOfFact = (f: Fact) => new Set([...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])]);
   h.events.forEach((e, index) => {
     if (!e.claims || e.claims.length !== e.chain.length) { ex.untyped++; return; }
     const all = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
@@ -415,19 +435,42 @@ export function conditionAudit(h: History, nameOf: (polity: number) => string = 
       const conds = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f && f.met !== undefined);
       if (!conds.length) return;
       checked.steps++;
-      const refs = new Set((c.deps ?? []).flatMap((d) => { const f = byId.get(d); return f ? [...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])] : []; }));
+      let verifiedSomething = false;
+      const depFacts = (c.deps ?? []).map((d) => byId.get(d)).filter((f): f is Fact => !!f);
+      const refs = new Set(depFacts.flatMap((f) => [...refsOfFact(f)]));
       const cands = [...e.polities, ...[...refs].filter((r) => r.startsWith('polity:')).map((r) => Number(r.slice(7)))];
       const named = namedPolities(c.text, cands, nameOf, mask);
       const issue = (f: Fact, problem: string) => issues.push({ event: index, kind: e.kind, year: e.year, step: k, factId: f.id!, label: f.label, text: c.text, problem });
+      // (1') 複数の国を書いた段: 書いた国それぞれが、段の依存する計算値のどれかの対象にある（役割の照合。some 一致で通さない）
+      if (named.length >= 2) {
+        checked.polityRoles++;
+        verifiedSomething = true;
+        for (const p of named) {
+          const same = cands.filter((q) => nameOf(q) === nameOf(p));
+          if (!same.some((q) => refs.has(`polity:${q}`))) issue(conds[0], `段に書いた国 ${nameOf(p)} を対象にする計算値が段の依存にない（複数の国を書いた段は、国ごとに依存の対象で照合する）`);
+        }
+      }
+      // (6) 州の呼び名: 段に書いた呼び名の州が、段の依存する計算値の州の対象にある（ID で照合。呼び名は一意でない）
+      const regions = [...new Set([...c.text.matchAll(REGION_LABEL_RE)].map((m) => m[0]))];
+      if (regions.length) {
+        const provs = [...refs].filter((r) => r.startsWith('province:')).map((r) => Number(r.slice(9)));
+        if (!provs.length) un.regionNoProvince++;
+        else {
+          checked.regions++;
+          verifiedSomething = true;
+          for (const label of regions) if (!provs.some((i) => labelOf(i) === label)) issue(conds[0], `段に書いた州の呼び名 ${label} の州が、段の依存する計算値の州の対象（${provs.map((i) => `province:${i}`).join(',')}）にない`);
+        }
+      }
       for (const f of conds) {
         checked.pairs++;
         (usedBy.get(f.id!) ?? usedBy.set(f.id!, []).get(f.id!)!).push(k);
         // (4) 文が使わない分岐を依存にしない
         if (f.branchUnused) issue(f, '文が使わない分岐（branchUnused）の計算値を依存にしている');
         // (1) 対象: 段に書いた国名が、この条件の計算値の対象・一覧にあるか（国を対象にした計算値だけ）
-        const fRefs = new Set([...(f.target ?? '').split(',').filter(Boolean), ...(f.members ?? [])]);
+        const fRefs = refsOfFact(f);
         const fPol = [...fRefs].filter((r) => r.startsWith('polity:'));
         const sameName = (p: number) => cands.filter((q) => nameOf(q) === nameOf(p)).some((q) => fRefs.has(`polity:${q}`));
+        if (named.length && fPol.length) verifiedSomething = true;
         const targetOk = !named.length || !fPol.length || named.some(sameName);
         if (!targetOk) issue(f, `段に書いた国（${named.map(nameOf).join('・')}）が条件の計算値 ${f.label} の対象（${fPol.join(',')}）にない`);
         else okBy.add(f.id!);
@@ -435,21 +478,37 @@ export function conditionAudit(h: History, nameOf: (polity: number) => string = 
         for (const x of (c.quantities ?? []).filter((y) => y.factId === f.id && y.role === 'value')) {
           const after = c.text.slice(x.at + x.display.length);
           const th = thresholdOf(f);
-          const said = DIRECTION_WORDS.find((w) => w.re.test(after))?.dir;
+          const said = directionAfter(after);
+          let any = false;
           if (said && th && Number.isFinite(f.value) && th.op !== '=') {
             checked.directions++;
+            any = true;
             const actual = f.value > th.at ? 'up' : f.value < th.at ? 'down' : null;
-            if (actual && actual !== said) issue(f, `文は数量 ${x.display} の後に「${said === 'up' ? '上回る' : '下回る'}」向きを書いたが、計算値 ${f.value} は閾値 ${th.at} より${actual === 'up' ? '大きい' : '小さい'}`);
+            if (actual && actual !== said.dir) issue(f, `文は数量 ${x.display} の後に「${said.dir === 'up' ? '上回る' : '下回る'}」向きを書いたが、計算値 ${f.value} は閾値 ${th.at} より${actual === 'up' ? '大きい' : '小さい'}`);
+            // 等号の境界: 値 = 閾値なのに厳密な比較（超える・上回る・未満・下回る）を書いた
+            if (actual === null && said.strict) issue(f, `文は数量 ${x.display} の後に厳密な比較「${said.word}」を書いたが、計算値 ${f.value} は閾値 ${th.at} と等しい（等号の境界）`);
           }
           const ch = CHANGE_WORDS.find((w) => w.re.test(after))?.dir;
           if (ch && /比/.test(f.label) && Number.isFinite(f.value)) {
             checked.changes++;
+            any = true;
             const actual = f.value > 1 ? 'up' : f.value < 1 ? 'down' : null;
             if (actual && actual !== ch) issue(f, `文は数量 ${x.display} の後に「${ch === 'up' ? '増えた' : '減った'}」と書いたが、比 ${f.value} は 1 より${actual === 'up' ? '大きい' : '小さい'}`);
+            if (actual === null) issue(f, `文は数量 ${x.display} の後に「${ch === 'up' ? '増えた' : '減った'}」と書いたが、比 ${f.value} は 1 と等しい（変化なし）`);
           }
+          if (any) verifiedSomething = true;
+          else un.quantities++;
         }
       }
+      if (!verifiedSomething) un.steps++;
     });
+    // (7) 分岐の結果の構造化照合
+    const br = branchIssues(e, byId, nameOf);
+    if (br) {
+      if (br.checked) checked.branches++;
+      else un.branches++;
+      for (const p of br.problems) issues.push({ event: index, kind: e.kind, year: e.year, step: p.step, factId: p.fact.id ?? '', label: p.fact.label, text: p.step >= 0 ? e.claims[p.step].text : e.title, problem: p.problem });
+    }
     for (const f of all) {
       if (f.met === undefined) { ex.reference++; continue; }
       if (!f.id) { ex.noId++; continue; }
@@ -471,5 +530,133 @@ export function conditionAudit(h: History, nameOf: (polity: number) => string = 
     { reason: 'ID のない計算値（古い保存）', count: ex.noId, unit: '計算値' },
     { reason: '解釈の段の依存にだけある満たした条件（解釈は根拠にしないので未被覆として uncovered に数える）', count: ex.inferenceOnly, unit: '計算値' },
   ];
-  return { checked, issues, uncovered: uncoveredConditions(h), excluded };
+  const unverifiable: ConditionExclusion[] = [
+    { reason: '照合できない段: 条件の計算値に依存するが、国名（対象が国の条件）・州の呼び名・比較や変化の語のどれもなく、対象も向きも照合しなかった（依存の存在だけを確かめた）', count: un.steps, unit: '段' },
+    { reason: '比較・変化の語のない条件の数量: 数量の値は数量監査で照合したが、大小の主張がないので向きは照合していない', count: un.quantities, unit: '数量' },
+    { reason: '州の呼び名を書いたが、段の依存する計算値に州の対象（province:）がない: 呼び名の州を ID で照合できない', count: un.regionNoProvince, unit: '段' },
+    { reason: '分岐の結果の照合に必要な計算値（勝敗・服属・内戦の乱数）が見つからない出来事', count: un.branches, unit: '出来事' },
+  ];
+  return { checked, issues, uncovered: uncoveredConditions(h), excluded, unverifiable };
+}
+
+/**
+ * 分岐の結果の構造化照合（ループ 8 の P1-3）: 乱数の判定の成否と、出来事の結果（勝敗・勝者・服属・分立）と、段に書いた結果の対応。
+ * 対象の種類でなければ null
+ */
+export function branchIssues(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: number) => string): { checked: boolean; problems: { step: number; fact: Fact; problem: string }[] } | null {
+  const claims = e.claims ?? [];
+  const stepOf = (f: Fact) => claims.findIndex((c) => (c.deps ?? []).includes(f.id ?? ''));
+  const find = (prefix: string) => [...byId.values()].find((f) => f.label.startsWith(prefix));
+  const problems: { step: number; fact: Fact; problem: string }[] = [];
+  if (e.kind === 'war' && e.roles && e.success !== undefined) {
+    const roll = find('勝敗の乱数');
+    if (!roll) return { checked: false, problems };
+    const { attacker, defender } = e.roles;
+    if (roll.met !== e.success) problems.push({ step: stepOf(roll), fact: roll, problem: `勝敗の乱数の成否（${roll.met}）と出来事の勝敗（success = ${e.success}）が違う` });
+    const winner = e.success ? attacker : defender;
+    if (e.outcome && e.outcome.winner !== winner) problems.push({ step: stepOf(roll), fact: roll, problem: `出来事の勝者（outcome.winner = polity:${e.outcome.winner}）が勝敗（${e.success ? '攻撃側' : '防衛側'} polity:${winner}）と違う` });
+    if (e.outcome && !e.success && e.outcome.gained.length) problems.push({ step: stepOf(roll), fact: roll, problem: '防衛に成功した戦争で州が移っている（outcome.gained）' });
+    const k = stepOf(roll);
+    if (k >= 0) {
+      const said = e.success ? `${nameOf(attacker)}が勝利` : `${nameOf(defender)}が防衛に成功`;
+      const wrong = e.success ? `${nameOf(defender)}が防衛に成功` : `${nameOf(attacker)}が勝利`;
+      if (!claims[k].text.includes(said) || (nameOf(attacker) !== nameOf(defender) && claims[k].text.includes(wrong))) problems.push({ step: k, fact: roll, problem: `勝敗の段に書いた結果が、出来事の勝敗（${said}）と合わない` });
+    }
+    return { checked: true, problems };
+  }
+  if (e.kind === 'annex' && e.outcome?.how === 'submit') {
+    const roll = find('服属の乱数');
+    if (!roll) return { checked: false, problems };
+    if (roll.met !== true) problems.push({ step: stepOf(roll), fact: roll, problem: `服属の乱数の判定が満たされていない（met = ${roll.met}）のに、出来事は服属` });
+    return { checked: true, problems };
+  }
+  if (e.kind === 'civilwar') {
+    const roll = find('内戦の乱数');
+    if (!roll) return { checked: false, problems };
+    // カードで決めた内戦は乱数を使わない（met 未定義）。乱数で決めたなら満たしている
+    if (roll.met === false) problems.push({ step: stepOf(roll), fact: roll, problem: '内戦の乱数の判定が満たされていない（met = false）のに、出来事は内戦' });
+    if (!e.split || !e.split.parties.length) problems.push({ step: stepOf(roll), fact: roll, problem: '内戦の出来事に分立した国（split.parties）がない' });
+    return { checked: true, problems };
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------ 計算済みの歴史として表示する記録の照合（ループ 8 の P1-2）
+/**
+ * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術の語。
+ * 物語・返答の検査（ai/common.ts）と、計算済みの歴史として表示する題の検査で共有する
+ */
+export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+/** 計算値の段に書かれていても、因果・解釈の語を含む文は計算済みの歴史に入れない（モデル・解釈の欄へ分ける） */
+export const INTERPRETIVE_TERMS = /解釈|推測|考えられ|と思われ|のだろう|に違いない/;
+
+/** 計算済みの歴史として表示する記録（照合した段だけ。照合できなかった段・モデル・解釈は別の欄） */
+export interface VerifiedEventRecord {
+  index: number;
+  year: number;
+  /** 題（照合できなければ titleProblem に理由を入れ、表示側は題を歴史の枠に出さない） */
+  title: string;
+  titleProblem: string | null;
+  /** 照合した計算値の段の文（依存の計算値の実在・対象・時点・数量・国名・州の呼び名・条件の対応を照合済み） */
+  computed: string[];
+  /** 計算値の型だが照合できなかった段（歴史の枠に入れない）と理由 */
+  unverified: { text: string; reason: string }[];
+  /** モデルの規則・解釈の段（計算済みの歴史ではない。因果のつながりはここ） */
+  interpretive: { text: string; nature: ClaimNature }[];
+}
+
+/**
+ * 年代記の出来事を、計算済みの歴史として表示する前に照合する（ループ 8 の P1-2）。生成時の型（nature = computed）をそのまま信じず、段ごとに:
+ *  - 依存（deps）があり、すべてこの出来事の計算値で、対象と時点を持ち、時点（観測年）が出来事の年以前・記録年が出来事の年
+ *  - 数量・国名の監査（auditEvent）と、条件の段ごとの対応（conditionAudit）の問題がない
+ *  - 因果・解釈の語（INTERPRETIVE_TERMS）を含まない（含めばモデル・解釈の欄へ）
+ * 題は、書かれた国名がすべて出来事の国か計算値の対象で、計算していない種類の出来事の語を含まないこと。
+ * 型のない古い保存の段は、すべて照合できない段とする
+ */
+export function verifyEventRecord(h: History, index: number, nameOf: (polity: number) => string = (p) => h.polities[p]?.name ?? ''): VerifiedEventRecord {
+  const e = h.events[index];
+  const out: VerifiedEventRecord = { index, year: e.year, title: e.title, titleProblem: null, computed: [], unverified: [], interpretive: [] };
+  const facts = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
+  const byId = new Map(facts.filter((f) => f.id).map((f) => [f.id!, f]));
+  const refs = new Set(facts.flatMap((f) => [...refsOf(f)]));
+  // 題: 国名と、計算していない種類の出来事の語。国名ではない語（宗教・民族・動機・政体の名前）は先に伏せる
+  // （「安全保障のジレンマ」の中の「レン」のような、片仮名の部分一致を国名と数えない）
+  const mask = [...h.religions.map((r) => r.name), ...h.cultures.map((x) => x.name), ...Object.values(MOTIVE_INFO).map((m) => m.name), ...Object.values(KIND_NAME), ...Object.values(RELIGION_KIND)];
+  const all = h.polities.map((p) => p.id);
+  /** 文中の国名のうち、出来事の国にも、allowed の対象にもない国 */
+  const strayIn = (text: string, allowed: Set<string>) => namedPolities(text, all, nameOf, mask)
+    .filter((p) => !h.polities.some((q) => nameOf(q.id) === nameOf(p) && (e.polities.includes(q.id) || allowed.has(`polity:${q.id}`))));
+  const stray = strayIn(e.title, refs);
+  const un = e.title.match(UNMODELED_TERMS);
+  if (stray.length) out.titleProblem = `題の国（${stray.map(nameOf).join('・')}）が出来事の国・計算値の対象にない`;
+  else if (un) out.titleProblem = `題に計算していない種類の出来事・技術の語「${un[0]}」がある`;
+  const typed = !!e.claims && e.claims.length === e.chain.length;
+  if (!typed) {
+    for (const text of e.chain) out.unverified.push({ text, reason: '型のない出来事（古い保存）: 段の型と依存がないので照合できない' });
+    return out;
+  }
+  const qIssues = auditEvent(h, index, nameOf);
+  const cIssues = conditionAudit({ ...h, events: [e] }, nameOf).issues;
+  e.claims!.forEach((c, k) => {
+    if (c.nature !== 'computed') { out.interpretive.push({ text: c.text, nature: c.nature }); return; }
+    const reasons: string[] = [];
+    if (!c.deps?.length) reasons.push('依存する計算値がない');
+    for (const d of c.deps ?? []) {
+      const f = byId.get(d);
+      if (!f) { reasons.push(`依存 ${d} がこの出来事の計算値にない`); continue; }
+      if (!f.target || f.year === undefined) reasons.push(`依存 ${d} に対象か時点がない`);
+      else if (f.year > e.year) reasons.push(`依存 ${d} の時点 ${f.year} が出来事の年 ${e.year} より後`);
+      if (f.recordedYear !== undefined && f.recordedYear !== e.year) reasons.push(`依存 ${d} の記録年 ${f.recordedYear} が出来事の年 ${e.year} と違う`);
+    }
+    // 段の国名は、世界のすべての国の名前で探す（出来事の国の名前だけで探すと、関係のない国の名前を見逃す）
+    const stepRefs = new Set((c.deps ?? []).flatMap((d) => { const f = byId.get(d); return f ? [...refsOf(f)] : []; }));
+    const strayStep = strayIn(c.text, stepRefs);
+    if (strayStep.length) reasons.push(`段の国（${strayStep.map(nameOf).join('・')}）が出来事の国・依存の計算値の対象にない`);
+    for (const x of qIssues) if (x.step === k) reasons.push(x.problem);
+    for (const x of cIssues) if (x.step === k) reasons.push(x.problem);
+    if (INTERPRETIVE_TERMS.test(c.text)) { out.interpretive.push({ text: c.text, nature: 'inference' }); return; }
+    if (reasons.length) out.unverified.push({ text: c.text, reason: [...new Set(reasons)].join(' / ') });
+    else out.computed.push(c.text);
+  });
+  return out;
 }

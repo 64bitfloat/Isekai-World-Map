@@ -42,6 +42,11 @@ export interface AuditRow {
   maxValue: number | null;
   /** 境界の入力での値（監査の式の値 = 実際の関数の値をテストで照合する） */
   boundary?: { input: string; value: number }[];
+  /**
+   * 根拠の区分（ループ 8 の P1-5）: 地球由来の知見（何に倣ったか）と、調整用の仮定（係数・閾値・式の形など、実証の値ではないもの）を分ける。
+   * 架空要素（マナ・魔石・魔族と、そこから導出したもの）は earth を「架空」とする
+   */
+  grounds?: { earth: string; assumption: string };
 }
 
 /** 中世より後の技術（エンジンに入れない）。一覧上の宣言で、探索した対象は excludedTechScan */
@@ -149,8 +154,78 @@ export function medievalAudit(): AuditRow[] {
     row({ category: '戦争の動機', source: `motive:${k}`, name: `動機: ${MOTIVE_INFO[k].name}`, unlock: 0, until: null, prerequisite: '動機ごとの地理・資源・信仰の条件（年代記の計算値）', effect: `講和の目的の倍率 ×${GOAL_MULT[k]}`, max: `×${GOAL_MULT[k]}`, maxValue: GOAL_MULT[k] });
   }
 
-  for (const t of EXCLUDED_TECH) row({ category: '含まないもの', name: t, unlock: null, until: null, prerequisite: '一覧上の宣言（実装全体の証明ではない）', effect: `計算に入れていない（中世上限）。探索した語: ${EXCLUDED_TERMS[t].source}（探した対象は excludedTechScan）`, max: '—', maxValue: null });
+  for (const t of EXCLUDED_TECH) row({ category: '含まないもの', name: t, unlock: null, until: null, prerequisite: '一覧上の宣言（実装全体の証明ではない）', effect: `計算に入れていない（中世上限）。探索した語: ${EXCLUDED_TERMS[t].source}（探した対象は excludedTechScan と implementationTechScan）`, max: '—', maxValue: null });
+  for (const r of rows) r.grounds = groundsOf(r);
   return rows;
+}
+
+const FICTIONAL = '架空（マナ・魔石・魔族とその導出。docs/思想・要件.md の「架空要素の範囲」）';
+/** 行ごとの根拠の区分（地球由来の知見 / 調整用の仮定）。手で書いた対応で、出典の検証ではない */
+export function groundsOf(r: AuditRow): { earth: string; assumption: string } {
+  const n = r.name;
+  if (r.category === '含まないもの') return { earth: '中世上限（ユーザー指定の時代の上限）', assumption: '—' };
+  if (r.source?.startsWith('specialty:')) {
+    const d = SPECIALTY_DEFS.find((x) => `specialty:${x.id}` === r.source);
+    return d?.basis === 'mana'
+      ? { earth: FICTIONAL, assumption: '産物の存在そのものと、適性の閾値・係数（関数の境界値）は仮定' }
+      : { earth: '地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの', assumption: '適性の区間・係数（台形関数の境界値）と伝播の速さは調整用の仮定' };
+  }
+  if (r.source?.startsWith('polity:')) {
+    return r.source === 'polity:arcane'
+      ? { earth: FICTIONAL, assumption: '判定の差 +0.4・係数（徴兵 ×0.85・魔導産業 ×1.3）は仮置き' }
+      : { earth: '中世の政体の類型（王国・神権政・辺境の軍事領・遊牧国家・商業都市国家）に倣う', assumption: '判定の閾値と係数（徴兵・防衛・交易の倍率）は仮置き' };
+  }
+  if (r.source?.startsWith('motive:')) return { earth: '戦争原因の類型（資源・安全保障・宗教・領土回復など）に倣う', assumption: '講和の目的の倍率は仮定' };
+  if (r.source?.startsWith('decision:') || r.category === '選択肢') return { earth: '開戦・内戦・独立・崩壊の要因（動機・兵力差・広げすぎ・征服地・継承の危機）は地球の歴史の議論に倣う', assumption: '確率の式の形と係数・上限は調整用の仮定（実証の係数ではない）' };
+  if (r.category === '魔石') return { earth: FICTIONAL, assumption: '上乗せ率・消費の倍率・富の係数は仮定' };
+  const table: Record<string, { earth: string; assumption: string }> = {
+    '統治の到達範囲': { earth: '前近代の統治は交通の日数で届く範囲に限られる（道路・騎馬・使者）', assumption: '40 → 120 日・富で最大 ×1.6・smoothstep の形は調整用の仮定' },
+    '農法・道具の改良': { earth: '前近代の農業生産は収容力の一部しか実現せず、農法・道具の改良で漸進的に伸びる', assumption: '実現率 0.015 → 0.15 と魔導産業の上乗せは仮定' },
+    '青銅器': { earth: '青銅器時代の銅・錫の需要と遠距離の入手', assumption: `終わる年 ${BRONZE_END} は時間軸を合わせた仮定` },
+    '製鉄': { earth: '製鉄の普及で鉄の産地が求められる', assumption: `始まる年 ${IRON_START} は時間軸を合わせた仮定` },
+    '普遍宗教': { earth: '枢軸時代（交易と都市化の進んだ地域で普遍宗教が成立）', assumption: '通行量 0.5・人口 1.5 倍・確率 0.005〜0.01・宗教の上限数は仮定' },
+    '勝利確率': { earth: '兵力差が勝敗を左右する（ランチェスターの二乗則の形を借りる）', assumption: '兵力比² / (1 + 兵力比²) の形の採用そのものがモデルの仮定（実証の係数ではない）' },
+    '征服の勢い': { earth: '勝利による威信と周辺の追従（バンドワゴン）', assumption: '+0.2 + 0.06 × √州・減衰・上限は仮定' },
+    '講和で取れる州の上限': { earth: '講和の割譲は戦力差と戦争目的による', assumption: '式の形と目的の倍率は仮定' },
+    '局地的な兵力比の係数': { earth: '地形の障壁・城塞・兵站の距離・同盟の加勢が防衛を有利にする', assumption: `係数（障壁 ${WAR_RATIO_COEF.barrier}・砦 ${WAR_RATIO_COEF.fortress}・加勢 ${WAR_RATIO_COEF.ally}・兵站 ${WAR_RATIO_COEF.reachAtk}・戦時中 ${WAR_RATIO_COEF.atWar}）は調整用の仮定` },
+    '王位継承の危機': { earth: '継承の危機は中世国家の弱体化の主因（継承戦争）', assumption: `防衛力 ×${WAR_RATIO_COEF.crisis}・発生率 ${CRISIS_RATE}・期間 20 年は調整用の仮定で、実証的な根拠はない` },
+  };
+  const hit = Object.keys(table).find((k) => n.includes(k));
+  return hit ? table[hit] : { earth: '（未分類）', assumption: '（未分類）' };
+}
+
+/**
+ * 実装と表示の文の探索（ループ 8 の P1-5）: 含まないもの（EXCLUDED_TERMS）と計算していない種類の出来事の語を、
+ * 実装のソース（文字列・コメントを含む全行）と、生成した表示の文（年代記・人物・地名・首都・遺跡など）から探す。
+ * 否定・除外の文脈（計算していない・含まない・中世まで など）の行と、中世に存在した技術（木版印刷）の行は許可し、理由を残す。
+ * ソースの読み込みは呼び出し側（テスト）が行う（ブラウザの実行時にはファイルを読まない）
+ */
+export const IMPLEMENTATION_ALLOW: { re: RegExp; path?: RegExp; reason: string }[] = [
+  { re: /計算していない|計算に入れていない|含まない|入れない|書かない|未実装|中世上限|中世の上限|中世まで|技術は中世|ではない|EXCLUDED|UNMODELED|禁止/, reason: '否定・除外の文脈（含まないものの宣言・禁止語の一覧・注記）' },
+  { re: /^\s*'[^']+': \/.*\/,?\s*$/, path: /medievalAudit\.ts$/, reason: '含まないものの探索語の定義（EXCLUDED_TERMS）' },
+  { re: /id: '(E04|E07)'/, path: /factorCatalog\.ts$/, reason: '要因の目録（docs/factors-100.md の候補の一覧）の未実装の候補。計算・分岐点のカードでは使っていない（災害・疫病は未実装）' },
+  { re: /木版印刷/, reason: '木版印刷は中世（8 世紀頃）に存在した技術で、中世上限の内側' },
+];
+export function implementationTechScan(files: readonly { path: string; text: string }[], display: readonly { where: string; text: string }[] = []): {
+  files: number; lines: number; displayTexts: number;
+  hits: { term: string; where: string; text: string }[];
+  allowed: { term: string; where: string; reason: string }[];
+} {
+  const terms: { term: string; re: RegExp }[] = [...EXCLUDED_TECH.map((t) => ({ term: t, re: EXCLUDED_TERMS[t] })), { term: '計算していない出来事（疫病・災害）', re: /疫病|伝染病|黒死病|ペスト|天然痘|地震|噴火|津波|隕石/ }];
+  const hits: { term: string; where: string; text: string }[] = [];
+  const allowed: { term: string; where: string; reason: string }[] = [];
+  let lines = 0;
+  const check = (where: string, text: string, path = '') => {
+    for (const t of terms) {
+      if (!t.re.test(text)) continue;
+      const ok = IMPLEMENTATION_ALLOW.find((a) => a.re.test(text) && (!a.path || a.path.test(path)));
+      if (ok) allowed.push({ term: t.term, where, reason: ok.reason });
+      else hits.push({ term: t.term, where, text: text.trim().slice(0, 120) });
+    }
+  };
+  for (const f of files) f.text.split('\n').forEach((line, k) => { lines++; check(`${f.path}:${k + 1}`, line, f.path); });
+  for (const d of display) check(d.where, d.text);
+  return { files: files.length, lines, displayTexts: display.length, hits, allowed };
 }
 
 /** 登録元のキーのうち、一覧に載っていないもの（空なら網羅） */
@@ -178,8 +253,8 @@ export function excludedTechScan(h?: History): { searched: string[]; hits: { ter
 }
 
 export function formatMedievalAudit(rows = medievalAudit()): string {
-  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 |\n|---|---|---|---|---|---|';
-  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} |`);
+  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 | 地球由来の知見 | 調整用の仮定 |\n|---|---|---|---|---|---|---|---|';
+  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} | ${r.grounds?.earth ?? '—'} | ${r.grounds?.assumption ?? '—'} |`);
   return [head, ...body].join('\n');
 }
 /** 監査の範囲の注記（表の下に添える）: 登録元との照合の件数と、含まないものの扱い */
