@@ -74,6 +74,9 @@
 
   --font-sans: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', 'Noto Sans JP', system-ui, sans-serif;
   --font-serif: 'Shippori Mincho B1', 'Yu Mincho', 'Hiragino Mincho ProN', 'Noto Serif JP', serif;
+  /* 英字の題字・国名は刻字系（Cinzel）、英字の小さい注記は古書系（IM Fell English）。和文は字形を持たないので明朝へ落ちる */
+  --font-engrave: 'Cinzel', 'Shippori Mincho B1', 'Yu Mincho', 'Hiragino Mincho ProN', serif;
+  --font-oldbook: 'IM Fell English', 'Shippori Mincho B1', 'Yu Mincho', 'Hiragino Mincho ProN', serif;
   --font-mono: 'Zen Maru Gothic', 'Hiragino Maru Gothic ProN', 'Yu Gothic UI', system-ui, sans-serif;
 }
 
@@ -103,6 +106,12 @@ h4,
 .font-display {
   font-family: var(--font-serif);
   letter-spacing: 0.02em;
+}
+
+/* 英字の題字（刻字系） */
+.font-engrave {
+  font-family: var(--font-engrave);
+  letter-spacing: 0.08em;
 }
 
 /* 羊皮紙の質感: 紙の地にごく淡い繊維のむら（SVG のノイズ）を重ねる */

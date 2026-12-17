@@ -7,6 +7,7 @@ import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
 import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, checkReply, type ReplyCheck, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
 import type { EventRecord } from '../ai/context';
+import { InfoTip } from './ui';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
 /** 地点タブの下半分: 環境データ・保存済みの記録・AI 対話 */
@@ -75,19 +76,32 @@ function SavedRecord({ ctx }: { ctx: PointContext }) {
   );
 }
 
+/** 引用した根拠: 本文には「根拠 N 件」の語だけを置き、タップで ID・項目・値・分類を開く（本文を ID で埋めない） */
 function EvidenceChips({ ids, ctx }: { ids: string[]; ctx: PointContext }) {
   const byId = new Map(ctx.evidence.map((e) => [e.id, e]));
+  if (!ids.length) return null;
   return (
-    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
-      {ids.map((id) => {
-        const e = byId.get(id);
-        return (
-          <span key={id} title={e ? `${e.label}: ${e.value}（${e.group}・${scopeText(e.scope)}・${NATURE_LABEL[e.nature]}${e.subject === 'fictional' ? '・架空の対象' : ''}）` : '（この地点のデータにない ID）'} className="cursor-help rounded bg-sky-950 px-1 font-mono text-[10px] text-sky-300">
-            {id}
-            {e ? ` ${e.label}` : ''}
-          </span>
-        );
-      })}
+    <span className="ml-1 text-[10px] text-sky-300">
+      <InfoTip label={`根拠 ${ids.length} 件`}>
+        <ul className="space-y-0.5">
+          {ids.map((id) => {
+            const e = byId.get(id);
+            return (
+              <li key={id}>
+                <span className="rounded bg-sky-950 px-1 font-mono text-[10px] text-sky-300">{id}</span>{' '}
+                {e ? (
+                  <>
+                    <span className="text-slate-400">{e.label}:</span> <span className="text-slate-200">{e.value}</span>
+                    <span className="text-[10px] text-slate-500">（{e.group}・{scopeText(e.scope)}・{NATURE_LABEL[e.nature]}{e.subject === 'fictional' ? '・架空の対象' : ''}）</span>
+                  </>
+                ) : (
+                  <span className="text-rose-300">（この地点のデータにない ID）</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </InfoTip>
     </span>
   );
 }
@@ -372,7 +386,11 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
               <li key={r.index}>
                 <span className="font-mono text-[10px] text-slate-400">{r.year}年</span>{' '}
                 {r.titleProblem ? <span className="text-[10px] text-amber-300">（題は照合できないので出さない: {r.titleProblem}）</span> : r.title}
-                <span className="ml-1 font-mono text-[9px] text-slate-500">ev:{r.index}</span>
+                <span className="ml-1 text-[9px] text-slate-500">
+                  <InfoTip label="記録">
+                    <p className="font-mono">根拠 ID ev:{r.index}</p>
+                  </InfoTip>
+                </span>
                 {/* 照合した計算値の段だけ。段の頭の「→」（因果のつながり）は計算した値ではないので外し、個別の記録として並べる */}
                 {r.computed.length > 0 && <p className="pl-2 text-[9px] text-slate-500">照合した段（生成の定型文と構造化記録の値の対応を照合。定型文が言う関係・段の間の意味・因果は未検証）</p>}
                 {r.computed.length > 0 && (
@@ -404,13 +422,20 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
         </p>
         <p className="text-[10px] text-amber-200/80">{NARRATIVE_FICTION_NOTE}</p>
         <p className="mt-0.5 italic leading-relaxed">
+          {/* 引用の ID・根拠なし・注は本文に挟まず、文をタップしたときに出す。不採用だけは読み違えないよう本文に残す */}
           {items.map((x, k) => (
             <span key={k} className={x.status === 'rejected' ? 'text-rose-300 line-through' : 'text-amber-100/90'}>
-              {x.text}
-              {x.evidence.length > 0 && <sup className="ml-0.5 font-mono text-[9px] not-italic text-sky-400">{x.evidence.join(',')}</sup>}
-              {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-rose-400">不採用</sup>}
-              {x.status === 'story' && <sup className="ml-0.5 text-[9px] not-italic text-slate-500">根拠なし</sup>}
-              {x.note && x.status !== 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-amber-400">注</sup>}{' '}
+              {x.evidence.length > 0 || x.status === 'story' || x.note ? (
+                <InfoTip label={x.text} className="italic">
+                  <p className="not-italic">{x.status === 'ok' ? `創作の文。引用 ${x.checked.ids} 件と数値 ${x.checked.quantities} 件を照合` : x.status === 'story' ? '創作の文。根拠を引かない語り（根拠なし）' : '不採用'}</p>
+                  {x.evidence.length > 0 && <p className="font-mono text-[10px] text-sky-300">引用: {x.evidence.join(', ')}</p>}
+                  {x.note && <p className="text-amber-300">注: {x.note}</p>}
+                  {x.sources.length > 0 && <p className="text-slate-400">引用した記録（計算値）: {x.sources.join(' / ')}</p>}
+                </InfoTip>
+              ) : (
+                x.text
+              )}
+              {x.status === 'rejected' && <sup className="ml-0.5 text-[9px] not-italic text-rose-400">不採用</sup>}{' '}
             </span>
           ))}
         </p>

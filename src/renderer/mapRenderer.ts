@@ -399,8 +399,9 @@ const ATLAS_LUT = buildLut(
 export function renderLayerPixels(world: World, layer: LayerId, terrain: HiResTerrain): Uint8ClampedArray {
   switch (layer) {
     case 'parchment':
-    case 'political':
       return renderParchment(world, terrain);
+    case 'political':
+      return renderPoliticalBase(world, terrain);
     case 'tectonic':
       return renderTectonic(world, terrain);
     case 'climate':
@@ -673,6 +674,61 @@ function renderParchment(_world: World, t: HiResTerrain): Uint8ClampedArray {
       // 海の紙質感をやや強く
       const s2 = 1 + (shade[i] - 1) * 0.25;
       c = [c[0] * s2, c[1] * s2, c[2] * s2];
+    }
+    const o = i * 4;
+    out[o] = c[0] * grain;
+    out[o + 1] = c[1] * grain;
+    out[o + 2] = c[2] * grain;
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/**
+ * 国家地図の下地（古地図の体裁）: 海も陸と同じ系統の羊皮紙色にし、海と陸の境は墨の海岸線と、
+ * 海側に沿う細い水線（古地図の海岸のなぞり線）で示す。海の水深の色・雲のようなむらは描かない。
+ * 陸は国の水彩の塗りが乗るので、色を淡く・陰影を控えめにする。
+ */
+const PB_SEA: RGB = [229, 218, 188];
+const PB_LAKE: RGB = [221, 214, 190];
+const PB_INK: RGB = [74, 56, 38];
+
+function renderPoliticalBase(_world: World, t: HiResTerrain): Uint8ClampedArray {
+  const { W, H, elevation, shade, detail, aridity, temperature, tWarm, koppen, lake } = t;
+  const land = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) land[i] = elevation[i] >= 0 && !lake[i] ? 1 : 0;
+  const dist = coastDistance(land, W, H, 16);
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const e = elevation[i];
+    const d = dist[i];
+    // 紙のむらは陸海で同じ（海だけ質感を変えない）
+    const grain = 1 - 0.035 * (detail[i] * 0.5 + 0.5) - 0.02 * Math.abs(detail[(i * 7 + 13) % (W * H)]);
+    let c: RGB;
+    if (land[i]) {
+      const ai = aridity[i] * (1 + 0.15 * detail[i]);
+      let base = mix(P_DRY, P_STEPPE, smoothstep(0.3, 0.8, ai));
+      const wet = mix(PAPER, mix(P_FOREST, P_JUNGLE, smoothstep(16, 23, temperature[i])), smoothstep(1.1, 2.2, ai));
+      base = mix(base, wet, smoothstep(0.75, 1.3, ai));
+      base = mix(base, P_COLD, smoothstep(12, 6, tWarm[i]));
+      base = mix(base, P_HIGH, smoothstep(1200, 3600, e) * 0.7);
+      const snow = koppen[i] === Koppen.EF ? 1 : e > 600 ? smoothstep(-3, -10, temperature[i]) : 0;
+      base = mix(base, P_SNOW, snow);
+      // 地の色は紙へ寄せて淡く（国の塗りと山の陰影が主役）
+      base = mix(base, PAPER, 0.35);
+      const sh = 1 + (shade[i] - 1) * 0.85;
+      c = [base[0] * sh, base[1] * sh * 0.99, base[2] * sh * 0.96];
+      if (d < 1.2) c = mix(c, PB_INK, 0.8);
+    } else if (lake[i]) {
+      c = PB_LAKE;
+      if (d < 1.2) c = mix(c, PB_INK, 0.65);
+      else if (d > 2.6 && d < 3.6) c = mix(c, PB_INK, 0.12);
+    } else {
+      c = PB_SEA;
+      // 海岸線の墨と、沿岸に 2 本の細い水線（外ほど淡い）
+      if (d < 1.0) c = mix(c, PB_INK, 0.55);
+      else if (d > 3.2 && d < 4.2) c = mix(c, PB_INK, 0.16);
+      else if (d > 7.2 && d < 8.1) c = mix(c, PB_INK, 0.08);
     }
     const o = i * 4;
     out[o] = c[0] * grain;

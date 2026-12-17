@@ -1,16 +1,25 @@
-// 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える
+// 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える。
+// 高さは固定（内容が多いタブは中でスクロール）で、タブを切り替えてもタブの列は動かない。上の帯をドラッグして動かせる（位置と大きさの基準は上辺）
 import { LINEAGE_NOTE } from '../engine/overview';
-import { useLayoutEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { BASIS_LABEL, politiesAt, polityTitle, snapshotAt } from '../engine/history';
+import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
 import { nationTraits, TONE_NAME } from '../engine/nationTraits';
 import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
-import { KeepScroll, SectionTitle, TabBar } from './ui';
+import { InfoTip, KeepScroll, SectionTitle, TabBar } from './ui';
 import { CapitalSection, PersonsSection, RuinSection } from './LoreSections';
+import { polityNameOf, polityTitleOf } from './names';
+import { RenamePanel, type RenameTarget } from './RenamePanel';
+
+/** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
+const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
+/** ドラッグで画面の外へ出しても、この幅・高さだけは見えて掴めるように残す */
+const GRAB_KEEP_X = 96;
+const GRAB_KEEP_Y = 44;
 
 type PopTab = 'overview' | 'traits' | 'specialties' | 'history' | 'diplomacy';
 const TABS: { id: PopTab; label: string }[] = [
@@ -33,64 +42,130 @@ export function NationPopup() {
   const toggleWatch = useWorldStore((s) => s.toggleWatch);
   useWorldStore((s) => s.sessionRev);
   const popupAt = useWorldStore((s) => s.popupAt);
+  const popupPos = useWorldStore((s) => s.popupPos);
+  const setPopupPos = useWorldStore((s) => s.setPopupPos);
   const [tab, setTab] = useState<PopTab>('overview');
+  const [rename, setRename] = useState<RenameTarget | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const open = !!world && !!history && history.world === world && polity !== null && !!history.polities[polity];
-  // 押した点の右下に置き、はみ出すなら左側へ。上下は操作バーの上に収める。押した点そのものは隠さない
+  /** ドラッグした位置を、地図の中で掴める範囲に収める */
+  const clampDragged = (left: number, top: number) => {
+    const el = ref.current;
+    const parent = el?.offsetParent as HTMLElement | null;
+    if (!el || !parent) return { left, top };
+    const pw = parent.clientWidth, ph = parent.clientHeight, w = el.offsetWidth;
+    return {
+      left: Math.round(Math.max(GRAB_KEEP_X - w, Math.min(pw - GRAB_KEEP_X, left))),
+      top: Math.round(Math.max(0, Math.min(ph - GRAB_KEEP_Y, top))),
+    };
+  };
+  // ドラッグで動かした位置があればそこ（閉じて開き直しても保つ）。なければ押した点の右下に置き、はみ出すなら左側へ。
+  // 上下は操作バーの上に収める。押した点そのものは隠さない。高さは固定なので、タブを切り替えても位置は変わらない
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!open || !el || !popupAt) {
+    if (!open || !el || (!popupAt && !popupPos)) {
       setPos(null);
       return;
     }
     const place = () => {
       const parent = el.offsetParent as HTMLElement | null;
       if (!parent) return;
-      const pw = parent.clientWidth, ph = parent.clientHeight;
-      const barH = parseFloat(getComputedStyle(parent).getPropertyValue('--bar-h')) || 0;
-      const w = el.offsetWidth, h = el.offsetHeight;
-      const gap = 16, margin = 8;
-      let left = popupAt.x + gap;
-      if (left + w > pw - margin) left = popupAt.x - gap - w;
-      left = Math.max(margin, Math.min(pw - w - margin, left));
-      const top = Math.max(margin, Math.min(ph - barH - 16 - h, popupAt.y - 48));
+      let left: number, top: number;
+      if (popupPos) {
+        ({ left, top } = clampDragged(popupPos.left, popupPos.top));
+      } else {
+        const pw = parent.clientWidth, ph = parent.clientHeight;
+        const barH = parseFloat(getComputedStyle(parent).getPropertyValue('--bar-h')) || 0;
+        const w = el.offsetWidth, h = el.offsetHeight;
+        const gap = 16, margin = 8;
+        left = popupAt!.x + gap;
+        if (left + w > pw - margin) left = popupAt!.x - gap - w;
+        left = Math.max(margin, Math.min(pw - w - margin, left));
+        top = Math.max(margin, Math.min(ph - barH - 16 - h, popupAt!.y - 48));
+      }
       setPos((p) => (p && p.left === left && p.top === top ? p : { left, top }));
     };
     place();
     const ro = new ResizeObserver(place);
-    ro.observe(el);
     if (el.offsetParent) ro.observe(el.offsetParent);
     return () => ro.disconnect();
-  }, [open, popupAt, polity, tab]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, popupAt, popupPos, polity]);
   if (!open) return null;
+
+  // 上の帯のドラッグ（Pointer Events: マウス・タッチ・ペン）。ボタン・入力欄の上では始めない。文字の選択と地図のパンは起こさない
+  const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button, input, label, select, a')) return;
+    const el = ref.current;
+    if (!el) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, left: el.offsetLeft, top: el.offsetTop };
+  };
+  const onDragMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    e.preventDefault();
+    const next = clampDragged(d.left + e.clientX - d.x, d.top + e.clientY - d.y);
+    setPos(next);
+  };
+  const onDragEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    drag.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+    const el = ref.current;
+    if (el && (Math.abs(e.clientX - d.x) > 2 || Math.abs(e.clientY - d.y) > 2)) setPopupPos({ left: el.offsetLeft, top: el.offsetTop });
+  };
 
   const p = history.polities[polity];
   const snap = snapshotAt(history, year);
   const cur = politiesAt(history, year).find((x) => x.id === polity);
   const events = history.events.filter((e) => e.year <= year && e.polities.includes(polity));
   const wars = events.filter((e) => e.kind === 'war');
-  const parent = p.parent >= 0 ? history.polities[p.parent] : null;
+  const parent = p.parent >= 0 ? p.parent : null;
   const traits = cur ? nationTraits(history, polity, year) : null;
 
   return (
     <div
       ref={ref}
-      className={`paper sheet absolute z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${pos ? '' : 'left-3 top-3'} ${popupAt && !pos ? 'invisible' : ''}`}
-      style={{ maxHeight: 'calc(100% - var(--bar-h, 0px) - 2rem)', ...(pos ? { left: pos.left, top: pos.top } : {}) }}
+      className={`paper sheet absolute z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${pos ? '' : 'left-3 top-3'} ${(popupAt || popupPos) && !pos ? 'invisible' : ''}`}
+      style={{ height: POPUP_H, ...(pos ? { left: pos.left, top: pos.top } : {}) }}
       role="dialog"
-      aria-label={`${p.name}の詳細`}
+      aria-label={`${polityNameOf(history, polity)}の詳細`}
     >
-      <div className="flex items-start gap-2 px-3 pb-1.5 pt-2.5">
+      <div
+        className="flex shrink-0 cursor-grab touch-none select-none items-start gap-2 px-3 pb-1.5 pt-2.5 active:cursor-grabbing"
+        onPointerDown={onDragStart}
+        onPointerMove={onDragMove}
+        onPointerUp={onDragEnd}
+        onPointerCancel={onDragEnd}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button, input, label, select, a')) return;
+          setPopupPos(null);
+        }}
+        title="ドラッグで移動・ダブルクリックで自動の位置に戻す"
+      >
         <span className="mt-1 inline-block h-4 w-4 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${p.color.join(',')})` }} />
         <div className="min-w-0 flex-1">
-          <h2 className="truncate text-base font-bold text-slate-100">{polityTitle(history, polity, year)}</h2>
+          <div className="flex min-w-0 items-center gap-1">
+            <h2 className="truncate text-base font-bold text-slate-100">{polityTitleOf(history, polity, year)}</h2>
+            {session && (
+              <button type="button" onClick={() => setRename({ kind: 'polity', polity })} className="shrink-0 rounded-full p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200" aria-label="国名を変える" title="国名を変える（命名規則の候補・自由入力）">
+                <Pencil className="h-3 w-3" />
+              </button>
+            )}
+          </div>
           <div className="text-[11px] text-slate-400">
             建国 {p.founded} 年{p.fell !== null && p.fell <= year ? ` ・ 滅亡 ${p.fell} 年` : ''}
-            {parent && ` ・ ${parent.name}から独立`}
+            {parent !== null && ` ・ ${polityNameOf(history, parent)}から独立`}
             {!cur && (year < p.founded ? '（まだ存在しない）' : '（この年には存在しない）')}
           </div>
         </div>
+        <GripHorizontal className="mt-1.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden />
         {session && (
           <label className="mt-1 flex shrink-0 items-center gap-1 text-[10px] text-slate-400" title="注目国があると、注目国が関わる分岐点だけを提示します">
             <input type="checkbox" className="accent-amber-600" checked={session.policy.watched.includes(polity)} onChange={() => toggleWatch(polity)} />
@@ -102,6 +177,7 @@ export function NationPopup() {
         </button>
       </div>
       <TabBar tabs={TABS} value={tab} onChange={setTab} />
+      {rename && <RenamePanel target={rename} onClose={() => setRename(null)} />}
 
       <KeepScroll show={tab === 'overview'} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
         {cur && (
@@ -121,14 +197,22 @@ export function NationPopup() {
                     <dt className="text-slate-400">言語</dt>
                     <dd className="text-slate-100">
                       {languageName(history, snap.culture[snap.capital[polity]])}（{familyName(history, history.cultures[snap.culture[snap.capital[polity]]].family)}）
-                      <div className="text-[10px] text-slate-400">系譜: {lineageOf(history, snap.culture[snap.capital[polity]]).map((c) => languageName(history, c)).join(' → ')}</div>
-                      <div className="text-[10px] text-slate-500">{LINEAGE_NOTE}</div>
+                      <div className="text-[10px] text-slate-400">
+                        <InfoTip label="系譜">
+                          <p className="text-[10px] text-slate-400">{LINEAGE_NOTE}</p>
+                        </InfoTip>
+                        : {lineageOf(history, snap.culture[snap.capital[polity]]).map((c) => languageName(history, c)).join(' → ')}
+                      </div>
                     </dd>
                   </>
                 )}
                 <dt className="text-slate-400">統治の形</dt>
                 <dd className="text-slate-100">{traits.regime.label}</dd>
-                <dt className="text-slate-400" title="世界平均と比べて最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない">特化部門</dt>
+                <dt className="text-slate-400">
+                  <InfoTip label="特化部門">
+                    <p>世界平均と比べて最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>
+                  </InfoTip>
+                </dt>
                 <dd className="text-slate-100">{traits.industry.label}</dd>
                 <dt className="text-slate-400">気風</dt>
                 <dd className="text-slate-100">{traits.outlook.label}</dd>
@@ -137,35 +221,28 @@ export function NationPopup() {
           </dl>
         )}
         <div>
-          <SectionTitle>建国の経緯</SectionTitle>
-          <Chain chain={p.origin} />
-          {p.basis && p.basis.length > 0 && (
-            <p className="mt-0.5 text-[10px] text-slate-400">成立理由（政体の制度の効果と説明に使う）: {p.basis.map((b) => BASIS_LABEL[b]).join('・')}</p>
-          )}
-          {p.kindCandidates.length > 0 && (
-            <details className="mt-1 rounded-lg bg-slate-950/70 px-2 py-1">
-              <summary className="text-[10px] text-sky-300">政体の選び方（1. 地理の成立条件を満たす候補 → 2. 地理・近隣の制度・分離元の継承の重みに比例して選ぶ）</summary>
-              {p.kindCandidates.map((c, k) => {
-                // 古い保存は優先順の判定（最初に条件を満たした候補を採用）
-                const chosen = c.chosen ?? (p.kindCandidates.every((x) => x.chosen === undefined) && k === p.kindCandidates.findIndex((x) => x.met));
-                return (
-                  <div key={k} className={`mt-1 ${c.met ? '' : 'opacity-50'}`}>
-                    <div className={`text-[10px] ${chosen ? 'font-bold text-amber-200' : 'text-slate-400'}`}>
-                      {c.label} {c.p !== undefined ? `（確率 ${(c.p * 100).toFixed(1)}%）` : ''} {chosen ? '← 採用' : c.met ? '' : '（条件を満たさない）'}
-                    </div>
-                    {c.weights && (
-                      <div className="text-[10px] text-slate-500">
-                        重みの内訳: 地理 {c.weights.geo.toFixed(2)} + 近隣の制度 {c.weights.diffusion.toFixed(2)} + 分離元の継承 {c.weights.inherit.toFixed(1)}{c.weights.steppe < 1 ? ` × 草原 ${c.weights.steppe}` : ''}
-                      </div>
-                    )}
-                    <Facts facts={c.facts} />
+          <SectionTitle
+            info={
+              <>
+                <p className="text-slate-400">経緯の原文（計算・解釈の注記つき）:</p>
+                <Chain chain={p.origin} raw />
+                {p.basis && p.basis.length > 0 && (
+                  <p className="mt-1 text-[10px] text-slate-400">成立理由（政体の制度の効果と説明に使う）: {p.basis.map((b) => BASIS_LABEL[b]).join('・')}</p>
+                )}
+                {p.kindCandidates.length > 0 && (
+                  <div className="mt-1 rounded-lg bg-slate-950/70 px-2 py-1">
+                    <div className="text-[10px] text-sky-300">政体の選び方（1. 地理の成立条件を満たす候補 → 2. 地理・近隣の制度・分離元の継承の重みに比例して選ぶ）</div>
+                    <KindCandidates p={p} />
                   </div>
-                );
-              })}
-            </details>
-          )}
+                )}
+              </>
+            }
+          >
+            建国の経緯
+          </SectionTitle>
+          <Chain chain={p.origin} />
         </div>
-        {cur && <CapitalSection h={history} polity={polity} year={year} />}
+        {cur && <CapitalSection h={history} polity={polity} year={year} onRename={session ? (province, orig) => setRename({ kind: 'capital', polity, province, orig }) : undefined} />}
         <Composition h={history} snap={snap} id={polity} />
       </KeepScroll>
 
@@ -204,7 +281,17 @@ export function NationPopup() {
         {traits ? (
           <>
             <div>
-              <SectionTitle>隣国との関係</SectionTitle>
+              <SectionTitle
+                info={
+                  <>
+                    <div className="text-[10px] text-sky-300">関係の分け方（計算値）</div>
+                    <Chain chain={traits.neighbors.chain} raw />
+                    <Facts facts={traits.neighbors.facts} />
+                  </>
+                }
+              >
+                隣国との関係
+              </SectionTitle>
               <p className="mb-1.5 text-[11px] text-slate-300">{traits.neighbors.label}</p>
               {traits.neighbors.list.length === 0 && <p className="text-[11px] text-slate-500">隣接する国がありません。</p>}
               <ul className="space-y-1">
@@ -219,7 +306,7 @@ export function NationPopup() {
                         className="flex w-full items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-left text-[11px] transition-colors hover:bg-slate-800"
                       >
                         <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[n.id].color.join(',')})` }} />
-                        <span className="truncate font-bold text-slate-100">{history.polities[n.id].name}</span>
+                        <span className="truncate font-bold text-slate-100">{polityNameOf(history, n.id)}</span>
                         <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${TONE_STYLE[n.tone]}`}>{TONE_NAME[n.tone]}</span>
                         <span className="ml-auto shrink-0 text-[10px] text-slate-400">
                           戦争 {n.wars} 回{Number.isFinite(n.lastWar) ? `（最後 ${n.lastWar} 年）` : ''}
@@ -231,16 +318,36 @@ export function NationPopup() {
                   ))}
               </ul>
             </div>
-            <details className="rounded-lg bg-slate-950/70 px-2 py-1 text-[11px]">
-              <summary className="text-[10px] text-sky-300">関係の分け方（計算値）</summary>
-              <Chain chain={traits.neighbors.chain} />
-              <Facts facts={traits.neighbors.facts} />
-            </details>
           </>
         ) : (
           <p className="text-[11px] text-slate-500">この年には国がないので、隣国はありません。</p>
         )}
       </KeepScroll>
     </div>
+  );
+}
+
+/** 政体の選び方の候補（地理の成立条件・重み・確率）。建国の経緯の情報の中に出す */
+function KindCandidates({ p }: { p: History['polities'][number] }) {
+  return (
+    <>
+      {p.kindCandidates.map((c, k) => {
+        // 古い保存は優先順の判定（最初に条件を満たした候補を採用）
+        const chosen = c.chosen ?? (p.kindCandidates.every((x) => x.chosen === undefined) && k === p.kindCandidates.findIndex((x) => x.met));
+        return (
+          <div key={k} className={`mt-1 ${c.met ? '' : 'opacity-50'}`}>
+            <div className={`text-[10px] ${chosen ? 'font-bold text-amber-200' : 'text-slate-400'}`}>
+              {c.label} {c.p !== undefined ? `（確率 ${(c.p * 100).toFixed(1)}%）` : ''} {chosen ? '← 採用' : c.met ? '' : '（条件を満たさない）'}
+            </div>
+            {c.weights && (
+              <div className="text-[10px] text-slate-500">
+                重みの内訳: 地理 {c.weights.geo.toFixed(2)} + 近隣の制度 {c.weights.diffusion.toFixed(2)} + 分離元の継承 {c.weights.inherit.toFixed(1)}{c.weights.steppe < 1 ? ` × 草原 ${c.weights.steppe}` : ''}
+              </div>
+            )}
+            <Facts facts={c.facts} />
+          </div>
+        );
+      })}
+    </>
   );
 }

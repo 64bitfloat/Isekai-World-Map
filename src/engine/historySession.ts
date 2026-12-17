@@ -63,7 +63,36 @@ export interface SessionSave {
    * 以前と同じ乱数で再生される）
    */
   historySeed?: string;
+  /** 国名・首都名の改名（表示だけ。歴史の計算には使わない）。ないなら改名なし */
+  names?: NameOverrides;
 }
+
+/**
+ * 国名・首都名の改名（画面の表示だけに使う。歴史の計算・根拠・監査は元の名前のまま）。
+ * キーは国 id・首都の州 id。orig は改名したときの元の名前で、やり直しで同じ id が別の国・町になったら当てない
+ */
+export interface NameOverrides {
+  polity: Record<number, { orig: string; name: string }>;
+  capital: Record<number, { orig: string; name: string }>;
+}
+
+/** 保存から読んだ改名を検める（壊れた項目は捨てる） */
+export function parseNames(x: unknown): NameOverrides {
+  const out: NameOverrides = { polity: {}, capital: {} };
+  const o = x as Partial<Record<'polity' | 'capital', Record<string, unknown>>> | null;
+  if (!o || typeof o !== 'object') return out;
+  for (const k of ['polity', 'capital'] as const) {
+    const m = o[k];
+    if (!m || typeof m !== 'object') continue;
+    for (const [id, v] of Object.entries(m)) {
+      const e = v as { orig?: unknown; name?: unknown } | null;
+      if (/^\d+$/.test(id) && e && typeof e.orig === 'string' && typeof e.name === 'string' && e.name.trim()) out[k][Number(id)] = { orig: e.orig, name: e.name.trim() };
+    }
+  }
+  return out;
+}
+
+const hasNames = (n: NameOverrides) => Object.keys(n.polity).length > 0 || Object.keys(n.capital).length > 0;
 
 /** 以前の保存形式（版 1: エンジンの版と分岐の途中の状態がない） */
 interface SessionSaveV1 {
@@ -87,6 +116,11 @@ export function parseSave(x: unknown): SessionSave | null {
     // 歴史用シードは文字列のときだけ使う（壊れた値は世界のシードに戻す）
     const out: SessionSave = { ...v2, phase1, choices: revive(v2.choices) };
     if (!(typeof v2.historySeed === 'string' && v2.historySeed)) delete out.historySeed;
+    if (v2.names !== undefined) {
+      const names = parseNames(v2.names);
+      if (hasNames(names)) out.names = names;
+      else delete out.names;
+    }
     return out;
   }
   if (o.version === 1) {
@@ -119,6 +153,8 @@ export class HistorySession {
   done = false;
   /** 応答を待っている分岐点 */
   pending: Decision | null = null;
+  /** 国名・首都名の改名（表示だけ。歴史の計算には使わない）。変えるときは新しいオブジェクトに置き換える */
+  names: NameOverrides = { polity: {}, capital: {} };
   private gen: Generator<HistoryYield, History, DecisionReply | undefined>;
   private reply: DecisionReply | undefined;
   /** 再生用: 分岐点 id → 選ばれたカードと選び方（ループ 8: 選び方 multi も再生の出来事の記録に残す） */
@@ -157,6 +193,7 @@ export class HistorySession {
   static restore(world: World, save: SessionSave): HistorySession {
     const s = new HistorySession(world, save.phase1, save.policy, save.historySeed ?? null);
     s.mismatch = saveMismatch(save);
+    if (save.names) s.names = parseNames(save.names);
     s.replay(save.choices, save.year, save.pending);
     return s;
   }
@@ -164,6 +201,7 @@ export class HistorySession {
   /** 同じ大陸で、指定した年より前の選択だけを残してやり直す（year = 0 なら最初から） */
   rewind(year: number): HistorySession {
     const s = new HistorySession(this.world, this.phase1, this.policy, this.historySeed);
+    s.names = this.names;
     s.replay(this.choices.filter((c) => c.year < year), Math.max(-HISTORY_STEP, year - HISTORY_STEP));
     return s;
   }
@@ -191,6 +229,7 @@ export class HistorySession {
       version: 2, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, phase1: this.phase1, year: this.year,
       pending: this.pending?.id ?? null, policy: this.policy, choices: this.choices,
       ...(this.historySeed ? { historySeed: this.historySeed } : {}),
+      ...(hasNames(this.names) ? { names: this.names } : {}),
     };
   }
 
@@ -253,6 +292,7 @@ export class HistorySession {
     if (!target) throw new Error('その選択はない');
     const s = new HistorySession(this.world, this.phase1, this.policy, this.historySeed);
     s.mismatch = this.mismatch;
+    s.names = this.names;
     s.replay(this.choices.slice(0, index), target.year - HISTORY_STEP, target.id);
     return s;
   }

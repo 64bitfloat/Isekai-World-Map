@@ -29,14 +29,50 @@ import { getGrid } from '../engine/sphere';
 import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 import { LAYERS } from './Header';
-import { polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
+import { snapshotAt, tradeAt, type History } from '../engine/history';
 import { drawnEdges, saltFlows } from '../engine/goodsFlow';
-import { politicalCanvas, polityLabels, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
+import { distributionCanvas, politicalCanvas, polityLabels, polityOutlineCanvas, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
+import { polityTitleOf } from './names';
 import { visiblePolities } from '../engine/mapStatus';
 import { polityTiers } from '../engine/mapStatus';
 import { ControlBar } from './Timeline';
 import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
+
+/**
+ * 地図の文字の書体。和文（国名は片仮名＋漢字）は明朝（Shippori Mincho B1）。英字・数字だけ、
+ * 大きい名前は刻字系（Cinzel）、小さい注記は古書系（IM Fell English）に当たるよう、英字の書体を先頭に置く
+ * （英字の書体は和文の字形を持たないので、和文は 1 字ずつ後ろの明朝へ落ちる）
+ */
+const MINCHO = '"Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", serif';
+const FONT_ENGRAVE = `"Cinzel", ${MINCHO}`;
+const FONT_OLDBOOK = `"IM Fell English", ${MINCHO}`;
+/** 地図の文字で先に読み込んでおく書体（読み込めたら描き直す） */
+const MAP_FONTS = ['700 20px "Cinzel"', '600 20px "Cinzel"', '400 12px "IM Fell English"', '500 20px "Shippori Mincho B1"', '600 20px "Shippori Mincho B1"', '700 20px "Shippori Mincho B1"'];
+/** 古地図の文字のインク（縁取りなしで紙の上に直接書く） */
+const INK_MAJOR = 'rgba(48,32,20,0.9)';
+const INK_MIDDLE = 'rgba(58,42,28,0.86)';
+const INK_MINOR = 'rgba(78,60,44,0.78)';
+
+/** 字間を広げて中央揃えで書く（古地図の字取り）。1 字ずつ置くので、どのブラウザでも同じ字間になる */
+function spacedText(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, spacing: number): number {
+  const chars = Array.from(text);
+  const ws = chars.map((c) => ctx.measureText(c).width);
+  const total = ws.reduce((a, b) => a + b, 0) + spacing * Math.max(0, chars.length - 1);
+  const align = ctx.textAlign;
+  ctx.textAlign = 'left';
+  let x = cx - total / 2;
+  chars.forEach((c, k) => {
+    ctx.fillText(c, x, cy);
+    x += ws[k] + spacing;
+  });
+  ctx.textAlign = align;
+  return total;
+}
+function spacedWidth(ctx: CanvasRenderingContext2D, text: string, spacing: number): number {
+  const chars = Array.from(text);
+  return chars.reduce((a, c) => a + ctx.measureText(c).width, 0) + spacing * Math.max(0, chars.length - 1);
+}
 
 interface Hover {
   lat: number;
@@ -279,10 +315,11 @@ export function MapCanvas() {
     }
     scheduleDetail();
 
-    // 古地図: 10° ごとの細い方眼（海図の罫線）
-    if (layerRef.current === 'parchment' || layerRef.current === 'political') {
+    // 古地図: 10° ごとの細い方眼（海図の罫線）。国家地図は海も紙色なので、セピアのごく淡い線
+    const paperLike = layerRef.current === 'parchment' || layerRef.current === 'political';
+    if (paperLike) {
       ctx.lineWidth = 0.6;
-      ctx.strokeStyle = 'rgba(30,50,70,0.22)';
+      ctx.strokeStyle = layerRef.current === 'political' ? 'rgba(100,72,44,0.13)' : 'rgba(30,50,70,0.22)';
       ctx.beginPath();
       for (let lat = -80; lat <= 80; lat += 10) {
         const y = top + ((90 - lat) / 180) * th;
@@ -300,18 +337,21 @@ export function MapCanvas() {
       ctx.stroke();
     }
 
-    // 経緯線
-    ctx.lineWidth = 1;
+    // 経緯線（紙の地図ではセピアのインク、暗い地図では白）
+    const sepia = layerRef.current === 'political';
+    const gMain = sepia ? 'rgba(96,66,38,0.34)' : 'rgba(255,255,255,0.28)';
+    const gSub = sepia ? 'rgba(96,66,38,0.2)' : 'rgba(255,255,255,0.13)';
+    ctx.lineWidth = sepia ? 0.8 : 1;
     for (let lat = -60; lat <= 60; lat += 30) {
       const y = top + ((90 - lat) / 180) * th;
-      ctx.strokeStyle = lat === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.13)';
+      ctx.strokeStyle = lat === 0 ? gMain : gSub;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(w, y);
       ctx.stroke();
     }
     ctx.setLineDash([4, 6]);
-    ctx.strokeStyle = 'rgba(255,220,150,0.18)';
+    ctx.strokeStyle = sepia ? 'rgba(140,72,40,0.26)' : 'rgba(255,220,150,0.18)';
     for (const lat of [23.44, -23.44, 66.56, -66.56]) {
       const y = top + ((90 - lat) / 180) * th;
       ctx.beginPath();
@@ -320,20 +360,21 @@ export function MapCanvas() {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    ctx.strokeStyle = 'rgba(255,255,255,0.13)';
+    ctx.strokeStyle = gSub;
     for (const x0 of tiles) {
       for (let lon = -180; lon < 180; lon += 30) {
         const x = x0 + ((lon + 180) / 360) * tw;
         if (x < -1 || x > w + 1) continue;
-        ctx.strokeStyle = lon === 0 ? 'rgba(255,255,255,0.28)' : 'rgba(255,255,255,0.13)';
+        ctx.strokeStyle = lon === 0 ? gMain : gSub;
         ctx.beginPath();
         ctx.moveTo(x, Math.max(0, top));
         ctx.lineTo(x, Math.min(h, top + th));
         ctx.stroke();
       }
     }
-    ctx.fillStyle = 'rgba(255,255,255,0.55)';
-    ctx.font = '10px ui-monospace, monospace';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = sepia ? 'rgba(90,62,36,0.75)' : 'rgba(255,255,255,0.55)';
+    ctx.font = sepia ? `italic 11px ${FONT_OLDBOOK}` : '10px ui-monospace, monospace';
     for (let lat = -60; lat <= 60; lat += 30) {
       const y = top + ((90 - lat) / 180) * th;
       ctx.fillText(lat === 0 ? '0°' : `${Math.abs(lat)}°${lat > 0 ? 'N' : 'S'}`, 6, y - 3);
@@ -352,12 +393,26 @@ export function MapCanvas() {
     if (lyr === 'political' && hist) {
       const ov = politicalCanvas(hist, yearRef.current, modeRef.current, visible, visKey);
       for (const x of tiles) ctx.drawImage(ov, x, top, tw, th);
+      // 選んだ国の輪郭（水彩の塗りの上でも分かるように、朱の細い線）
+      const sp = polityRef.current;
+      if (sp !== null && modeRef.current === 'nation' && hist.polities[sp]) {
+        const oc = polityOutlineCanvas(hist, yearRef.current, sp);
+        for (const x of tiles) ctx.drawImage(oc, x, top, tw, th);
+      }
+    }
+    // 言語・宗教の一覧で開いた項目の分布（表示年のスナップショットの州ごとの民族・宗教）。どの地図の層でも灯す
+    const hl = st.highlight;
+    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hist.religions[hl.id])) {
+      const dc = distributionCanvas(hist, yearRef.current, hl.kind, hl.id);
+      for (const x of tiles) ctx.drawImage(dc, x, top, tw, th);
     }
 
     // 河川（ベクター, 中点補間ベジエ）
     if (lyr !== 'tectonic') {
       const color =
-        lyr === 'parchment' || lyr === 'political'
+        lyr === 'political'
+          ? 'rgba(66,92,112,0.78)'
+          : lyr === 'parchment'
           ? 'rgba(46,84,120,0.92)'
           : lyr === 'hydrology'
             ? 'rgba(120,220,255,0.95)'
@@ -586,14 +641,16 @@ export function MapCanvas() {
       if (tiers) labels.sort((a, b) => (tiers.get(a.id) === 'major' ? 0 : 1) - (tiers.get(b.id) === 'major' ? 0 : 1) || b.provinces - a.provinces);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
+      // 古地図の国名: 小さめ・縁取りなし・字間を広く。主要国は刻字系＋明朝のやや太字、小国は古書系＋明朝の細字
       for (const L of labels) {
         if (visible && !visible.has(L.id)) continue;
         const tier = tiers?.get(L.id);
-        const size = Math.min(mode === 'nation' ? (tier === 'major' ? 40 : 30) : 24, (4 + 2.6 * Math.sqrt(L.provinces)) * k * 1.5 * (tier === 'major' ? 1.2 : tier === 'minor' ? 0.85 : 1));
-        if (size < 10 || (L.provinces < 3 && size < 13) || (tier === 'minor' && k < 1.3)) continue;
-        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? hist.religions[L.id].name : polityTitle(hist, L.id, yr);
-        ctx.font = `${tier === 'major' ? 800 : tier === 'minor' ? 500 : 700} ${size.toFixed(1)}px "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif`;
-        const tw2 = ctx.measureText(title).width;
+        const size = Math.min(mode === 'nation' ? (tier === 'major' ? 26 : 20) : 18, (4 + 2.4 * Math.sqrt(L.provinces)) * k * 1.15 * (tier === 'major' ? 1.15 : tier === 'minor' ? 0.85 : 1));
+        if (size < 9 || (L.provinces < 3 && size < 11) || (tier === 'minor' && k < 1.3)) continue;
+        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? hist.religions[L.id].name : polityTitleOf(hist, L.id, yr);
+        ctx.font = tier === 'minor' ? `500 ${size.toFixed(1)}px ${FONT_OLDBOOK}` : `${tier === 'major' ? 700 : 600} ${size.toFixed(1)}px ${FONT_ENGRAVE}`;
+        const spacing = size * (tier === 'major' ? 0.32 : 0.2);
+        const tw2 = spacedWidth(ctx, title, spacing);
         for (const x0 of tiles) {
           const sx = x0 + L.x * k;
           const sy = top + L.y * k;
@@ -601,29 +658,33 @@ export function MapCanvas() {
           const box: [number, number, number, number] = [sx - tw2 / 2, sy - size / 2, sx + tw2 / 2, sy + size / 2];
           if (placed.some((b) => b[0] < box[2] && box[0] < b[2] && b[1] < box[3] && box[1] < b[3])) continue;
           placed.push(box);
-          ctx.lineWidth = Math.max(2, size / 6);
-          ctx.strokeStyle = 'rgba(245,235,210,0.85)';
-          ctx.strokeText(title, sx, sy);
-          ctx.fillStyle = mode === 'nation' && polityRef.current === L.id ? '#7a1010' : mode === 'religion' ? 'rgba(30,20,70,0.92)' : tier === 'minor' ? 'rgba(70,55,45,0.75)' : 'rgba(40,28,20,0.92)';
-          ctx.fillText(title, sx, sy);
+          ctx.fillStyle = mode === 'nation' && polityRef.current === L.id ? '#8a1c12' : mode === 'religion' ? 'rgba(40,30,72,0.88)' : tier === 'minor' ? INK_MINOR : tier === 'major' ? INK_MAJOR : INK_MIDDLE;
+          spacedText(ctx, title, sx, sy, spacing);
         }
       }
-      // 首都（★）
+      // 首都（古地図の都の印: 小さな丸に点）
       const snap = snapshotAt(hist, yr);
-      ctx.font = `${Math.max(9, Math.min(16, 7 * k))}px serif`;
       const counts = new Map(labels.map((L) => [L.id, L.provinces]));
+      const rr = Math.max(2.2, Math.min(4, 1.6 * k));
       snap.capital.forEach((cap, id) => {
         if (mode !== 'nation' || cap < 0 || ((counts.get(id) ?? 0) < 3 && k < 1.3) || (visible && !visible.has(id))) return;
         const [px, py] = provincePixel(hist, cap);
+        const selCap = polityRef.current === id;
         for (const x0 of tiles) {
           const sx = x0 + px * k;
           const sy = top + py * k;
           if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = 'rgba(245,235,210,0.9)';
-          ctx.strokeText('★', sx, sy);
-          ctx.fillStyle = polityRef.current === id ? '#b91c1c' : 'rgba(60,30,20,0.9)';
-          ctx.fillText('★', sx, sy);
+          ctx.lineWidth = selCap ? 1.6 : 1.1;
+          ctx.strokeStyle = selCap ? '#8a1c12' : 'rgba(52,34,20,0.85)';
+          ctx.fillStyle = 'rgba(244,232,204,0.9)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rr, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = selCap ? '#8a1c12' : 'rgba(52,34,20,0.9)';
+          ctx.beginPath();
+          ctx.arc(sx, sy, rr * 0.38, 0, Math.PI * 2);
+          ctx.fill();
         }
       });
       ctx.textAlign = 'start';
@@ -635,7 +696,7 @@ export function MapCanvas() {
     if (recs.length) {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      ctx.font = '600 12px "Shippori Mincho B1", "Yu Mincho", "Hiragino Mincho ProN", serif';
+      ctx.font = `500 12px ${FONT_OLDBOOK}`;
       for (const r of recs) {
         for (const x0 of tiles) {
           const sx = x0 + ((r.gx + 0.5) / grid.W) * tw;
@@ -650,11 +711,8 @@ export function MapCanvas() {
           ctx.stroke();
           const label = r.fields.name?.value;
           if (label) {
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = 'rgba(245,235,210,0.9)';
-            ctx.strokeText(label, sx, sy - 6);
             ctx.fillStyle = 'rgba(40,28,20,0.95)';
-            ctx.fillText(label, sx, sy - 6);
+            spacedText(ctx, label, sx, sy - 6, 1.5);
           }
         }
       }
@@ -695,8 +753,9 @@ export function MapCanvas() {
         const sx = x0 + ((sel.gx + 0.5) / grid.W) * tw;
         const sy = top + ((sel.gy + 0.5) / grid.H) * th;
         if (sx < -20 || sx > w + 20) continue;
-        ctx.strokeStyle = '#fff';
-        ctx.lineWidth = 2;
+        // 紙の地図では白の縁が見えないので、墨の縁に朱の輪
+        ctx.strokeStyle = paperLike ? 'rgba(40,25,15,0.8)' : '#fff';
+        ctx.lineWidth = paperLike ? 3.2 : 2;
         ctx.beginPath();
         ctx.arc(sx, sy, 7, 0, Math.PI * 2);
         ctx.stroke();
@@ -736,7 +795,8 @@ export function MapCanvas() {
   const mapFilter = useWorldStore((s) => s.mapFilter);
   const sessionRev = useWorldStore((s) => s.sessionRev);
   const focus = useWorldStore((s) => s.focus);
-  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, requestDraw]);
+  const highlight = useWorldStore((s) => s.highlight);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, requestDraw]);
   // 「対象地域を見る」: その地点を中心に拡大する
   useEffect(() => {
     if (!focus) return;
@@ -775,9 +835,22 @@ export function MapCanvas() {
     return () => ro.disconnect();
   }, [requestDraw]);
 
-  // 地名の明朝体（ウェブフォント）が読み込めたら描き直す
+  // 地図の文字の書体（ウェブフォント）が読み込めたら描き直す。Canvas は CSS と違って書体の到着で自動では描き直さないので、
+  // 先に読み込みを頼み、読み込みが終わるたび（和文は字の範囲ごとに分けて届く）に描き直す
   useEffect(() => {
-    document.fonts?.ready.then(() => requestDraw());
+    const fonts = document.fonts;
+    if (!fonts) return;
+    let alive = true;
+    const redraw = () => {
+      if (alive) requestDraw();
+    };
+    Promise.allSettled(MAP_FONTS.map((f) => fonts.load(f, 'Aa国王帝ア'))).then(redraw);
+    fonts.ready.then(redraw);
+    fonts.addEventListener?.('loadingdone', redraw);
+    return () => {
+      alive = false;
+      fonts.removeEventListener?.('loadingdone', redraw);
+    };
   }, [requestDraw]);
 
   // ホイールズーム（passive: false）

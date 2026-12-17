@@ -6,7 +6,7 @@ import type { History } from '../engine/history';
 import type { MapFilter } from '../engine/mapStatus';
 import { provincePixel } from '../renderer/politicalRenderer';
 import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec';
-import { HistorySession, parseSave, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
+import { HistorySession, parseSave, type NameOverrides, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
 export type PoliticalMode = 'nation' | 'culture' | 'family' | 'religion';
@@ -104,6 +104,15 @@ interface WorldState {
   /** 下の操作バーの補助の段（表示・やり直す）を畳むか */
   barCollapsed: boolean;
   setBarCollapsed: (v: boolean) => void;
+  /** 言語（民族）・宗教の一覧で開いている項目。地図でその分布の州を淡く灯す（閉じたら消える） */
+  highlight: { kind: 'culture' | 'religion'; id: number } | null;
+  setHighlight: (h: { kind: 'culture' | 'religion'; id: number } | null) => void;
+  /** 国のポップアップをドラッグで動かした位置（地図の中の左上の座標）。null なら押した点の近くに自動で置く。再読み込みまで保つ */
+  popupPos: { left: number; top: number } | null;
+  setPopupPos: (p: { left: number; top: number } | null) => void;
+  /** 国名・首都名を変える（name が null なら元に戻す）。表示だけで、歴史の計算には使わない。進行の保存に入る */
+  renamePolity: (id: number, name: string | null) => void;
+  renameCapital: (province: number, orig: string, name: string | null) => void;
   /** 地点の記録（セル → 記録）。世界の seed ごとに localStorage へ保存 */
   records: Record<number, PointRecord>;
   saveRecord: (r: PointRecord) => void;
@@ -171,6 +180,31 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   deleteRecord: (cell) => {
     const w = get().world;
     if (w) set({ records: deleteRecord(worldKey(w), cell) });
+  },
+  highlight: null,
+  setHighlight: (highlight) => set({ highlight }),
+  popupPos: null,
+  setPopupPos: (popupPos) => set({ popupPos }),
+  renamePolity: (id, name) => {
+    const s = get().session;
+    const h = get().history;
+    if (!s || !h || !h.polities[id]) return;
+    const polity = { ...s.names.polity };
+    const v = name?.trim();
+    if (v && v !== h.polities[id].name) polity[id] = { orig: h.polities[id].name, name: v };
+    else delete polity[id];
+    s.names = { ...s.names, polity } satisfies NameOverrides;
+    set({ saveStatus: storeSession(s), sessionRev: get().sessionRev + 1 });
+  },
+  renameCapital: (province, orig, name) => {
+    const s = get().session;
+    if (!s) return;
+    const capital = { ...s.names.capital };
+    const v = name?.trim();
+    if (v && v !== orig) capital[province] = { orig, name: v };
+    else delete capital[province];
+    s.names = { ...s.names, capital } satisfies NameOverrides;
+    set({ saveStatus: storeSession(s), sessionRev: get().sessionRev + 1 });
   },
   setShowTrade: (showTrade) => set({ showTrade }),
   setShowGoods: (showGoods) => set({ showGoods }),
@@ -330,7 +364,11 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   cardsCollapsed: false,
   setCardsCollapsed: (cardsCollapsed) => set(cardsCollapsed ? { cardsCollapsed } : { cardsCollapsed, drawer: null }),
   drawer: null,
-  setDrawer: (drawer) => set(drawer ? { drawer, cardsCollapsed: true } : { drawer }),
+  setDrawer: (drawer) => {
+    // 言語・宗教の一覧を閉じたら、地図の分布のハイライトも消す
+    const keep = drawer === 'language' || drawer === 'religion' ? (get().highlight?.kind === (drawer === 'language' ? 'culture' : 'religion') ? get().highlight : null) : null;
+    set(drawer ? { drawer, cardsCollapsed: true, highlight: keep } : { drawer, highlight: null });
+  },
   barCollapsed: true,
   setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
 

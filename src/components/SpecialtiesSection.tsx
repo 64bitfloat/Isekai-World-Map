@@ -6,7 +6,7 @@ import type { History } from '../engine/history';
 import { getGrid } from '../engine/sphere';
 import { CATEGORY_LABEL, SPECIALTY_LQ, aggregateRoundingCheck, ceilSig, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
 import { ClaimLegend, ClaimLine } from './NationTab';
-import { SectionTitle } from './ui';
+import { InfoTip, SectionTitle } from './ui';
 
 const NAMES_KEY = 'isekai-specialty-names';
 function loadNames(): Record<string, string> {
@@ -22,8 +22,36 @@ function Layer({ title, claims }: { title: string; claims: SpecialtyItem['env'] 
   return (
     <div className="mt-1">
       <div className="text-[10px] font-semibold text-slate-400">{title}</div>
-      <div className="space-y-0.5">{claims.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
+      <div className="space-y-0.5">{claims.map((c, k) => <ClaimLine key={k} claims={[c]} meta />)}</div>
     </div>
+  );
+}
+
+/** 特産 1 件の根拠（3 層の計算・集約の監査・指標）。本文から外し、「なぜ特産か」をタップして開く */
+function ItemBasis({ x }: { x: SpecialtyItem }) {
+  return (
+    <>
+      <p className="text-slate-400">生産代理指数の特化係数（代理指数の世界シェア / 人口の世界シェア）{x.production.lq.toFixed(1)}・領内の環境適性（0〜1）{x.suitability.toFixed(2)}</p>
+      <p className="mt-0.5 text-slate-300"><span className="text-slate-400">生産代理指数: </span>{x.summaryParts.output}。</p>
+      <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
+      <div className="mt-0.5 text-[10px] text-slate-400">
+        <div>領内の平均の集約の根拠（{x.aggregate.rows.length} 州・{x.aggregate.formula}）</div>
+        <div className="max-h-32 overflow-y-auto font-mono">
+          {x.aggregate.rows.map((r) => <div key={r.province}>州 {r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
+          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}（表示値: 完全精度の州ごとの値から計算し、小数 3 桁に丸めた）</div>
+          <div className="text-slate-400">監査値（丸めない値）: {String(x.aggregate.value)}</div>
+          {(() => {
+            const rc = aggregateRoundingCheck(x.aggregate.rows);
+            const diff = Math.abs(rc.fromDisplayed - x.aggregate.value);
+            // 2 つの値は丸めずに出し、上限は安全側（切り上げ）に丸める。差も丸めずに比べた結果を書く
+            return <div className="text-slate-500">上の行の表示（適性は小数 3 桁・面積は整数に丸めた値）から計算し直すと {String(rc.fromDisplayed)}（丸めない値）。監査値との差 {diff.toExponential(2)} は、丸めによる差の上限 ±{ceilSig(rc.bound, 2)}（切り上げて表示）{diff <= rc.bound ? '以内' : 'を超える（要確認）'}</div>;
+          })()}
+        </div>
+      </div>
+      <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />
+      <Layer title="3. 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）" claims={x.output} />
+      <ClaimLegend />
+    </>
   );
 }
 
@@ -55,36 +83,23 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
         <button type="button" onClick={(e) => { e.preventDefault(); setEdit(true); }} className="text-slate-500 hover:text-slate-200" aria-label={`${x.name}の名前を変える`} title="名前を変える（この世界での呼び名）">
           <Pencil className="h-3 w-3" />
         </button>
-        <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-400" title="生産代理指数の特化係数（代理指数の世界シェア / 人口の世界シェア）と、領内の環境適性（0〜1）">
-          特化 {x.production.lq.toFixed(1)}・適性 {x.suitability.toFixed(2)}
-        </span>
       </summary>
       <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-200">
-        <p><span className="text-slate-400">環境要因: </span>{x.summaryParts.env}。</p>
-        <p><span className="text-slate-400">利用可能性: </span>{x.summaryParts.access}。</p>
-        <p><span className="text-slate-400">生産代理指数: </span>{x.summaryParts.output}。</p>
+        <p><span className="text-slate-400">風土: </span>{x.summaryParts.env}。</p>
+        <p><span className="text-slate-400">利用: </span>{x.summaryParts.access}。</p>
+        <p className="text-slate-300">
+          <span className="text-slate-400">主な産地: </span>
+          {x.provinces.map((i) => {
+            const lat = (getGrid().rowLat[Math.floor(P[i].center / getGrid().W)] * 180) / Math.PI;
+            return `${P[i].riverMouth ? '河口' : P[i].coastal ? '沿岸' : '内陸'}の区画（${Math.abs(Math.round(lat))}°${lat >= 0 ? 'N' : 'S'}）`;
+          }).join('・')}
+        </p>
       </div>
-      <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
-      <details className="mt-0.5 text-[10px] text-slate-400">
-        <summary className="cursor-pointer">領内の平均の集約の根拠（{x.aggregate.rows.length} 州・{x.aggregate.formula}）</summary>
-        <div className="max-h-32 overflow-y-auto font-mono">
-          {x.aggregate.rows.map((r) => <div key={r.province}>州 {r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
-          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}（表示値: 完全精度の州ごとの値から計算し、小数 3 桁に丸めた）</div>
-          <div className="text-slate-400">監査値（丸めない値）: {String(x.aggregate.value)}</div>
-          {(() => {
-            const rc = aggregateRoundingCheck(x.aggregate.rows);
-            const diff = Math.abs(rc.fromDisplayed - x.aggregate.value);
-            // 2 つの値は丸めずに出し、上限は安全側（切り上げ）に丸める。差も丸めずに比べた結果を書く
-            return <div className="text-slate-500">上の行の表示（適性は小数 3 桁・面積は整数に丸めた値）から計算し直すと {String(rc.fromDisplayed)}（丸めない値）。監査値との差 {diff.toExponential(2)} は、丸めによる差の上限 ±{ceilSig(rc.bound, 2)}（切り上げて表示）{diff <= rc.bound ? '以内' : 'を超える（要確認）'}</div>;
-          })()}
-        </div>
-      </details>
-      <Layer title="2. 利用可能性（伝播・技術）" claims={x.access} />
-      <Layer title="3. 生産代理指数（適性 × 人口 × 交易路。実際の生産量ではない）" claims={x.output} />
-      <p className="mt-1 text-[10px] text-slate-400">代理指数の大きい州: {x.provinces.map((i) => {
-        const lat = (getGrid().rowLat[Math.floor(P[i].center / getGrid().W)] * 180) / Math.PI;
-        return `${P[i].riverMouth ? '河口' : P[i].coastal ? '沿岸' : '内陸'}の州（${Math.abs(Math.round(lat))}°${lat >= 0 ? 'N' : 'S'}）`;
-      }).join('・')}</p>
+      <div className="mt-0.5 text-[10px] text-slate-500">
+        <InfoTip label="なぜ特産か">
+          <ItemBasis x={x} />
+        </InfoTip>
+      </div>
     </details>
   );
 }
@@ -103,12 +118,21 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
   return (
     <div className="space-y-3">
       <div>
-        <SectionTitle>特産物（地球の知見で計算）</SectionTitle>
-        <p className="mb-1 text-[10px] leading-snug text-slate-400">
-          3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と、鉱物のモデル上の豊度・成因候補（地球の代表値の概数で仮置き。実際の鉱床は確かめていない）。
-          2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる州で 適性 × 人口（× 交易路）。
-          実際の生産量・交易量ではない。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
-        </p>
+        <SectionTitle
+          info={
+            <>
+              <p className="text-slate-400">特産物は地球の知見で計算する。</p>
+              <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と、鉱物のモデル上の豊度・成因候補（地球の代表値の概数で仮置き。実際の鉱床は確かめていない）。
+                2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる州で 適性 × 人口（× 交易路）。
+                実際の生産量・交易量ではない。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
+              </p>
+              <ClaimLegend />
+            </>
+          }
+        >
+          特産物
+        </SectionTitle>
         {sp.items.length === 0 && <p className="text-[11px] text-slate-500">世界の平均より生産代理指数が偏っている産物はない。</p>}
         <div className="space-y-1">
           {sp.items.map((x) => <Item key={x.id} x={x} h={h} onRename={rename} />)}
@@ -123,23 +147,31 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
                 <summary className="flex cursor-pointer items-center gap-1.5 text-[11px]">
                   <span className="shrink-0 rounded-full bg-slate-800 px-1.5 text-[10px] text-slate-300">{CATEGORY_LABEL[x.category]}</span>
                   <span className="text-slate-300">{x.name}</span>
-                  <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">適性 {x.suitability.toFixed(2)}・世界の {x.advantage.toFixed(1)} 倍</span>
                 </summary>
                 <div className="mt-1 space-y-0.5">{x.why.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
+                <div className="text-[10px] text-slate-500">
+                  <InfoTip label="指標">
+                    <p>環境適性 {x.suitability.toFixed(2)}（0〜1）・世界の平均の {x.advantage.toFixed(1)} 倍</p>
+                  </InfoTip>
+                </div>
               </details>
             ))}
           </div>
         </div>
       )}
       <div>
-        <SectionTitle>マナ由来の特産（架空の要素）</SectionTitle>
-        <p className="mb-1 text-[10px] leading-snug text-slate-400">地球ではありえない産物は、マナの濃さ・魔石の結晶化・魔性生物・地脈の泉から導く。</p>
+        <SectionTitle
+          info={
+            <p className="text-[10px] leading-snug text-slate-400">架空の要素。地球ではありえない産物は、マナの濃さ・魔石の結晶化・魔性生物・地脈の泉から導く。</p>
+          }
+        >
+          マナ由来の特産
+        </SectionTitle>
         {sp.mana.length === 0 && <p className="text-[11px] text-slate-500">マナ由来の目立った産物はない。</p>}
         <div className="space-y-1">
           {sp.mana.map((x) => <Item key={x.id} x={x} h={h} onRename={rename} />)}
         </div>
       </div>
-      <ClaimLegend />
     </div>
   );
 }

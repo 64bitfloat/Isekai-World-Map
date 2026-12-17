@@ -2,7 +2,7 @@
 import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
 import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { MOTIVE_INFO, RELIGION_KIND, politiesAt, polityTitle, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { MOTIVE_INFO, RELIGION_KIND, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
@@ -59,7 +59,8 @@ import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, typ
 import { CELL_NOTE, term } from './terms';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
-import { BTN, BTN_ACCENT, BTN_PRIMARY, SectionTitle } from './ui';
+import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, splitMeta } from './ui';
+import { polityNameOf, polityTitleOf } from './names';
 import { personsOf } from '../engine/persons';
 import { modelSummary } from '../engine/languageModels';
 
@@ -82,14 +83,50 @@ export function landPct(h: History, owner: ArrayLike<number>, id: number): strin
   return `${v < 1 ? v.toFixed(2) : v.toFixed(1)}%`;
 }
 
-export function Chain({ chain }: { chain: string[] }) {
+const chainColor = (c: string) => (c.startsWith('→') ? 'text-slate-200' : c.startsWith('能力') || c.startsWith('勢力均衡') ? 'text-sky-300' : 'text-slate-400');
+
+/**
+ * 因果の連鎖。本文には世界の中の出来事だけを出し、括弧書きの計算・解釈・モデルの注記と、判定の手続きの段は
+ * タップで開く情報へ回す（raw なら分けずにそのまま出す: 情報の中で使う）
+ */
+export function Chain({ chain, raw }: { chain: string[]; raw?: boolean }) {
+  if (raw) {
+    return (
+      <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
+        {chain.map((c, k) => (
+          <li key={k} className={chainColor(c)}>
+            {term(c)}
+          </li>
+        ))}
+      </ol>
+    );
+  }
+  const lines = chain.map((c) => ({ c, ...splitMeta(term(c)) }));
+  const procedures = lines.filter((l) => !l.body);
   return (
     <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
-      {chain.map((c, k) => (
-        <li key={k} className={c.startsWith('→') ? 'text-slate-200' : c.startsWith('能力') || c.startsWith('勢力均衡') ? 'text-sky-300' : 'text-slate-400'}>
-          {term(c)}
+      {lines.map((l, k) =>
+        l.body ? (
+          <li key={k} className={chainColor(l.c)}>
+            {l.meta.length ? (
+              <InfoTip label={l.body}>
+                <p className="text-slate-300">{term(l.c)}</p>
+                <ul className="mt-1 list-disc pl-4 text-slate-400">{l.meta.map((m, j) => <li key={j}>{m}</li>)}</ul>
+              </InfoTip>
+            ) : (
+              l.body
+            )}
+          </li>
+        ) : null,
+      )}
+      {procedures.length > 0 && (
+        <li className="text-[10px] text-slate-500">
+          <InfoTip label={`判定の記録 ${procedures.length} 段`}>
+            <p className="text-slate-400">本文から外した、計算の手続き（判定・確率）の段:</p>
+            <Chain chain={procedures.map((l) => l.c)} raw />
+          </InfoTip>
         </li>
-      ))}
+      )}
     </ol>
   );
 }
@@ -125,7 +162,7 @@ export function Facts({ facts }: { facts: Fact[] }) {
   );
 }
 
-/** 出来事の連鎖を主張として表示する（性質と対象の由来の印、根拠 ID） */
+/** 出来事の連鎖を主張として表示する。本文は文だけ、性質と対象の由来・根拠 ID は文をタップしたときの情報に出す */
 function EventChain({ e, h }: { e: HistEvent; h: History }) {
   const idx = h.events.indexOf(e);
   if (idx < 0) return <Chain chain={e.chain} />;
@@ -134,8 +171,7 @@ function EventChain({ e, h }: { e: HistEvent; h: History }) {
     <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
       {chain.map((c, k) => (
         <li key={k} className={c.text.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>
-          <ClaimBadge c={c} />
-          {term(c.text)}
+          <ClaimText c={c} />
         </li>
       ))}
     </ol>
@@ -155,9 +191,21 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       </summary>
       {e.motives && (
         <div className="mt-1 flex flex-wrap gap-1">
-          {e.motives.map((m, k) => (
-            <span key={`${m}-${k}`} className="rounded bg-rose-950/60 px-1.5 text-[10px] text-rose-200">{MOTIVE_INFO[m].name}</span>
-          ))}
+          {e.motives.map((m, k) => {
+            const ev = e.evidence?.find((x) => x.kind === m);
+            return (
+              <span key={`${m}-${k}`} className="rounded bg-rose-950/60 px-1.5 text-[10px] text-rose-200">
+                {ev ? (
+                  <InfoTip label={MOTIVE_INFO[m].name}>
+                    <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m].name}（重み {ev.weight.toFixed(2)}）</div>
+                    <Facts facts={ev.facts} />
+                  </InfoTip>
+                ) : (
+                  MOTIVE_INFO[m].name
+                )}
+              </span>
+            );
+          })}
         </div>
       )}
       {(() => {
@@ -166,38 +214,43 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         return people.length ? (
           <div className="mt-1 space-y-0.5 text-[10px] text-amber-200">
             {people.map((person) => (
-              <details key={person.id}>
-                <summary className="cursor-pointer py-0.5">人物: {person.name}（{person.title}・出来事から生やした架空の代表者）</summary>
-                <div className="pl-2 text-slate-300">{person.reasons.map((c, k) => <div key={k}>{c.text}</div>)}</div>
-              </details>
+              <div key={person.id} className="py-0.5">
+                人物:{' '}
+                <InfoTip label={`${person.name}（${person.title}）`}>
+                  <p className="text-amber-200">出来事から生やした架空の代表者</p>
+                  <div className="text-slate-300">{person.reasons.map((c, k) => <div key={k}>{term(c.text)}</div>)}</div>
+                </InfoTip>
+              </div>
             ))}
           </div>
         ) : null;
       })()}
-      {(e.facts || e.evidence) && <div className="mt-1 text-[10px] text-slate-500">解釈（地理から立てた仮説）。根拠 ID は ev:{h.events.indexOf(e)}</div>}
       <EventChain e={e} h={h} />
       {(e.facts || e.evidence) && (
-        <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
-          <summary className="cursor-pointer text-[10px] text-sky-300">計算した根拠（判定に使った値・閾値）</summary>
-          {e.evidence?.map((m, k) => (
-            <div key={`${m.kind}-${k}`} className="mt-1">
-              <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m.kind].name}（重み {m.weight.toFixed(2)}）</div>
-              <Facts facts={m.facts} />
-            </div>
-          ))}
-          {e.facts && (
-            <div className="mt-1">
-              {e.evidence && <div className="text-[10px] text-slate-300">開戦と勝敗</div>}
-              <Facts facts={e.facts} />
-            </div>
-          )}
-        </details>
+        <div className="mt-1 text-[10px] text-slate-500">
+          <InfoTip label="この記録の根拠">
+            <p className="text-slate-400">解釈（地理から立てた仮説）。根拠 ID は ev:{h.events.indexOf(e)}</p>
+            <div className="mt-1 text-[10px] text-sky-300">計算した根拠（判定に使った値・閾値）</div>
+            {e.evidence?.map((m, k) => (
+              <div key={`${m.kind}-${k}`} className="mt-1">
+                <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m.kind].name}（重み {m.weight.toFixed(2)}）</div>
+                <Facts facts={m.facts} />
+              </div>
+            ))}
+            {e.facts && (
+              <div className="mt-1">
+                {e.evidence && <div className="text-[10px] text-slate-300">開戦と勝敗</div>}
+                <Facts facts={e.facts} />
+              </div>
+            )}
+          </InfoTip>
+        </div>
       )}
       {e.polities.length > 1 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {e.polities.map((id) => (
             <button key={id} type="button" onClick={() => selectPolity(id)} className="rounded bg-slate-800 px-1.5 text-[10px] text-slate-300 hover:bg-slate-700">
-              {h.polities[id].name}
+              {polityNameOf(h, id)}
             </button>
           ))}
         </div>
@@ -229,9 +282,13 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
     <div className="space-y-2">
       <h4 className="text-xs font-semibold text-slate-300">民族と信仰</h4>
       <div className="text-[11px] text-slate-300">
-        支配層: <span className="text-amber-200">{cName(sc)}</span> ・ 国教（首都州の宗教）: <span className="text-violet-300">{rName(sr)}</span>
+        支配層: <span className="text-amber-200">{cName(sc)}</span> ・{' '}
+        <InfoTip label="国教">
+          <p>国教 = 首都州の宗教。</p>
+          <p className="text-[10px] text-slate-400">{STATE_RELIGION_NOTE}</p>
+        </InfoTip>
+        : <span className="text-violet-300">{rName(sr)}</span>
         {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
-        <div className="text-[10px] text-slate-500">{STATE_RELIGION_NOTE}</div>
       </div>
       <div className="text-[11px] text-slate-400">
         人口の構成: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
@@ -266,19 +323,35 @@ export function LanguageDetails({ h, culture }: { h: History; culture: number })
   return (
     <div className="mt-1 space-y-0.5 text-[11px]">
       <div className="text-slate-300">
-        <span className="text-slate-400">言語</span> {L.name}（{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">{CONTACT_LABEL[ph.contact.mode]}</span>}
+        <span className="text-slate-400">言語</span>{' '}
+        {L.model ? (
+          <InfoTip label={L.name}>
+            <p>{modelSummary(L.model)}</p>
+            <p className="mt-0.5 text-slate-400">{L.model.notes}</p>
+            <p className="mt-0.5 text-[10px] text-slate-500">言語名は架空。響き・音韻・地名要素は現実の言語（モデル）に倣う。</p>
+          </InfoTip>
+        ) : (
+          L.name
+        )}
+        （{L.familyName}）{ph.contact && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">{CONTACT_LABEL[ph.contact.mode]}</span>}
       </div>
-      {L.model && <div className="text-[10px] text-slate-400" title={L.model.notes}>{modelSummary(L.model)}</div>}
       {ph.contact && (
         <div className="text-slate-300">
-          <span className="text-slate-400">魔族との接触</span> 話者の {Math.round(ph.contact.demonShare * 100)}% が魔族<span className="text-[10px] text-slate-500">（魔物の生息密度と攻撃性からの代理値）</span>
+          <InfoTip label={<span className="text-slate-400">魔族との接触</span>}>
+            <p>話者の魔族の割合は、魔物の生息密度と攻撃性からの代理値。</p>
+          </InfoTip>{' '}
+          話者の {Math.round(ph.contact.demonShare * 100)}% が魔族
           {ph.contact.partners.length > 0 && <>（主体: {ph.contact.partners.map(speciesName).join('・')}）</>}
           {ph.contact.register !== 'none' && <span className="ml-1 rounded bg-fuchsia-950 px-1 text-[10px] text-fuchsia-300">共通の言葉は{REGISTER_LABEL[ph.contact.register]}</span>}
         </div>
       )}
       <DemonSettingsPanel onChange={() => setRev((r) => r + 1)} />
-      <div className="text-slate-300"><span className="text-slate-400">系譜</span> {L.lineage.map((c) => languageName(h, c)).join(' → ')}</div>
-      <div className="text-[10px] text-slate-500">{LINEAGE_NOTE}</div>
+      <div className="text-slate-300">
+        <InfoTip label={<span className="text-slate-400">系譜</span>}>
+          <p className="text-[10px] text-slate-400">{LINEAGE_NOTE}</p>
+        </InfoTip>{' '}
+        {L.lineage.map((c) => languageName(h, c)).join(' → ')}
+      </div>
       <details className="rounded bg-slate-950/50 px-1.5 py-0.5">
         <summary className="cursor-pointer text-[10px] text-sky-300">音韻（子音 {ph.consonants.length}・母音 {ph.vowels.length}・音節 {ph.syllable}）</summary>
         <div className="mt-0.5 font-mono text-[11px] text-slate-200">/{ph.consonants.join(' ')}/ ・ /{ph.vowels.join(' ')}/</div>
@@ -406,8 +479,11 @@ export function NationTab() {
           if (rows.length === 0) return null;
           return (
             <div key={tier}>
-              <div className="sticky top-0 z-10 bg-slate-900/95 px-1 pb-0.5 pt-1.5 font-display text-[11px] font-bold text-slate-400" title={TIER_NOTE[tier]}>
-                {TIER_NAME[tier]}（{rows.length}）
+              <div className="sticky top-0 z-10 bg-slate-900/95 px-1 pb-0.5 pt-1.5 font-display text-[11px] font-bold text-slate-400">
+                <InfoTip label={TIER_NAME[tier]}>
+                  <p>{TIER_NOTE[tier]}</p>
+                </InfoTip>
+                （{rows.length}）
               </div>
               {rows.map((x) => (
                 <button
@@ -417,7 +493,7 @@ export function NationTab() {
                   className={`flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800 ${polity === x.id ? 'bg-amber-900/70' : ''} ${tier === 'major' ? 'text-xs font-bold text-slate-100' : tier === 'minor' ? 'text-[11px] text-slate-400' : 'text-xs text-slate-200'}`}
                 >
                   <span className="inline-block h-3 w-3 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
-                  <span className="truncate">{polityTitle(history, x.id, year)}</span>
+                  <span className="truncate">{polityTitleOf(history, x.id, year)}</span>
                   <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">陸の{landPct(history, snap.owner, x.id)} {fmtPop(x.population)}</span>
                 </button>
               ))}
@@ -530,17 +606,19 @@ export function WealthSection({ h, id, year }: { h: History; id: number; year: n
   return (
     <div>
       <h4 className="text-xs font-semibold text-slate-300">
-        豊かさの内訳（富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}）
+        <InfoTip label="豊かさの内訳">
+          <div className="text-[10px] text-sky-300">計算値</div>
+          <Facts facts={w.facts} />
+          <div className="mt-1 text-[10px] text-slate-400">原因の連鎖（注記つき）</div>
+          <Chain chain={w.chain} raw />
+        </InfoTip>
+        （富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}）
       </h4>
       <div className="my-1 flex h-1.5 overflow-hidden rounded bg-slate-800" title={`魔導産業 ${Math.round(w.magiShare * 100)}%`}>
         <div className="bg-amber-500" style={{ width: `${(1 - w.magiShare) * 100}%` }} />
         <div className="bg-violet-500" style={{ width: `${w.magiShare * 100}%` }} />
       </div>
       <Chain chain={w.chain} />
-      <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
-        <summary className="cursor-pointer text-[10px] text-sky-300">計算値</summary>
-        <Facts facts={w.facts} />
-      </details>
     </div>
   );
 }
@@ -561,16 +639,67 @@ function ClaimBadge({ c }: { c: Claim }) {
     </span>
   );
 }
-/** 主張の性質（計算値・モデル・解釈・設定）と対象の由来（地球・架空）の印をつけて 1 文を表示する */
-export function ClaimLine({ claims }: { claims: Claim[] }) {
+/** 主張の分類・対象の由来・根拠 ID（文をタップしたときの情報の中身） */
+function ClaimInfo({ c, notes = [] }: { c: Claim; notes?: string[] }) {
+  return (
+    <div className="space-y-0.5">
+      <p>
+        <span className={`mr-1 rounded px-0.5 text-[9px] ${NATURE_STYLE[c.nature]} ${SUBJECT_STYLE[c.subject]}`}>{NATURE_LABEL[c.nature]}{c.subject === 'fictional' ? '・架空' : ''}</span>
+        <span className="text-slate-400">{NATURE_DESC[c.nature]}</span>
+      </p>
+      <p className="text-slate-400">対象: {SUBJECT_LABEL[c.subject]}（{SUBJECT_DESC[c.subject]}）</p>
+      {notes.length > 0 && <ul className="list-disc pl-4 text-slate-300">{notes.map((n, k) => <li key={k}>{n}</li>)}</ul>}
+      <p className="text-slate-300">原文: {term(c.text)}</p>
+      {c.ref && (
+        <p className="font-mono text-[10px] text-slate-500">
+          根拠 ID {c.ref.id}・対象 {c.ref.target}{c.ref.year != null ? `・${c.ref.year}年` : ''}{c.ref.test ? `・条件 ${c.ref.test}` : ''}{c.ref.formula ? `・式 ${c.ref.formula}` : ''}
+        </p>
+      )}
+      {c.deps?.length ? <p className="font-mono text-[10px] text-slate-500">依存する根拠 {c.deps.join(', ')}</p> : null}
+    </div>
+  );
+}
+
+/** 1 つの主張の本文: 括弧書きのメタ注記を外した文。タップで分類・根拠が開く */
+function ClaimText({ c }: { c: Claim }) {
+  const full = term(c.text);
+  const { body, meta } = splitMeta(full);
+  return (
+    <InfoTip label={body || full}>
+      <ClaimInfo c={c} notes={body ? meta : []} />
+    </InfoTip>
+  );
+}
+
+/**
+ * 主張を 1 文として表示する。本文は文だけ（分類の印や括弧の注記は出さない）で、文をタップすると
+ * 性質（計算値・モデル・解釈・設定）・対象の由来（地球・架空）・根拠 ID が開く。meta なら従来どおり印つきで出す（情報の中で使う）
+ */
+export function ClaimLine({ claims, meta }: { claims: Claim[]; meta?: boolean }) {
+  // モデルの規則だけの文（計算の方法の説明）は本文に出さず、小さな「モデルの規則」の語から開く
+  if (!meta && claims.length > 0 && claims.every((c) => c.nature === 'model')) {
+    return (
+      <p className="text-[10px] leading-relaxed text-slate-500">
+        <InfoTip label="モデルの規則">
+          <div className="space-y-1">{claims.map((c, k) => <ClaimInfo key={k} c={c} />)}</div>
+        </InfoTip>
+      </p>
+    );
+  }
   return (
     <p className="text-[11px] leading-relaxed text-slate-200">
-      {claims.map((c, k) => (
-        <span key={k}>
-          <ClaimBadge c={c} />
-          {term(c.text)}
-        </span>
-      ))}
+      {claims.map((c, k) =>
+        meta ? (
+          <span key={k}>
+            <ClaimBadge c={c} />
+            {term(c.text)}
+          </span>
+        ) : (
+          <span key={k}>
+            <ClaimText c={c} />{' '}
+          </span>
+        ),
+      )}
     </p>
   );
 }
@@ -583,7 +712,7 @@ export function ClaimLegend() {
       {(Object.keys(SUBJECT_LABEL) as ClaimSubject[]).map((k) => (
         <span key={k} className="mr-2"><span className={`rounded px-0.5 text-[9px] bg-slate-800 text-slate-300 ${SUBJECT_STYLE[k]}`}>{k === 'fictional' ? '・架空' : '印なし'}</span> {SUBJECT_DESC[k]}</span>
       ))}
-      <span>印に触れると根拠 ID・対象・年・式が出ます。</span>
+      <span>本文の文をタップすると、その文の種類・対象・根拠 ID・年・式が出ます。</span>
     </p>
   );
 }
@@ -592,7 +721,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
   const t = nationTraits(h, id, year);
   if (!t) return null;
   const rows: [string, string, Fact[], string[]][] = [
-    ['特化部門（世界平均との比）', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
+    ['特化部門', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
     ['統治の形', t.regime.label, t.regime.facts, t.regime.chain],
     ['食の基盤', t.food.label, t.food.facts, t.food.chain],
     ['魔物との関係', t.monsters.label, t.monsters.facts, t.monsters.chain],
@@ -602,24 +731,34 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
   ];
   return (
     <div>
-      <h4 className="text-xs font-semibold text-slate-300">国の特色（計算値による分類）</h4>
-      <details className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5" open>
-        <summary className="cursor-pointer text-[11px] text-slate-400">なぜこの特色か（印は主張の種類。根拠は下の計算値と各項目）</summary>
-        <div className="mt-0.5 space-y-1">
-          {t.claims.map((cs, k) => <ClaimLine key={k} claims={cs} />)}
-        </div>
-        <ClaimLegend />
-        <Facts facts={t.geography.facts} />
-      </details>
-      {rows.map(([k, v, facts, chain]) => (
-        <details key={k} className="mt-0.5 rounded bg-slate-950/40 px-1.5 py-0.5">
-          <summary className="cursor-pointer text-[11px]">
-            <span className="text-slate-400">{k}:</span> <span className="text-slate-100">{v}</span>
-          </summary>
-          <Chain chain={chain} />
-          <Facts facts={facts} />
-        </details>
-      ))}
+      <h4 className="text-xs font-semibold text-slate-300">
+        <InfoTip label="国の特色">
+          <p className="text-slate-400">計算値による分類。なぜこの特色か（印は主張の種類。根拠は下の計算値と各項目）:</p>
+          <div className="mt-0.5 space-y-1">
+            {t.claims.map((cs, k) => <ClaimLine key={k} claims={cs} meta />)}
+          </div>
+          <ClaimLegend />
+          <Facts facts={t.geography.facts} />
+        </InfoTip>
+      </h4>
+      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-[11px]">
+        {rows.map(([k, v, facts, chain]) => {
+          const { body, meta } = splitMeta(k);
+          return (
+            <div key={k} className="contents">
+              <dt className="text-slate-400">
+                <InfoTip label={body}>
+                  {meta.length > 0 && <p className="text-slate-400">{meta.join('・')}</p>}
+                  {k.startsWith('特化部門') && <p className="text-slate-400">世界平均との比で、最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>}
+                  <Chain chain={chain} raw />
+                  <Facts facts={facts} />
+                </InfoTip>
+              </dt>
+              <dd className="text-slate-100">{v}</dd>
+            </div>
+          );
+        })}
+      </dl>
     </div>
   );
 }

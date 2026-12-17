@@ -39,7 +39,7 @@ export function Header() {
     <header className="paper relative z-30 flex h-12 shrink-0 items-center gap-4 border-b border-slate-700 px-4 text-slate-200">
       <div className="flex items-center gap-2">
         <Compass className="h-5 w-5 text-sky-400" />
-        <span className="whitespace-nowrap font-display text-base font-bold tracking-wider text-slate-100">Isekai World Map</span>
+        <span className="font-engrave whitespace-nowrap text-base font-semibold text-slate-100">Isekai World Map</span>
         <span className="hidden whitespace-nowrap text-[10px] text-slate-500 lg:inline">地球物理と因果でつくる架空の世界</span>
       </div>
 

@@ -65,7 +65,53 @@ export function overlayKeys(h: History, year: number, mode: OverlayMode): { key:
 }
 
 /** 国塗りを寄せる紙の色 */
-const PAPER = [244, 230, 200] as const;
+const PAPER = [244, 232, 204] as const;
+/** 水彩の滲み: 国の境から何画素まで縁を濃くするか */
+const WASH_EDGE = 5;
+
+/**
+ * 国の色をくすんだ水彩調にする: 彩度を落とし（灰へ寄せる）、紙の色を透かす。
+ * 塗りは境の近くほど濃く（水彩の絵の具が縁に溜まる）、内側は淡い
+ */
+function watercolor(c: readonly [number, number, number]): [number, number, number] {
+  const g = (c[0] + c[1] + c[2]) / 3;
+  const d = [c[0] + (g - c[0]) * 0.4, c[1] + (g - c[1]) * 0.4, c[2] + (g - c[2]) * 0.4];
+  // 少し暖色へ（羊皮紙の上で浮かないように）
+  return [d[0] * 0.92 + 18, d[1] * 0.9 + 12, d[2] * 0.85 + 4];
+}
+
+/** 塗りの境（国の境・海岸）からの画素距離（上限 cap、2 パスのチャンファー。東西は周期） */
+function edgeDistance(key: (p: number) => number, W: number, H: number, cap: number): Uint8Array {
+  const d = new Uint8Array(W * H).fill(cap);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      const k = key(p);
+      if (k < 0) continue;
+      const r = y * W + ((x + 1) % W), l = y * W + ((x - 1 + W) % W);
+      if (key(r) !== k || key(l) !== k || (y > 0 && key(p - W) !== k) || (y < H - 1 && key(p + W) !== k)) d[p] = 0;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      let v = d[p];
+      v = Math.min(v, d[y * W + ((x - 1 + W) % W)] + 1);
+      if (y > 0) v = Math.min(v, d[p - W] + 1);
+      d[p] = v;
+    }
+  }
+  for (let y = H - 1; y >= 0; y--) {
+    for (let x = W - 1; x >= 0; x--) {
+      const p = y * W + x;
+      let v = d[p];
+      v = Math.min(v, d[y * W + ((x + 1) % W)] + 1);
+      if (y < H - 1) v = Math.min(v, d[p + W] + 1);
+      d[p] = v;
+    }
+  }
+  return d;
+}
 
 /** その年の政治オーバーレイ（透明背景の 2048×1024 キャンバス） */
 /**
@@ -88,6 +134,13 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
   const img = new ImageData(W, H);
   const d = img.data;
   const stateAt = (p: number) => (pp[p] < 0 ? -2 : owner[pp[p]]);
+  const edge = edgeDistance((p) => (pp[p] < 0 ? -2 : owner[pp[p]] < 0 ? -1 : owner[pp[p]]), W, H, WASH_EDGE);
+  const washCache = new Map<number, [number, number, number]>();
+  const wash = (k: number) => {
+    let c = washCache.get(k);
+    if (!c) washCache.set(k, (c = watercolor(color(k))));
+    return c;
+  };
   // 国家表示では、国に属さない土地を内訳（無主・服属待ち・農耕未到達）で塗り分ける
   const blank: (BlankKind | null)[] | null = mode === 'nation' ? blankStatus(h, year) : null;
   /** 空白地帯の模様: 無主 = 右上がりの斜線、服属待ち = 点、農耕未到達 = 右下がりの斜線（無人は塗らない） */
@@ -112,26 +165,29 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
       if (s >= 0 && visible && !visible.has(s)) {
         // 絞り込みで隠す国: 灰色で薄く（国の境だけ淡く残す）
         if (border) {
-          d[o] = 120; d[o + 1] = 105; d[o + 2] = 90; d[o + 3] = 90;
+          d[o] = 120; d[o + 1] = 105; d[o + 2] = 90; d[o + 3] = 80;
         } else {
-          d[o] = 170; d[o + 1] = 160; d[o + 2] = 145; d[o + 3] = 50;
+          d[o] = 170; d[o + 1] = 160; d[o + 2] = 145; d[o + 3] = 40;
         }
       } else if (s >= 0) {
-        // 古地図の淡い国塗り: 国の色を紙の色へ寄せ、境は同じ色を濃くした細い線
-        const c = color(s);
+        // 水彩の国塗り: 内側は淡く紙を透かし、境に近いほど絵の具が溜まったように濃い。境は同じ色を沈ませた細い線
+        const c = wash(s);
         if (border) {
-          d[o] = c[0] * 0.42 + 40; d[o + 1] = c[1] * 0.36 + 28; d[o + 2] = c[2] * 0.32 + 18; d[o + 3] = 175;
+          d[o] = c[0] * 0.55 + 20; d[o + 1] = c[1] * 0.5 + 14; d[o + 2] = c[2] * 0.45 + 10; d[o + 3] = 150;
         } else {
-          d[o] = c[0] * 0.62 + PAPER[0] * 0.38; d[o + 1] = c[1] * 0.62 + PAPER[1] * 0.38; d[o + 2] = c[2] * 0.62 + PAPER[2] * 0.38; d[o + 3] = 118;
+          const t = 1 - edge[p] / WASH_EDGE; // 境で 1 → 内側で 0
+          const k = 0.72 - 0.12 * t;
+          d[o] = c[0] * k + PAPER[0] * (1 - k); d[o + 1] = c[1] * k + PAPER[1] * (1 - k); d[o + 2] = c[2] * k + PAPER[2] * (1 - k);
+          d[o + 3] = 78 + 52 * t * t;
         }
       } else if (border) {
-        d[o] = 90; d[o + 1] = 65; d[o + 2] = 45; d[o + 3] = 110;
+        d[o] = 90; d[o + 1] = 65; d[o + 2] = 45; d[o + 3] = 95;
       } else if (blank) {
         const k = blank[prov];
         if (k && k !== 'empty') {
           const c = BLANK_INFO[k].color;
           const on = blankPattern(k, x, y);
-          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = on ? 200 : 28;
+          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = on ? 150 : 22;
         }
       }
     }
@@ -141,6 +197,83 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
   canvas.height = H;
   canvas.getContext('2d')!.putImageData(img, 0, 0);
   if (m.size > 40) m.delete(m.keys().next().value!);
+  m.set(ck, canvas);
+  return canvas;
+}
+
+/**
+ * 言語（民族）・宗教の分布のハイライト: その年のスナップショットで、州の代表の民族／宗教が id の州を淡く灯す。
+ * 古地図に合わせて、朱の淡い滲みと細い輪郭（透明背景の 2048×1024）
+ */
+const distCache = new WeakMap<History, Map<string, HTMLCanvasElement>>();
+export function distributionCanvas(h: History, year: number, kind: 'culture' | 'religion', id: number): HTMLCanvasElement {
+  const snap = snapshotAt(h, year);
+  let m = distCache.get(h);
+  if (!m) {
+    m = new Map();
+    distCache.set(h, m);
+  }
+  const ck = `${kind}:${id}:${snap.year}`;
+  const hit = m.get(ck);
+  if (hit) return hit;
+  const W = RENDER_W, H = RENDER_H;
+  const pp = pixelProvinces(h);
+  const arr = kind === 'culture' ? snap.culture : snap.religion;
+  const on = (p: number) => pp[p] >= 0 && arr[pp[p]] === id;
+  const img = new ImageData(W, H);
+  const d = img.data;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (!on(p)) continue;
+      const edge = !on(y * W + ((x + 1) % W)) || !on(y * W + ((x - 1 + W) % W)) || (y > 0 && !on(p - W)) || (y < H - 1 && !on(p + W));
+      const o = p * 4;
+      if (edge) { d[o] = 150; d[o + 1] = 52; d[o + 2] = 28; d[o + 3] = 210; }
+      else { d[o] = 214; d[o + 1] = 128; d[o + 2] = 60; d[o + 3] = 88; }
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  canvas.getContext('2d')!.putImageData(img, 0, 0);
+  if (m.size > 30) m.delete(m.keys().next().value!);
+  m.set(ck, canvas);
+  return canvas;
+}
+
+/** 選んだ国の輪郭（朱の細い線と、ごく淡い内側の滲み）。表示年の領土 */
+const polityOutlineCache = new WeakMap<History, Map<string, HTMLCanvasElement>>();
+export function polityOutlineCanvas(h: History, year: number, id: number): HTMLCanvasElement {
+  const snap = snapshotAt(h, year);
+  let m = polityOutlineCache.get(h);
+  if (!m) {
+    m = new Map();
+    polityOutlineCache.set(h, m);
+  }
+  const ck = `${id}:${snap.year}`;
+  const hit = m.get(ck);
+  if (hit) return hit;
+  const W = RENDER_W, H = RENDER_H;
+  const pp = pixelProvinces(h);
+  const on = (p: number) => pp[p] >= 0 && snap.owner[pp[p]] === id;
+  const img = new ImageData(W, H);
+  const d = img.data;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const p = y * W + x;
+      if (!on(p)) continue;
+      const r = y * W + ((x + 1) % W), l = y * W + ((x - 1 + W) % W);
+      const edge = !on(r) || !on(l) || (y > 0 && !on(p - W)) || (y < H - 1 && !on(p + W));
+      const o = p * 4;
+      if (edge) { d[o] = 140; d[o + 1] = 30; d[o + 2] = 18; d[o + 3] = 235; }
+      else { d[o] = 200; d[o + 1] = 90; d[o + 2] = 50; d[o + 3] = 22; }
+    }
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  canvas.getContext('2d')!.putImageData(img, 0, 0);
+  if (m.size > 20) m.delete(m.keys().next().value!);
   m.set(ck, canvas);
   return canvas;
 }

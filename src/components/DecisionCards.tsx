@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Crosshair, Dices } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { CAUSE_NAME } from '../engine/factors';
-import { polityTitle } from '../engine/history';
+import { polityNameOf, polityTitleOf } from './names';
 import { Chain, Facts } from './NationTab';
 import { term } from './terms';
 import { BTN, BTN_DANGER, BTN_PRIMARY, KeepScroll } from './ui';
@@ -65,13 +65,13 @@ export function DecisionCards() {
         {head}
         {collapsed && <div className="mt-1 text-[11px] text-slate-400">起きる確率 {pct(d.p)}。カードを開いて選ぶまで、歴史は止まっています</div>}
         <div className="mt-0.5 text-[11px] text-slate-400">
-          起きる確率 {pct(d.p)} ・ 重要度 {pct(d.importance)}（関係する国の区画の割合）・ {d.polities.map((id) => polityTitle(h, id, d.year)).join(' / ')}
+          起きる確率 {pct(d.p)} ・ 重要度 {pct(d.importance)}（関係する国の区画の割合）・ {d.polities.map((id) => polityTitleOf(h, id, d.year)).join(' / ')}
         </div>
         <div className="mt-0.5 flex flex-wrap gap-2 text-[10px] text-slate-400">
           {d.polities.map((id) => (
             <label key={id} className="flex items-center gap-1" title="注目国の分岐点だけを提示するようになります">
               <input type="checkbox" className="accent-amber-400" checked={session.policy.watched.includes(id)} onChange={() => toggleWatch(id)} />
-              {h.polities[id].name}を注目国に
+              {polityNameOf(h, id)}を注目国に
             </label>
           ))}
           <span className="text-rose-300">地図の赤い輪郭と ◎ が対象地域</span>
