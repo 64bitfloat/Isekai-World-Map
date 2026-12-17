@@ -363,7 +363,8 @@ describe('R9 P1-5 架空要素の確認待ち・知見の所在と検証の状�
       expect(g.source.length, r.name).toBeGreaterThan(0);
       if (g.earth.startsWith('架空')) expect(g.check).toBe('fictional');
       else if (r.category === '含まないもの') expect(g.check).toBe('spec');
-      else if (r.source?.startsWith('specialty:')) expect(g.check).toBe('none');
+      // ループ 10: 特産は定義ごとに文献の所在（SPECIALTY_SOURCES）を示すか、示せなければ「所在なし」
+      else if (r.source?.startsWith('specialty:')) expect(g.check === 'cited' || (g.check === 'none' && g.source.includes('所在なし'))).toBe(true);
       else { expect(g.check, r.name).toBe('cited'); expect(Object.values(EARTH_SOURCES)).toContain(g.source); }
     }
     const table = formatMedievalAudit(rows);

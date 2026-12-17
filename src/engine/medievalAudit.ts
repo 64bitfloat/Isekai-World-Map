@@ -57,11 +57,20 @@ export interface AuditRow {
  *  - check: 出典の検証の状態。'cited' = 所在を示したが式・係数との照合はしていない（手書きの対応づけ）/
  *    'spec' = ユーザーの指定の文書（docs/思想・要件.md）が根拠 / 'fictional' = 架空要素（地球の出典はない）/ 'none' = 所在を示していない
  */
-export interface Grounds { earth: string; assumption: string; source: string; check: 'cited' | 'spec' | 'fictional' | 'none' }
+export interface Grounds {
+  earth: string; assumption: string; source: string; check: 'cited' | 'spec' | 'fictional' | 'none';
+  /**
+   * 参照先が支持するとした範囲（ループ 10 の P1-3）: 地球由来と記した主張のうち、所在を示した文献が扱う範囲（定性的な傾向・条件）。
+   * 式の形・係数・閾値（assumption）はこの範囲に含めない。所在を示した範囲の対応づけで、文献の内容との照合はしていない
+   */
+  supports: string;
+}
 /** 根拠の区分と出典の扱いの注記（表の下に添える） */
 export const GROUNDS_NOTE =
   '根拠の区分: 地球由来の知見の欄は手で書いた分類で、出典の欄は知見の所在（文献・指定の文書）を示す。出典の検証の状態は「所在のみ（式・係数との照合なし）」「指定の文書」「架空（出典なし）」「所在なし」の 4 つで、' +
-  'どの行も、式の形・係数・閾値が文献の値であることは検証していない（調整用の仮定の欄）。';
+  'どの行も、式の形・係数・閾値が文献の値であることは検証していない（調整用の仮定の欄）。' +
+  '「参照先が支持するとした範囲」の欄は、地球由来と記した主張のうち文献が扱う定性的な傾向・条件の範囲を書いたもので、式・係数（調整用の仮定）はこの範囲に含めない。範囲の対応づけも手書きで、文献の該当箇所との照合はしていない。' +
+  '特産は定義ごとに文献の所在を示し（SPECIALTY_SOURCES）、示せないものは「所在なし」とする（ループ 10）。';
 const CHECK_NAME: Record<Grounds['check'], string> = { cited: '所在のみ（式・係数との照合なし）', spec: '指定の文書', fictional: '架空（出典なし）', none: '所在なし' };
 
 /** 中世より後の技術（エンジンに入れない）。一覧上の宣言で、探索した対象は excludedTechScan */
@@ -193,11 +202,48 @@ export const EARTH_SOURCES: Record<string, string> = {
   polity: 'C. Tilly, Coercion, Capital, and European States, AD 990–1990 (1990)',
   warCauses: 'J. S. Levy & W. R. Thompson, Causes of War (2010)',
   decline: 'P. Turchin & S. A. Nefedov, Secular Cycles (2009)／P. Kennedy, The Rise and Fall of the Great Powers (1987)（広げすぎ）',
-  specialty: '各特産の定義の要約と利用の理由（engine/specialties.ts）に書いた産地の条件。定義ごとの文献の所在は示していない',
   spec: 'docs/思想・要件.md（ユーザー指定: 時代の上限は中世まで）',
 };
-const G = (earth: string, assumption: string, src: keyof typeof EARTH_SOURCES): Grounds => ({ earth, assumption, source: EARTH_SOURCES[src], check: src === 'specialty' ? 'none' : src === 'spec' ? 'spec' : 'cited' });
-const GF = (assumption: string): Grounds => ({ earth: FICTIONAL, assumption, source: 'docs/思想・要件.md の「架空要素の範囲」（ユーザー確認待ち）', check: 'fictional' });
+
+/**
+ * 特産の定義ごとの知見の所在（ループ 10 の P1-3）。所在を示せた定義は文献（著者・題・年）と、その文献が支持するとした範囲（定性的な産地の条件）を持つ。
+ * 示せない定義は null（表では「所在なし」）。架空の特産（マナ由来）は載せない。所在を示すだけで、適性の区間・係数が文献の値であることは主張しない
+ */
+const ECOCROP = 'FAO, ECOCROP database（作物ごとの気温・降水・土壌の生育範囲）';
+const CROP_SCOPE = '作物の生育に適した気温・降水・土壌の定性的な範囲';
+const ORE = 'L. Robb, Introduction to Ore-Forming Processes (2005)';
+export const SPECIALTY_SOURCES: Record<string, { source: string; supports: string } | null> = {
+  rice: { source: ECOCROP, supports: CROP_SCOPE }, wheat: { source: ECOCROP, supports: CROP_SCOPE }, barley: { source: ECOCROP, supports: CROP_SCOPE },
+  rye: { source: ECOCROP, supports: CROP_SCOPE }, millet: { source: ECOCROP, supports: CROP_SCOPE }, onion: { source: ECOCROP, supports: CROP_SCOPE },
+  grape: { source: ECOCROP, supports: CROP_SCOPE }, olive: { source: ECOCROP, supports: CROP_SCOPE }, tea: { source: ECOCROP, supports: CROP_SCOPE },
+  citrus: { source: ECOCROP, supports: CROP_SCOPE }, cotton: { source: ECOCROP, supports: CROP_SCOPE }, flax: { source: ECOCROP, supports: CROP_SCOPE },
+  sugarcane: { source: ECOCROP, supports: CROP_SCOPE }, date: { source: ECOCROP, supports: CROP_SCOPE }, spice: { source: ECOCROP, supports: `${CROP_SCOPE}（胡椒）` },
+  wool: { source: 'A. M. Khazanov, Nomads and the Outside World (1984)', supports: '乾燥した草原・高地での牧畜（羊）の立地' },
+  horse: { source: 'A. M. Khazanov, Nomads and the Outside World (1984)', supports: '草原の遊牧と馬の飼養の立地' },
+  cheese: { source: 'P. S. Kindstedt, Cheese and Culture (2012)', supports: '冷涼湿潤な牧草地の酪農と、乳の保存としてのチーズ' },
+  fur: { source: 'J. Martin, Treasure of the Land of Darkness: The Fur Trade and Its Significance for Medieval Russia (1986)', supports: '北方の森の毛皮獣と中世の毛皮交易' },
+  honey: { source: 'E. Crane, The World History of Beekeeping and Honey Hunting (1999)', supports: '温帯の森・野での蜂蜜と蜜蝋の採取' },
+  timber: { source: 'J. Perlin, A Forest Journey: The Role of Wood in the Development of Civilization (1989)', supports: '森林からの木材の供給と利用' },
+  cod: { source: 'M. Kurlansky, Cod: A Biography of the Fish That Changed the World (1997)', supports: '冷たい大陸棚の海のタラ漁' },
+  herring: { source: 'B. Poulsen, Dutch Herring: An Environmental History, c. 1600–1860 (2008)', supports: '北の大陸棚の海のニシン漁' },
+  sardine: null, tuna: null, oyster: null, pearl: null,
+  seasalt: { source: 'R. P. Multhauf, Neptune\'s Gift: A History of Common Salt (1978)', supports: '日差しの強い乾いた海岸での海水の天日製塩' },
+  rocksalt: { source: 'R. P. Multhauf, Neptune\'s Gift: A History of Common Salt (1978)', supports: '岩塩の採掘と塩の供給' },
+  copper: { source: ORE, supports: '鉱床の典型的な成因（沈み込み帯の火山弧の斑岩銅鉱床）' },
+  gold: { source: ORE, supports: '鉱床の典型的な成因（熱水鉱脈・造山帯）' },
+  silver: { source: ORE, supports: '鉱床の典型的な成因（浅熱水性鉱床での金・銅との随伴）' },
+  iron: { source: ORE, supports: '鉱床の典型的な成因（古い大陸の縞状鉄鉱層）' },
+  tin: { source: ORE, supports: '鉱床の典型的な成因（衝突帯の花崗岩に伴う錫鉱床）' },
+  coal: { source: 'L. Thomas, Coal Geology (2nd ed., 2013)', supports: '石炭の成因（湿潤な低地の泥炭が沈降盆地に埋没）。燃料として使い始める年は含まない（仮定）' },
+  sulfur: null,
+  marble: { source: 'J. D. Winter, Principles of Igneous and Metamorphic Petrology (2nd ed., 2010)', supports: '大理石の成因（石灰岩の変成作用）' },
+  ironware: { source: 'V. F. Buchwald, Iron and Steel in Ancient Times (2005)', supports: '鉄鉱石と木炭による製鉄・鍛冶' },
+  silk: { source: 'S. Vainker, Chinese Silk: A Cultural History (2004)', supports: '養蚕と絹の技術の起源と伝播（伝わる速さは含まない）' },
+  porcelain: { source: 'R. Kerr & N. Wood, Science and Civilisation in China, Vol. 5 Part XII: Ceramic Technology (2004)', supports: '白い粘土（カオリン）と高温の窯による磁器の技術（伝わる速さは含まない）' },
+};
+const SUPPORTS = '地球由来の知見の欄に書いた定性的な傾向・類型（式の形・係数・閾値は含まない）';
+const G = (earth: string, assumption: string, src: keyof typeof EARTH_SOURCES): Grounds => ({ earth, assumption, source: EARTH_SOURCES[src], check: src === 'spec' ? 'spec' : 'cited', supports: src === 'spec' ? '時代の上限（ユーザー指定）' : SUPPORTS });
+const GF = (assumption: string): Grounds => ({ earth: FICTIONAL, assumption, source: 'docs/思想・要件.md の「架空要素の範囲」（ユーザー確認待ち）', check: 'fictional', supports: '—（架空要素。地球の文献の支持はない）' });
 
 /** 行ごとの根拠の区分（地球由来の知見 / 調整用の仮定 / 知見の所在 / 出典の検証の状態）。区分は手で書いた対応で、出典の照合ではない */
 export function groundsOf(r: AuditRow): Grounds {
@@ -205,9 +251,13 @@ export function groundsOf(r: AuditRow): Grounds {
   if (r.category === '含まないもの') return G('中世上限（ユーザー指定の時代の上限）', '—', 'spec');
   if (r.source?.startsWith('specialty:')) {
     const d = SPECIALTY_DEFS.find((x) => `specialty:${x.id}` === r.source);
-    return d?.basis === 'mana'
-      ? GF('産物の存在そのものと、適性の閾値・係数（関数の境界値）は仮定')
-      : G('地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの', '適性の区間・係数（台形関数の境界値）と伝播の速さは調整用の仮定', 'specialty');
+    if (d?.basis === 'mana') return GF('産物の存在そのものと、適性の閾値・係数（関数の境界値）は仮定');
+    const earth = '地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの';
+    const assumption = '適性の区間・係数（台形関数の境界値）と伝播の速さ・解禁の年は調整用の仮定';
+    const src = d ? SPECIALTY_SOURCES[d.id] : null;
+    return src
+      ? { earth, assumption, source: src.source, check: 'cited', supports: src.supports }
+      : { earth, assumption, source: '所在なし（この定義の文献の所在を示していない）', check: 'none', supports: '—（所在なし。地球由来とした条件は要約に書いた一般的な知見で、文献で裏づけていない）' };
   }
   if (r.source?.startsWith('polity:')) {
     return r.source === 'polity:arcane'
@@ -230,7 +280,7 @@ export function groundsOf(r: AuditRow): Grounds {
     '王位継承の危機': G('継承の危機は中世国家の弱体化の主因（継承戦争）', `防衛力 ×${WAR_RATIO_COEF.crisis}・発生率 ${CRISIS_RATE}・期間 20 年は調整用の仮定で、実証的な根拠はない`, 'succession'),
   };
   const hit = Object.keys(table).find((k) => n.includes(k));
-  return hit ? table[hit] : { earth: '（未分類）', assumption: '（未分類）', source: '—', check: 'none' };
+  return hit ? table[hit] : { earth: '（未分類）', assumption: '（未分類）', source: '—', check: 'none', supports: '—' };
 }
 
 /**
@@ -292,8 +342,8 @@ export function excludedTechScan(h?: History): { searched: string[]; hits: { ter
 }
 
 export function formatMedievalAudit(rows = medievalAudit()): string {
-  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 | 地球由来の知見 | 調整用の仮定 | 知見の所在 | 出典の検証 |\n|---|---|---|---|---|---|---|---|---|---|';
-  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} | ${r.grounds?.earth ?? '—'} | ${r.grounds?.assumption ?? '—'} | ${r.grounds?.source ?? '—'} | ${r.grounds ? CHECK_NAME[r.grounds.check] : '—'} |`);
+  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 | 地球由来の知見 | 調整用の仮定 | 知見の所在 | 出典の検証 | 参照先が支持するとした範囲 |\n|---|---|---|---|---|---|---|---|---|---|---|';
+  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} | ${r.grounds?.earth ?? '—'} | ${r.grounds?.assumption ?? '—'} | ${r.grounds?.source ?? '—'} | ${r.grounds ? CHECK_NAME[r.grounds.check] : '—'} | ${r.grounds?.supports ?? '—'} |`);
   return [head, ...body].join('\n');
 }
 /** 監査の範囲の注記（表の下に添える）: 登録元との照合の件数と、含まないものの扱い */

@@ -18,9 +18,14 @@ import { AUDIT_POLICY } from '../decisionAudit';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 import { GROUNDS_NOTE, IMPLEMENTATION_ALLOW, MEDIEVAL_SCAN_LIMITS, auditCoverage, formatMedievalAudit, implementationTechScan, medievalAudit } from '../medievalAudit';
 import { buildGazetteer } from '../gazetteer';
+import * as templateModule from '../claimTemplates';
+
+/** 段の定型文の一覧（ループ 10。古いコミットにはないので、あれば使う） */
+const templateSource = (templateModule as { CLAIM_TEMPLATE_SOURCE?: unknown }).CLAIM_TEMPLATE_SOURCE;
+const templates = (templateModule as { CLAIM_TEMPLATES?: Record<string, readonly string[]> }).CLAIM_TEMPLATES;
 
 const RUN = !!process.env.LOOP_R8_AUDIT;
-const TAG = process.env.LOOP_AUDIT_TAG ?? 'r9';
+const TAG = process.env.LOOP_AUDIT_TAG ?? 'r10';
 /** 実行の仕方（scripts/audit-at-commit.sh から呼ぶとコミットの worktree で実行したことを残す） */
 const HOW = process.env.LOOP_AUDIT_HOW ?? '作業ツリーで直接実行';
 const ROOT = new URL('../../../', import.meta.url);
@@ -68,7 +73,8 @@ function inventory(label: string, h: History): string[] {
     comp += r.computed.length; interp += r.interpretive.length; unver += r.unverified.length; if (r.titleProblem) title++;
     for (const u of r.unverified) bump(unverReasons, u.reason.replace(/[\d.]+/g, 'N').slice(0, 80));
   });
-  L.push(`計算済みの歴史の記録（verifyEventRecord）: 照合した計算値の段 ${comp}・モデルと解釈の段 ${interp}・照合できない計算値の段 ${unver}・題を出さない出来事 ${title}。`, ...Object.entries(unverReasons).map(([k, v]) => `- 照合できない理由: ${k}（${v} 段）`), '', VERIFIED_RECORD_SCOPE, '');
+  L.push(`計算済みの歴史の記録（verifyEventRecord）: 照合した計算値の段 ${comp}・モデルと解釈の段 ${interp}・照合できない計算値の段 ${unver}・題を出さない出来事 ${title}。` +
+    (typeof templateSource === 'object' && templateSource ? ` 段の定型文の一覧（ループ 10）: ${Object.values(templates ?? {}).flat().length} 種、集めた歴史 ${(templateSource as { histories: string[] }).histories.join('・')}。` : ''), ...Object.entries(unverReasons).map(([k, v]) => `- 照合できない理由: ${k}（${v} 段）`), '', VERIFIED_RECORD_SCOPE, '');
   // 人物
   const ps = personsOf(h);
   const total: Record<string, number> = {}, skipped: Record<string, number> = {}, reasons: Record<string, number> = {};

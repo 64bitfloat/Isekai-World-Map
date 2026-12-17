@@ -107,7 +107,7 @@ export const MOTIVE_AIM: Record<MotiveKind, (subject: string | null) => string> 
   conquest: () => '連勝の勢いに乗って版図を広げるために',
 };
 /** 国境の地形の名前 */
-const BORDER_NAME: Record<string, string> = { plain: '平原', mountain: '山脈', river: '大河', wilds: '魔境', desert: '砂漠', forest: '密林', sea: '海' };
+export const BORDER_NAME: Record<string, string> = { plain: '平原', mountain: '山脈', river: '大河', wilds: '魔境', desert: '砂漠', forest: '密林', sea: '海' };
 
 export const MOTIVE_INFO: Record<MotiveKind, { name: string }> = {
   food: { name: '食糧・生存圏' },

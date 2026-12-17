@@ -4,12 +4,12 @@
 # 監査（src/engine/__tests__/loopR8Audit.test.ts）を実行して、出力（docs/audit/loop-<TAG>-*.md）を今の作業ツリーの docs/audit/ に写す。
 # 出力の先頭には、対象のコミット ID・未コミットの変更の数（worktree なので 0）・版・Node・実行条件が入る。
 #
-# 使い方: bash scripts/audit-at-commit.sh [コミット] [TAG（既定 r9）]
+# 使い方: bash scripts/audit-at-commit.sh [コミット] [TAG（既定 r10）]
 # node_modules は今の作業ツリーのものを共有する（.gitignore の node_modules に当たるので未コミットの変更に数えない）。
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-HEAD}"
-TAG="${2:-r9}"
+TAG="${2:-r10}"
 SHA="$(git -C "$ROOT" rev-parse "$TARGET")"
 TMP="$(mktemp -d)"
 WT="$TMP/target"

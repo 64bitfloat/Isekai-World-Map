@@ -13,6 +13,9 @@ import { buildPhase1, newPhase1 } from '../continentSpec';
 import * as digestModule from '../historyDigest';
 import { choicesDigest, historyDigest } from '../historyDigest';
 
+/** 項目ごとの内訳（ループ 10 の P2-4。古い版の historyDigest.ts にはないので、あれば使う） */
+const breakdown = (h: Parameters<typeof historyDigest>[0]) => (digestModule as { digestBreakdown?: (x: typeof h) => Record<string, string> }).digestBreakdown?.(h) ?? null;
+
 const OUT = process.env.LOOP_R8_DIGEST;
 export const DIGEST_SEEDS = ['isekai', 'alpha'];
 export const DIGEST_UNTIL = 1200;
@@ -31,7 +34,7 @@ describe.skipIf(!OUT)('ループ 8 の要約（版間比較・保存再生比較
     for (const seed of DIGEST_SEEDS) {
       // 選択なし（全期間）
       const h = simulateHistory(generateWorld({ seed }));
-      rows.push({ seed, mode: 'none', live: historyDigest(h) });
+      rows.push({ seed, mode: 'none', live: historyDigest(h), liveFields: breakdown(h) });
       // 選択あり（全分岐点を提示し、選び方ごとに DIGEST_UNTIL 年まで）と、その保存 → JSON → 読み直し → 再生
       const spec = newPhase1({ seed });
       const w = buildPhase1(spec);
@@ -42,7 +45,7 @@ describe.skipIf(!OUT)('ループ 8 の要約（版間比較・保存再生比較
           s.resolve(ch(s.pending!.options.map((o) => o.key), n), () => (n * 0.618) % 1);
         }
         const r = HistorySession.restore(w, parseSave(JSON.parse(JSON.stringify(s.save())))!);
-        rows.push({ seed, mode: name, choices: s.choices.length, choicesLive: choicesDigest(s.choices), choicesRestored: choicesDigest(r.choices), live: historyDigest(s.history!), restored: historyDigest(r.history!), mismatch: r.mismatch ?? null });
+        rows.push({ seed, mode: name, choices: s.choices.length, choicesLive: choicesDigest(s.choices), choicesRestored: choicesDigest(r.choices), live: historyDigest(s.history!), restored: historyDigest(r.history!), liveFields: breakdown(s.history!), restoredFields: breakdown(r.history!), mismatch: r.mismatch ?? null });
       }
     }
     const meta = {

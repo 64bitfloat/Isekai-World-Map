@@ -98,3 +98,43 @@ export function digestDiff(a: HistoryDigest, b: HistoryDigest): string[] {
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])] as (keyof HistoryDigest)[];
   return keys.filter((k) => a[k] !== b[k]);
 }
+
+/**
+ * 要約の項目ごとの内訳（ループ 10 の P2-4）: 要約の各項目（claims・links など）を、出来事・段・計算値・記録・国などの
+ * オブジェクトの鍵ごとのハッシュに分ける（例: `claims.regions` = すべての出来事の段の regions だけ、`links.transferOf` = 出来事の transferOf だけ）。
+ * 版間比較で要約の項目に差があったとき、どの鍵が違うかを示し、意図した差（版の変更で足した鍵など）だけかを確かめるのに使う。
+ * 鍵は両方の歴史に現れるものの和で、片方にしかない鍵も違いとして出る
+ */
+export function digestBreakdown(h: History): Record<string, string> {
+  const out: Record<string, string> = {};
+  const ev = h.events as unknown as Record<string, unknown>[];
+  const keysOf = (objs: readonly unknown[]) => [...new Set(objs.flatMap((o) => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o) : [])))].sort();
+  /** 出来事ごとのオブジェクトの一覧（段・計算値など）を、鍵ごとに全出来事を通してハッシュする */
+  const perKey = (prefix: string, lists: readonly (readonly unknown[])[]) => {
+    for (const k of keysOf(lists.flat())) out[`${prefix}.${k}`] = hash(lists.map((xs) => stableJson(xs.map((o) => (o as Record<string, unknown>)?.[k]))).join('\n'));
+  };
+  const top = (prefix: string, keys: readonly string[]) => {
+    for (const k of keys) out[`${prefix}.${k}`] = hash(ev.map((e) => stableJson(e[k])).join('\n'));
+  };
+  top('eventHead', HEAD_KEYS);
+  top('claims', ['chain']);
+  perKey('claims.claims', ev.map((e) => (e.claims as unknown[] | undefined) ?? []));
+  perKey('facts.facts', ev.map((e) => (e.facts as unknown[] | undefined) ?? []));
+  perKey('facts.evidence', ev.map((e) => ((e.evidence as Record<string, unknown>[] | undefined) ?? []).map((m) => omit(m, ['facts']))));
+  perKey('facts.evidence.facts', ev.map((e) => ((e.evidence as { facts: unknown[] }[] | undefined) ?? []).flatMap((m) => m.facts)));
+  top('roles', ROLE_KEYS);
+  top('links', keysOf(ev.map((e) => omit(e, [...HEAD_KEYS, ...CLAIM_KEYS, ...FACT_KEYS, ...ROLE_KEYS]))));
+  for (const k of keysOf(h.snapshots)) out[`snapshots.${k}`] = hash(h.snapshots.map((s) => stableJson((s as unknown as Record<string, unknown>)[k])).join('\n'));
+  perKey('entities.polities', [h.polities]);
+  perKey('entities.religions', [h.religions]);
+  perKey('entities.cultures', [h.cultures]);
+  out['extra.historySeed'] = hash(stableJson(h.historySeed));
+  out['extra.agricultureYear'] = hash(stableJson(h.agricultureYear));
+  out['extra.trade'] = hash(stableJson(h.trade));
+  return out;
+}
+
+/** 2 つの内訳の違う鍵（片方にしかない鍵も違いとする） */
+export function breakdownDiff(a: Record<string, string>, b: Record<string, string>): string[] {
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter((k) => a[k] !== b[k]);
+}
