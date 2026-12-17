@@ -82,7 +82,7 @@ describe('1. 歴史用シード', () => {
   });
 
   it('歴史の結果が変わる変更なのでエンジンの版を上げた（乱数の引く順番は変えていない。ループ 6 で年代記の記録の形を変えたので 12、ループ 7 で滅亡の段を主語つきに分けたので 13）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(14);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(14); // ループ 11 で 15 に上げた（loopR11.test.ts）
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });

@@ -2,9 +2,43 @@
 // 引数: <基準の要約 JSON> <作業ツリーの要約 JSON> <出力する Markdown>
 import { readFileSync, writeFileSync } from 'node:fs';
 
-const [basePath, workPath, outPath, intendedPath] = process.argv.slice(2);
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const [basePath, workPath, outPath, intendedPath, baseEventsPath, workEventsPath] = process.argv.slice(2);
 // 意図した差（ループ 10 の P2-4）: 内訳の鍵 → 理由。指定がなければ空（内訳の差はすべて意図しない差）
-const intended = intendedPath ? JSON.parse(readFileSync(intendedPath, 'utf8')) : {};
+// ループ 11 の P2-4: .mjs なら keys（鍵 → 理由）と normalizeTarget（対象の出来事から意図した変更だけを元に戻す関数）を読み、出来事ごとに値まで比べる
+let intended = {};
+let normalizeTarget = null;
+let intendedDoc = [];
+if (intendedPath && intendedPath.endsWith('.mjs')) {
+  const m = await import(pathToFileURL(resolve(intendedPath)).href);
+  intended = m.keys;
+  normalizeTarget = m.normalizeTarget;
+  intendedDoc = m.changes ?? [];
+} else if (intendedPath) intended = JSON.parse(readFileSync(intendedPath, 'utf8'));
+/** 鍵の順に並べた JSON（historyDigest.ts の stableJson と同じ並べ方。書き出しは stableJson 済みなので、読み直して同じ形に戻す） */
+const stable = (x) => {
+  const norm = (v) => {
+    if (v === null || typeof v !== 'object') return v;
+    if (Array.isArray(v)) return v.map(norm);
+    const out = {};
+    for (const k of Object.keys(v).sort()) if (v[k] !== undefined) out[k] = norm(v[k]);
+    return out;
+  };
+  return JSON.stringify(norm(x));
+};
+/** 2 つの値の最初に違う場所（パス） */
+const firstDiff = (a, b, path = '') => {
+  if (stable(a) === stable(b)) return null;
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const keys = Array.isArray(a) && Array.isArray(b) ? [...Array(Math.max(a.length, b.length)).keys()] : [...new Set([...Object.keys(a), ...Object.keys(b)])].sort();
+    for (const k of keys) { const d = firstDiff(a[k], b[k], `${path}${Array.isArray(a) ? `[${k}]` : `.${k}`}`); if (d) return d; }
+  }
+  const cut = (v) => { const t = v === undefined ? '（なし）' : JSON.stringify(v); return t.length > 120 ? `${t.slice(0, 120)}…` : t; };
+  return `${path || '（全体）'}: 基準 ${cut(a)} / 対象（元に戻した後） ${cut(b)}`;
+};
+const readLines = (p) => (p ? readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
 const fdiff = (a, b) => (a && b ? [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter((k) => a[k] !== b[k]) : null);
 const base = JSON.parse(readFileSync(basePath, 'utf8'));
 const work = JSON.parse(readFileSync(workPath, 'utf8'));
@@ -64,6 +98,36 @@ L.push('', '## 差の内訳（ループ 10 の P2-4）', '', '要約の項目を
   ...[...new Set([...Object.keys(intended), ...seenKeys.keys()])].sort().map((k) => `| ${k} | ${k in intended ? '意図した差' : '**意図しない差**'} | ${intended[k] ?? '—'} | ${seenKeys.get(k) ?? 0} / ${work.rows.length} |`), '',
   '| seed | 選び方 | 内訳の違う鍵 | 意図しない差 |', '|---|---|---|---|', ...fieldRows, '');
 L.push(`### 内訳の意図しない差: ${unintended.length} 件`, ...unintended.map((x) => `- ${x}`), '');
+// 値まで追う比較（ループ 11 の P2-4）: 対象の出来事から意図した変更だけを元に戻し、基準の出来事と 1 件ずつすべての項目を比べる
+const contentProblems = [];
+if (normalizeTarget && baseEventsPath && workEventsPath) {
+  const be = readLines(baseEventsPath), we = readLines(workEventsPath);
+  L.push('## 値まで追う比較（ループ 11 の P2-4）', '',
+    `意図した差を元に戻す関数: \`${intendedPath.replace(/^.*\/docs\//, 'docs/')}\` の normalizeTarget。対象（新しい版）の各出来事から、下の意図した変更だけを元に戻したうえで、基準の出来事とすべての項目（stableJson）を 1 件ずつ比べた。`,
+    '元に戻した後に 1 か所でも値が違う出来事は「意図しない差」として数える（鍵名の許可では区別できない、同じ鍵の中の意図しない値の変更を検出する）。記録（snapshots）・国と宗教と民族の一覧・交易網は意図した差がないので、上の内訳でハッシュが一致することを求める。', '',
+    '意図した変更（元に戻す変換）:', ...intendedDoc.map((x) => `- ${x}`), '',
+    '| seed | 選び方 | 出来事（基準 / 対象） | 元に戻して一致した出来事 | 一致しない出来事 | 元に戻す前から一致していた出来事 |', '|---|---|---|---|---|---|');
+  const samples = [];
+  for (const w of we) {
+    const b = be.find((x) => x.seed === w.seed && x.mode === w.mode);
+    if (!b) { contentProblems.push(`${w.seed} ${w.mode}: 基準の出来事の書き出しがない`); continue; }
+    let same = 0, raw = 0, bad = 0;
+    const n = Math.max(b.events.length, w.events.length);
+    for (let i = 0; i < n; i++) {
+      const bs = b.events[i] === undefined ? undefined : stable(JSON.parse(b.events[i]));
+      if (w.events[i] !== undefined && bs !== undefined && stable(JSON.parse(w.events[i])) === bs) raw++;
+      const wn = w.events[i] === undefined ? undefined : stable(normalizeTarget(JSON.parse(w.events[i])));
+      if (wn !== undefined && wn === bs) same++;
+      else {
+        bad++;
+        if (samples.length < 15) samples.push(`${w.seed} ${w.mode} 出来事 ${i}: ${firstDiff(bs && JSON.parse(bs), wn && JSON.parse(wn))}`);
+      }
+    }
+    L.push(`| ${w.seed} | ${w.mode} | ${b.events.length} / ${w.events.length} | ${same} | ${bad} | ${raw} |`);
+    if (bad) contentProblems.push(`${w.seed} ${w.mode}: 意図した変更を元に戻しても基準と一致しない出来事 ${bad} 件`);
+  }
+  L.push('', `### 値まで追う比較の意図しない差: ${contentProblems.length} 件`, ...contentProblems.map((x) => `- ${x}`), ...(samples.length ? ['', '最初の不一致（最大 15 件）:', ...samples.map((x) => `- ${x}`)] : []), '');
+}
 const explained = problems.filter((x) => / が違う$/.test(x) && !/保存再生/.test(x));
 L.push('', `### 対象の問題（基準との差を含む。版の変更で意図した差は fix-report に理由を書く）: ${problems.length} 件${explained.length && !unintended.length ? `（うち基準との差 ${explained.length} 件は、上の内訳ですべて意図した差の鍵だけからなる）` : ''}`, ...problems.map((x) => `- ${x}`));
 L.push('', '範囲: 2 世界・選択ありは 3 通りの選び方で指定の年まで。全 seed・全期間・全選択の組み合わせの一致を保証するものではない。');

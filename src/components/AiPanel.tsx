@@ -5,7 +5,7 @@ import { getGrid } from '../engine/sphere';
 import { buildPointContext, scopeText, type PointContext } from '../ai/context';
 import { NATURE_LABEL } from '../engine/claims';
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type PointRecord, type RecordField } from '../ai/records';
-import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, checkReply, type ReplyCheck, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
+import { AiError, CHECK_SCOPE_NOTE, ERROR_TITLE, checkReply, type ReplyCheck, NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, type AiErrorKind, type CheckedProposal, type CheckedSentence } from '../ai/common';
 import type { EventRecord } from '../ai/context';
 import { PROVIDERS, PROVIDER_MODELS, ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setModel, setProvider, type History, type ProviderId } from '../ai/provider';
 
@@ -362,6 +362,10 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
       <section className="rounded border border-sky-800/70 bg-sky-950/30 px-2 py-1">
         <p className="text-[10px] font-semibold text-sky-300">計算済みの歴史（年代記の記録から組み立て・{history.length} 件）</p>
         <p className="text-[10px] text-slate-400">{NARRATIVE_HISTORY_NOTE}</p>
+        <details className="text-[10px] text-slate-500">
+          <summary className="cursor-pointer">検査の範囲</summary>
+          <p>{NARRATIVE_HISTORY_DETAIL}</p>
+        </details>
         {history.length ? (
           <ol className="mt-0.5 space-y-0.5 text-[11px] text-slate-100">
             {history.map((r) => (

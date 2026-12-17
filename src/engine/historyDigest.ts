@@ -45,7 +45,7 @@ export const DIGEST_SCOPE = {
     'events: 出来事のすべての項目（eventHead = 年・種類・国・州・題 / claims = 段の文 chain と型つきの主張 claims のすべての項目（性質・主体・文・参照・依存・数量の根拠の factId・意味・単位・対象・時点・役割・表示の仕方 form・桁 digits・精度 precision・表示・位置・主体 about）/ facts = 計算値 facts と動機の根拠 evidence のすべての項目（ID・対象・時点・記録年・ラベル・値・比較 test・式 formula・単位・成否・主体・無限大・一覧・出来事の対象の代用・意味 meaning・閾値・未使用の分岐）/ roles = 役割・勝敗・移転・分立・独立の分岐・選択・動機 / links = それ以外のすべての項目（安定 ID・移転の結び transferOf・題の構造化記録 about・主体 subject など））',
     'snapshots: 全記録のすべての項目（州の所有者・首都・富・魔石・人口・文化・宗教など。項目を列挙せず、記録のオブジェクトの全項目）',
     'entities: 国・宗教・民族の一覧のすべての項目',
-    'historySeed・agricultureYear・trade（交易網の時代ごとの記録）: すべての項目',
+    'historySeed・agricultureYear・trade（交易網の時代ごとの記録）・expansions（出来事として記録しない州の移転。ループ 11 の版 15 から）: すべての項目',
   ],
   excluded: [
     'world・map: 大陸（フェーズ 1）の生成結果。歴史の入力で、同じシードなら歴史エンジンの版によらず同じ（大陸の生成は別の検査で比べる）',
@@ -69,7 +69,7 @@ export interface HistoryDigest {
   snapshots: string;
   /** 国・宗教・民族の一覧のすべての項目 */
   entities: string;
-  /** 歴史用シード・農耕の始まった年・交易網の記録（ループ 9） */
+  /** 歴史用シード・農耕の始まった年・交易網の記録（ループ 9）・出来事として記録しない州の移転（ループ 11） */
   extra: string;
 }
 
@@ -84,7 +84,7 @@ export function historyDigest(h: History): HistoryDigest {
     links: hash(ev.map((e) => stableJson(omit(e, [...HEAD_KEYS, ...CLAIM_KEYS, ...FACT_KEYS, ...ROLE_KEYS]))).join('\n')),
     snapshots: hash(h.snapshots.map((s) => stableJson(s)).join('\n')),
     entities: hash(stableJson([h.polities, h.religions, h.cultures])),
-    extra: hash(stableJson({ historySeed: h.historySeed, agricultureYear: h.agricultureYear, trade: h.trade })),
+    extra: hash(stableJson({ historySeed: h.historySeed, agricultureYear: h.agricultureYear, trade: h.trade, expansions: (h as { expansions?: unknown }).expansions })),
   };
 }
 
@@ -131,6 +131,9 @@ export function digestBreakdown(h: History): Record<string, string> {
   out['extra.historySeed'] = hash(stableJson(h.historySeed));
   out['extra.agricultureYear'] = hash(stableJson(h.agricultureYear));
   out['extra.trade'] = hash(stableJson(h.trade));
+  // ループ 11: 出来事として記録しない州の移転（版 15 から。古い版にはないので、ないときは鍵を作らない）
+  const ex = (h as { expansions?: unknown }).expansions;
+  if (ex !== undefined) out['extra.expansions'] = hash(stableJson(ex));
   return out;
 }
 

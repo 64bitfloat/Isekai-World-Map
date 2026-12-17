@@ -56,8 +56,8 @@ describe.skipIf(!RUN)('段の定型文の一覧を作る', () => {
     const body = kinds.map((k) => `  ${JSON.stringify(k)}: [\n${[...out[k]].sort().map((s) => `    ${JSON.stringify(s)},`).join('\n')}\n  ],`).join('\n');
     const src = [
       '// 生成物（手で編集しない）: LOOP_GEN_TEMPLATES=1 npx vitest run claimTemplatesGen（src/engine/__tests__/claimTemplatesGen.test.ts）',
-      '// 年代記の生成コードが作った計算値の段の骨組み（claimAudit.ts の claimSkeleton: 構造化記録の差し込み口 {国}・{国列}・{州}・{州列}・{数}・{宗}・{民} と',
-      '// 語彙の一覧 {動機}・{教義}・{地形}・{資源}・{政体}・{成立理由} 以外の文字はそのまま）。出来事の種類ごと。',
+      '// 年代記の生成コードが作った計算値の段の骨組み（claimAudit.ts の claimSkeleton: 構造化記録の差し込み口 {国}・{国列}・{州}・{州列}・{数} と、生成時に ID と根拠の計算値に結んだ',
+      '// 差し込み値 {宗}・{民}・{資源}・{教義}・{政体}・{成立理由}・{動機}・{地形}（ループ 11）以外の文字はそのまま）。出来事の種類ごと。意味の対応は claimTemplateSupport.ts（手書き）。',
       '// 一覧にない骨組みの段は、計算済みの歴史の枠に入れない（ループ 10 の P1-1）。集めた歴史に現れなかった生成側の文は一覧になく、照合できない段に分かれる。',
       `export const CLAIM_TEMPLATE_SOURCE = ${JSON.stringify({ generated: new Date().toISOString().slice(0, 10), engine: HISTORY_ENGINE_VERSION, histories })} as const;`,
       'export const CLAIM_TEMPLATES: Readonly<Record<string, readonly string[]>> = {',

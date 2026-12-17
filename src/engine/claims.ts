@@ -38,9 +38,21 @@ export interface Claim {
    * 依存の計算値の州の対象と照合する。生成時に同じ呼び名の別の州が候補にあった呼び名は結ばない（監査は照合不能として数える）
    */
   regions?: ClaimRegion[];
+  /**
+   * 文中の差し込み値（宗教・民族・資源・教義・政体・成立理由・動機・地形の名前）と、生成時にその名前を作った ID・主体・根拠の計算値（ループ 11 の P1-1）。
+   * 監査は名前ではなくこの ID で、段の依存する計算値の一覧（members）・対象（about）・時点と照合する。結ばれていない名前は定型文の差し込み口にならない
+   */
+  slots?: ClaimSlot[];
 }
 /** 文中の州の呼び名（text の at 文字目から）と州の ID */
 export interface ClaimRegion { at: number; label: string; province: number }
+/**
+ * 差し込み値の種類 → ID の接頭辞: religion:<id>（-1 = 祖霊・精霊信仰）・culture:<id>（-1 = 民族なし）・resource:<鍵>・doctrine:<教義の鍵>・
+ * polityKind:<政体の鍵>・basis:<成立理由の鍵>・motive:<動機の鍵>・border:<地形の鍵>
+ */
+export type SlotKind = 'religion' | 'culture' | 'resource' | 'doctrine' | 'polityKind' | 'basis' | 'motive' | 'border';
+/** 文中の差し込み値（text の at 文字目から label）と、その ID（ref）・主体（about）・根拠の計算値（factId、段の deps に含まれる） */
+export interface ClaimSlot { at: number; label: string; ref: string; about: string; factId: string; year: number }
 
 // ------------------------------------------------------------------ 数量の構造化（ループ 4 の P1-3）
 /**
@@ -121,28 +133,48 @@ export function q(fact: Fact, form: QuantityForm = 'fixed', digits = 2, opt: { r
   const v = role === 'threshold' ? fact.threshold : fact.value;
   return { kind: 'quantity', fact, form, digits, role, ...(opt.about ? { about: opt.about } : {}), display: v === undefined ? '?' : renderQuantity(form, v, digits) };
 }
-/** 数量つきの文（qt`…${q(f)}…`）。qs は文中の位置つきの数量 */
-export interface QuantityText { text: string; qs: (QuantityToken & { at: number })[] }
-export function qt(strings: TemplateStringsArray, ...vals: (string | QuantityToken)[]): QuantityText {
+/**
+ * 差し込み値のトークン（生成側、ループ 11 の P1-1）: 名前（label）を、その ID（ref）・主体（about）と、ID を一覧（members）に持つ根拠の計算値（fact）に結ぶ。
+ * 名前は手で渡すが、監査は ID から名前を作り直して照合する（取り違えた名前は通らない）
+ */
+export interface SlotToken {
+  readonly kind: 'slot';
+  label: string;
+  ref: string;
+  about: string;
+  fact: Fact;
+}
+export const sl = (label: string, ref: string, about: string, fact: Fact): SlotToken => ({ kind: 'slot', label, ref, about, fact });
+/** 数量つきの文（qt`…${q(f)}…`）。qs は文中の位置つきの数量、ss は差し込み値 */
+export interface QuantityText { text: string; qs: (QuantityToken & { at: number })[]; ss?: (SlotToken & { at: number })[] }
+export function qt(strings: TemplateStringsArray, ...vals: (string | QuantityToken | SlotToken)[]): QuantityText {
   let text = strings[0];
   const qs: QuantityText['qs'] = [];
+  const ss: NonNullable<QuantityText['ss']> = [];
   vals.forEach((v, k) => {
     if (typeof v === 'string') text += v;
+    else if (v.kind === 'slot') { ss.push({ ...v, at: text.length }); text += v.label; }
     else { qs.push({ ...v, at: text.length }); text += v.display; }
     text += strings[k + 1];
   });
-  return { text, qs };
+  return ss.length ? { text, qs, ss } : { text, qs };
 }
 /** 数量つきの文をつなぐ（位置をずらす） */
 export function qcat(...parts: (string | QuantityText)[]): QuantityText {
   let text = '';
   const qs: QuantityText['qs'] = [];
+  const ss: NonNullable<QuantityText['ss']> = [];
   for (const p of parts) {
     if (typeof p === 'string') { text += p; continue; }
     for (const x of p.qs) qs.push({ ...x, at: x.at + text.length });
+    for (const x of p.ss ?? []) ss.push({ ...x, at: x.at + text.length });
     text += p.text;
   }
-  return { text, qs };
+  return ss.length ? { text, qs, ss } : { text, qs };
+}
+/** 記録した計算値（ID・対象・時点を振ったもの）から、文中の差し込み値の根拠を作る */
+export function toClaimSlot(t: SlotToken & { at: number }, stamped: Fact): ClaimSlot {
+  return { at: t.at, label: t.label, ref: t.ref, about: t.about, factId: stamped.id!, year: stamped.year ?? NaN };
 }
 /** 記録した計算値（ID・対象・時点を振ったもの）から、文中の数量の根拠を作る */
 export function toClaimQuantity(t: QuantityToken & { at: number }, stamped: Fact): ClaimQuantity {

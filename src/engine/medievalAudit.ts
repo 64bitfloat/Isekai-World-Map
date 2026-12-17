@@ -70,8 +70,9 @@ export const GROUNDS_NOTE =
   '根拠の区分: 地球由来の知見の欄は手で書いた分類で、出典の欄は知見の所在（文献・指定の文書）を示す。出典の検証の状態は「所在のみ（式・係数との照合なし）」「指定の文書」「架空（出典なし）」「所在なし」の 4 つで、' +
   'どの行も、式の形・係数・閾値が文献の値であることは検証していない（調整用の仮定の欄）。' +
   '「参照先が支持するとした範囲」の欄は、地球由来と記した主張のうち文献が扱う定性的な傾向・条件の範囲を書いたもので、式・係数（調整用の仮定）はこの範囲に含めない。範囲の対応づけも手書きで、文献の該当箇所との照合はしていない。' +
-  '特産は定義ごとに文献の所在を示し（SPECIALTY_SOURCES）、示せないものは「所在なし」とする（ループ 10）。';
-const CHECK_NAME: Record<Grounds['check'], string> = { cited: '所在のみ（式・係数との照合なし）', spec: '指定の文書', fictional: '架空（出典なし）', none: '所在なし' };
+  '特産は定義ごとに文献の所在を示し（SPECIALTY_SOURCES）、示せないものは「所在なし」とする（ループ 10。ループ 11 で全定義に所在を付けた）。' +
+  '書誌（著者・年・題名）の照合: 照合できた文献はなく、すべて書誌未照合（記憶に基づく記載。BIBLIO_CHECK の理由を参照）。';
+const CHECK_NAME: Record<Grounds['check'], string> = { cited: '所在のみ（式・係数との照合なし・書誌未照合）', spec: '指定の文書', fictional: '架空（出典なし）', none: '所在なし' };
 
 /** 中世より後の技術（エンジンに入れない）。一覧上の宣言で、探索した対象は excludedTechScan */
 export const EXCLUDED_TECH = ['火薬・火器', '蒸気機関', '活版印刷による大量出版', '近代科学（実験科学の制度）', '近代的な国民国家と常備の徴兵制'] as const;
@@ -226,7 +227,11 @@ export const SPECIALTY_SOURCES: Record<string, { source: string; supports: strin
   timber: { source: 'J. Perlin, A Forest Journey: The Role of Wood in the Development of Civilization (1989)', supports: '森林からの木材の供給と利用' },
   cod: { source: 'M. Kurlansky, Cod: A Biography of the Fish That Changed the World (1997)', supports: '冷たい大陸棚の海のタラ漁' },
   herring: { source: 'B. Poulsen, Dutch Herring: An Environmental History, c. 1600–1860 (2008)', supports: '北の大陸棚の海のニシン漁' },
-  sardine: null, tuna: null, oyster: null, pearl: null,
+  // ループ 11 の P1-3: 所在なしだった 5 定義に文献の所在を付けた（書誌は未照合。BIBLIO_CHECK）
+  sardine: { source: 'D. H. Cushing, Climate and Fisheries (1982)', supports: '寒流・湧昇の影響を受ける海でのイワシ類の資源（湧昇・栄養塩は計算していない）' },
+  tuna: { source: 'B. A. Block & E. D. Stevens (eds.), Tuna: Physiology, Ecology, and Evolution (2001)', supports: 'マグロ・カツオ類の暖かい海への回遊と水温の選好（回遊そのものは計算していない）' },
+  oyster: { source: 'M. Kurlansky, The Big Oyster: History on the Half Shell (2006)', supports: '河口・浅い湾の牡蠣床と、その利用（栄養塩は計算していない）' },
+  pearl: { source: 'R. A. Donkin, Beyond Price: Pearls and Pearl-Fishing: Origins to the Age of Discoveries (1998)', supports: '暖かい浅い海での真珠貝の採取と前近代の真珠の交易' },
   seasalt: { source: 'R. P. Multhauf, Neptune\'s Gift: A History of Common Salt (1978)', supports: '日差しの強い乾いた海岸での海水の天日製塩' },
   rocksalt: { source: 'R. P. Multhauf, Neptune\'s Gift: A History of Common Salt (1978)', supports: '岩塩の採掘と塩の供給' },
   copper: { source: ORE, supports: '鉱床の典型的な成因（沈み込み帯の火山弧の斑岩銅鉱床）' },
@@ -235,11 +240,22 @@ export const SPECIALTY_SOURCES: Record<string, { source: string; supports: strin
   iron: { source: ORE, supports: '鉱床の典型的な成因（古い大陸の縞状鉄鉱層）' },
   tin: { source: ORE, supports: '鉱床の典型的な成因（衝突帯の花崗岩に伴う錫鉱床）' },
   coal: { source: 'L. Thomas, Coal Geology (2nd ed., 2013)', supports: '石炭の成因（湿潤な低地の泥炭が沈降盆地に埋没）。燃料として使い始める年は含まない（仮定）' },
-  sulfur: null,
+  sulfur: { source: 'H. Sigurdsson (ed.), Encyclopedia of Volcanoes (2000)', supports: '火山の噴気孔での硫黄の昇華と、溶岩の急冷による黒曜石の成因' },
   marble: { source: 'J. D. Winter, Principles of Igneous and Metamorphic Petrology (2nd ed., 2010)', supports: '大理石の成因（石灰岩の変成作用）' },
   ironware: { source: 'V. F. Buchwald, Iron and Steel in Ancient Times (2005)', supports: '鉄鉱石と木炭による製鉄・鍛冶' },
   silk: { source: 'S. Vainker, Chinese Silk: A Cultural History (2004)', supports: '養蚕と絹の技術の起源と伝播（伝わる速さは含まない）' },
   porcelain: { source: 'R. Kerr & N. Wood, Science and Civilisation in China, Vol. 5 Part XII: Ceramic Technology (2004)', supports: '白い粘土（カオリン）と高温の窯による磁器の技術（伝わる速さは含まない）' },
+};
+/**
+ * 書誌の照合の状態（ループ 11 の P1-3）。EARTH_SOURCES・SPECIALTY_SOURCES の文献の著者・年・題名を、書誌データベース・出版社の頁で照合したか。
+ * 照合できた文献は verified に入れる。今回（2026-12-17）は、実行環境から Web の頁の取得が許可されず（取得の権限で拒否）、照合できた文献はない。
+ * 書誌はいずれも記憶に基づく記載で、著者・年・題名の正確さと、本文の該当箇所は確かめていない
+ */
+export const BIBLIO_CHECK: { status: 'unverified' | 'partial' | 'verified'; verified: readonly string[]; reason: string; date: string } = {
+  status: 'unverified',
+  verified: [],
+  reason: '実行環境から書誌データベース・出版社の頁の取得が許可されず（Web の取得の権限で拒否）、著者・年・題名を照合できなかった。記載は記憶に基づく',
+  date: '2026-12-17',
 };
 const SUPPORTS = '地球由来の知見の欄に書いた定性的な傾向・類型（式の形・係数・閾値は含まない）';
 const G = (earth: string, assumption: string, src: keyof typeof EARTH_SOURCES): Grounds => ({ earth, assumption, source: EARTH_SOURCES[src], check: src === 'spec' ? 'spec' : 'cited', supports: src === 'spec' ? '時代の上限（ユーザー指定）' : SUPPORTS });

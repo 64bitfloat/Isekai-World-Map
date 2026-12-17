@@ -16,7 +16,7 @@ import { buildPhase1, newPhase1 } from '../continentSpec';
 import { historyDigest, choicesDigest, digestDiff } from '../historyDigest';
 import { getGrid } from '../sphere';
 import { buildPointContext } from '../../ai/context';
-import { NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, REPLY_NOTE, checkReply, parseTurn } from '../../ai/common';
+import { NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, REPLY_NOTE, checkReply, parseTurn } from '../../ai/common';
 import type { Claim } from '../claims';
 
 const world = generateWorld({ seed: 'isekai' });
@@ -236,7 +236,7 @@ describe('R8 P1-2 計算済みの歴史: 段と題を fact・対象・時点に�
     const chron = ctx.evidence.find((x) => x.label.startsWith('この国の年代記: '))!;
     const turn = parseTurn(ctx, JSON.stringify({ reply: '', proposals: [], narrative: [{ text: '王は都を治めた。', evidence: [chron.id] }] }));
     expect(turn.history![0]).toEqual(verifyEventRecord(h, chron.event!.index));
-    expect(NARRATIVE_HISTORY_NOTE).toMatch(/照合したものだけ/);
+    expect(NARRATIVE_HISTORY_NOTE + NARRATIVE_HISTORY_DETAIL).toMatch(/照合したものだけ/);
   });
 
   it('反例: 返答（reply）に「疫病で国が滅んだ」と書いても通常の本文にせず、未検証・創作扱いで警告する', () => {

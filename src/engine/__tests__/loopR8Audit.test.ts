@@ -66,15 +66,21 @@ function inventory(label: string, h: History): string[] {
   L.push('| 照合できなかったもの（0 件に含めない） | 件数 | 単位 |', '|---|---|---|', ...a.unverifiable.map((x) => `| ${x.reason} | ${x.count} | ${x.unit} |`), '');
   L.push('| 除外の理由 | 件数 | 単位 |', '|---|---|---|', ...a.excluded.map((x) => `| ${x.reason} | ${x.count} | ${x.unit} |`), '');
   // 計算済みの歴史の記録
-  let comp = 0, interp = 0, unver = 0, title = 0;
+  let comp = 0, interp = 0, unver = 0, title = 0, brEvents = 0, brResults = 0, brSteps = 0, modelTpl = 0, slots = 0;
   const unverReasons: Record<string, number> = {};
-  h.events.forEach((_, k) => {
+  h.events.forEach((e, k) => {
     const r = verifyEventRecord(h, k);
     comp += r.computed.length; interp += r.interpretive.length; unver += r.unverified.length; if (r.titleProblem) title++;
+    // ループ 11: 分岐の結果の照合不能で外した段・定型文の意味の対応でモデルの欄へ分けた段・照合した差し込み値（古いコミットにはない項目は 0）
+    const nb = (r as { unverifiableBranches?: number }).unverifiableBranches ?? 0;
+    if (nb) { brEvents++; brResults += nb; }
+    brSteps += r.unverified.filter((u) => u.reason.includes('分岐の結果を照合できない')).length;
+    modelTpl += r.interpretive.filter((x) => x.nature === 'model' && (e.claims ?? []).some((c) => c.text === x.text && c.nature === 'computed')).length;
+    for (const t of r.computed) slots += ((e.claims ?? []).find((c) => c.text === t) as { slots?: unknown[] } | undefined)?.slots?.length ?? 0;
     for (const u of r.unverified) bump(unverReasons, u.reason.replace(/[\d.]+/g, 'N').slice(0, 80));
   });
   L.push(`計算済みの歴史の記録（verifyEventRecord）: 照合した計算値の段 ${comp}・モデルと解釈の段 ${interp}・照合できない計算値の段 ${unver}・題を出さない出来事 ${title}。` +
-    (typeof templateSource === 'object' && templateSource ? ` 段の定型文の一覧（ループ 10）: ${Object.values(templates ?? {}).flat().length} 種、集めた歴史 ${(templateSource as { histories: string[] }).histories.join('・')}。` : ''), ...Object.entries(unverReasons).map(([k, v]) => `- 照合できない理由: ${k}（${v} 段）`), '', VERIFIED_RECORD_SCOPE, '');
+    (typeof templateSource === 'object' && templateSource ? ` 段の定型文の一覧（ループ 10）: ${Object.values(templates ?? {}).flat().length} 種、集めた歴史 ${(templateSource as { histories: string[] }).histories.join('・')}。` : ''), `分岐の結果を照合できなかった出来事 ${brEvents}（結果 ${brResults} 件）・そのために歴史の枠から外した段 ${brSteps}。計算値の型だが定型文の意味の対応がモデル・解釈のため歴史の枠の外に置いた段 ${modelTpl}。歴史の枠に入れた段の差し込み値（ID で照合済み）${slots}。`, ...Object.entries(unverReasons).map(([k, v]) => `- 照合できない理由: ${k}（${v} 段）`), '', VERIFIED_RECORD_SCOPE, '');
   // 人物
   const ps = personsOf(h);
   const total: Record<string, number> = {}, skipped: Record<string, number> = {}, reasons: Record<string, number> = {};

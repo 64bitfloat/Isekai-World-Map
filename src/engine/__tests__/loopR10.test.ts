@@ -300,7 +300,8 @@ describe('R10 P1-2 条件監査と表示: 州対象のない段・受け身の�
     const a = conditionAudit(h);
     expect(a.issues).toEqual([]);
     const reasons = a.unverifiable.map((x) => x.reason);
-    expect(reasons.some((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの'))).toBe(true);
+    // ループ 11 の P1-2: 出来事ごとの移転の記録（moves）と記録しない移転（expansions）で照合できるようになり、isekai では照合できなかった分岐の結果は 0 件（loopR11.test.ts）
+    expect(reasons.some((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの'))).toBe(false);
     expect(reasons.some((r) => r.includes('同じ名前の別の国'))).toBe(true);
     expect(CONDITION_AUDIT_SCOPE_NOTE).toMatch(/各州が前の記録で旧支配国の州/);
   });
@@ -323,7 +324,8 @@ describe('R10 P1-3 特産ごとの知見の所在・参照先が支持する範�
       expect(g.supports).not.toBe(g.assumption);
     }
     expect(Object.values(SPECIALTY_SOURCES).filter(Boolean).length).toBeGreaterThan(20);
-    expect(Object.values(SPECIALTY_SOURCES).some((x) => x === null)).toBe(true);
+    // ループ 11 で所在なしの 5 定義にも所在を付けた（loopR11.test.ts）。所在なしの扱い（null → 「所在なし」）自体は残す
+    expect(Object.values(SPECIALTY_SOURCES).every((x) => x !== null)).toBe(true);
     expect(formatMedievalAudit(rows)).toContain('| 参照先が支持するとした範囲 |');
     expect(GROUNDS_NOTE).toMatch(/式・係数（調整用の仮定）はこの範囲に含めない/);
     const doc = readFileSync(new URL('../../../docs/思想・要件.md', import.meta.url), 'utf8');
@@ -364,7 +366,7 @@ describe('R10 P2-4 版比較: 要約の項目の差を鍵ごとの内訳に分�
   });
 
   it('版: 今回は検査・表示の層の変更で、歴史エンジンの版は 14、乱数の版は 3 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(14);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(14); // ループ 11 で 15 に上げた（loopR11.test.ts）
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });

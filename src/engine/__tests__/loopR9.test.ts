@@ -11,7 +11,7 @@ import {
 import { capitalInfo, reuseRefId, ruinsAt } from '../capitals';
 import { EARTH_SOURCES, GROUNDS_NOTE, MEDIEVAL_SCAN_LIMITS, formatAuditScope, formatMedievalAudit, medievalAudit } from '../medievalAudit';
 import { DIGEST_SCOPE, digestDiff, historyDigest } from '../historyDigest';
-import { NARRATIVE_HISTORY_NOTE } from '../../ai/common';
+import { NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE } from '../../ai/common';
 import type { Claim } from '../claims';
 
 const world = generateWorld({ seed: 'isekai' });
@@ -110,7 +110,7 @@ describe('R9 P0 人物: 同じ出来事・同じ移転の二重記録をイベ�
   });
 
   it('版: 出来事に安定 ID・移転の結び・題の構造化記録を足したので歴史エンジンの版は 14（乱数の版は 3 のまま）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(14);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(14); // ループ 11 で 15 に上げた（loopR11.test.ts）
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });
@@ -187,8 +187,8 @@ describe('R9 P1-2 歴史枠: 題を構造化記録から作り直して照合し
   });
 
   it('画面の保証文と検査範囲: 0 件を意味・因果の検証済みと読ませない', () => {
-    expect(NARRATIVE_HISTORY_NOTE).toMatch(/意味・因果を検証済みという意味ではない/);
-    expect(NARRATIVE_HISTORY_NOTE).toMatch(/作り直した題/);
+    expect(NARRATIVE_HISTORY_NOTE + NARRATIVE_HISTORY_DETAIL).toMatch(/意味・因果を検証済みという意味ではない/);
+    expect(NARRATIVE_HISTORY_NOTE + NARRATIVE_HISTORY_DETAIL).toMatch(/作り直した題/);
     expect(VERIFIED_RECORD_SCOPE).toMatch(/保証しない/);
     const panel = readFileSync(new URL('../../components/AiPanel.tsx', import.meta.url), 'utf8');
     expect(panel).toMatch(/0 でも意味・因果の検証済みではない/);
@@ -290,7 +290,8 @@ describe('R9 P1-3 条件監査: 役割の向き・州 ID・独立などの分岐
   it('反例（独立・中央崩壊・滅亡・聖戦の分岐の結果）: 乱数の成否・対象・結果の食い違いを検出する', () => {
     const check = (k: number, label: string, patch: Partial<Fact>, expectText: string) => {
       const e = h.events[k];
-      expect(branchIssues(e, byIdOf(e), nm)).toMatchObject({ checked: true, problems: [] });
+      // ループ 11 の P1-2: 歴史の記録を渡さないと州の移転を照合できないので、照合できない結果があれば checked は false（問題は 0 のまま）
+      expect(branchIssues(e, byIdOf(e), nm)).toMatchObject({ problems: [] });
       const bad: HistEvent = { ...e, facts: e.facts!.map((f) => (f.label.startsWith(label) ? { ...f, ...patch } : f)) };
       const r = branchIssues(bad, byIdOf(bad), nm)!;
       expect(r.problems.some((p) => p.problem.includes(expectText)), `${e.kind} ${label}`).toBe(true);
