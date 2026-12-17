@@ -313,8 +313,9 @@ describe('R8 P1-3 条件の監査: 等号の境界・複数の国の役割・州
     const f: Fact = { id: `ev:${warK}/f0`, label: '争う州の価値', value: 1, test: '> 0', threshold: 0, met: true, target: `province:${t}`, year: e.year };
     const ok = `${regionLabelOf(h, t)}を争った`;
     const ng = `${regionLabelOf(h, other)}を争った`;
-    expect(mine(synth([f], [{ nature: 'computed', subject: 'earth', text: ok, deps: [f.id!] }]))).toEqual([]);
-    expect(mine(synth([f], [{ nature: 'computed', subject: 'earth', text: ng, deps: [f.id!] }])).some((x) => x.problem.includes('州の呼び名'))).toBe(true);
+    // ループ 9: 呼び名は生成時の州 ID（claim.regions）で照合する（呼び名どうしでは比べない）
+    expect(mine(synth([f], [{ nature: 'computed', subject: 'earth', text: ok, deps: [f.id!], regions: [{ at: 0, label: regionLabelOf(h, t), province: t }] }]))).toEqual([]);
+    expect(mine(synth([f], [{ nature: 'computed', subject: 'earth', text: ng, deps: [f.id!], regions: [{ at: 0, label: regionLabelOf(h, other), province: other }] }])).some((x) => x.problem.includes('段に書いた州'))).toBe(true);
   });
 
   it('反例（分岐の結果）: 勝敗の乱数の成否・勝敗・勝者・段に書いた勝者のどれかが食い違えば検出する', () => {
@@ -351,9 +352,9 @@ describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根
       expect(prior.ref!.year).toBe(u.prior!.year);
       if (u.prior!.kind === 'founded') expect(prior.ref!.year).toBe(h.polities[u.polity].founded);
       else expect(snapshotAt(h, u.prior!.year).capital[u.polity] ?? -1).toBe(u.prior!.kind === 'none' ? -1 : (u.prior as { province: number }).province);
-      // 結論の文だけが「滅亡の後に首都になった」と書く
-      expect(after.text).toContain('滅亡の後に首都になった');
-      expect(late.text).not.toContain('滅亡の後に首都になった');
+      // 結論の文だけが「滅亡の後に首都になった」と書く（ループ 9: 区間内に少なくとも一度、の形）
+      expect(after.text).toContain('少なくとも一度この州が首都になった');
+      expect(late.text).not.toContain('首都になった（');
     }
     expect(n).toBeGreaterThan(0);
     expect(pick).toBeTruthy();

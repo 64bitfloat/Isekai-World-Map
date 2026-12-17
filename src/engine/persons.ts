@@ -59,12 +59,32 @@ export function movedProvincesOf(e: HistEvent): number[] {
   return [...out];
 }
 
-/** 同じ出来事か（反例のテストは写しを渡すので、同一性ではなく年・種類・題・州で見る） */
-const sameEvent = (a: HistEvent, b: HistEvent) => a === b || (a.year === b.year && a.kind === b.kind && a.title === b.title && a.province === b.province);
+/**
+ * 同じ出来事か（ループ 9 の P0）: 同一のオブジェクトか、安定 ID（`ev:<番号>`）が同じ。
+ * 年・種類・題・州が同じでも、ID が違えば（または ID がなければ）別の出来事として扱う（似た別の出来事を同一視しない）
+ */
+const sameEvent = (a: HistEvent, b: HistEvent) => a === b || (a.id !== undefined && a.id === b.id);
 
 /**
- * 同じターン（同じ年）の別の出来事も、この州のどれかを動かしたか（ループ 8 の P0）。
- * 動かしていれば、前後の記録（10 年ごとのスナップショット）だけでは、この出来事の移転を確かめられない
+ * 同じ移転の二重記録か（ループ 9 の P0）: 講和の後の併合（peaceAnnex）が transferOf で同じ年の戦争の ID を明示的に指し、
+ * 勝者・敗者・州の一覧も同じときだけ。勝者・敗者・州の一覧が同じでも、明示的に結ばれていなければ別の移転（似た別の出来事）として扱う。
+ * 結ばれているのに中身が違えば、二重記録ではない（照合できない側に倒す）
+ */
+export function sameTransfer(a: HistEvent, b: HistEvent): boolean {
+  const pair = (war: HistEvent, annex: HistEvent) =>
+    war.kind === 'war' && war.id !== undefined && annex.kind === 'annex' && annex.outcome?.how === 'peaceAnnex' && annex.transferOf === war.id && war.year === annex.year;
+  if (!pair(a, b) && !pair(b, a)) return false;
+  const x = a.outcome, y = b.outcome;
+  if (!x || !y || x.winner !== y.winner || x.loser !== y.loser || x.gained.length !== y.gained.length) return false;
+  const ys = new Set(y.gained);
+  return new Set(x.gained).size === x.gained.length && x.gained.every((i) => ys.has(i));
+}
+
+/**
+ * 同じターン（同じ年）の別の出来事も、この州のどれかを動かしたか（ループ 8 の P0、ループ 9 の P0）。
+ * 動かしていれば、前後の記録（10 年ごとのスナップショット）だけでは、この出来事の移転を確かめられない。
+ * 同じ出来事（同一か同じ ID）と、ID で明示的に結んだ同じ移転の二重記録（sameTransfer）だけを除く。
+ * 出来事に ID がなければ（古い保存・写し）、二重記録を識別できないので、自分以外の移転はすべて別の移転として扱う
  */
 export function sameTurnMoves(h: History, e: HistEvent, provinces: readonly number[]): boolean {
   if (!provinces.length) return false;
@@ -73,21 +93,14 @@ export function sameTurnMoves(h: History, e: HistEvent, provinces: readonly numb
 }
 
 /**
- * 同じ移転の二重記録か: 戦争と、同じ年のその講和の後の併合は、同じ勝者・敗者・同じ州の一覧を別の出来事として記録する（移転は 1 回）
- */
-const sameTransfer = (a: HistEvent, b: HistEvent) => {
-  const x = a.outcome, y = b.outcome;
-  if (!x || !y || x.winner !== y.winner || x.loser !== y.loser || x.gained.length !== y.gained.length) return false;
-  const ys = new Set(y.gained);
-  return x.gained.every((i) => ys.has(i));
-};
-
-/**
  * 移転の前後を記録で確かめる（ループ 8 の P0）: 前の記録（1 ターン前）ですべて from の州、
- * この年の記録ですべて to の州（to が配列ならそのどれか）。同じターンの別の出来事が同じ州を動かしていれば、確かめられないので false
+ * この年の記録ですべて to の州（to が配列ならそのどれか）。同じターンの別の出来事が同じ州を動かしていれば、確かめられないので false。
+ * 出来事に安定 ID がなければ（ループ 9 の P0）、別の移転と二重記録を区別できないので false
  */
 export function transferRecorded(h: History, e: HistEvent, provinces: readonly number[], from: number, to: number | readonly number[]): boolean {
   if (!provinces.length) return false;
+  // 安定 ID のない出来事は、同じターンの別の移転と二重記録を区別できないので判定できない（ループ 9 の P0）
+  if (e.id === undefined) return false;
   const before = snapshotAt(h, e.year - HISTORY_STEP);
   const after = snapshotAt(h, e.year);
   if (before.year !== e.year - HISTORY_STEP || after.year !== e.year) return false;

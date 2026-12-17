@@ -10,6 +10,7 @@ import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, simulateHistory } from '..
 import { HistorySession, parseSave } from '../historySession';
 import { AUDIT_POLICY } from '../decisionAudit';
 import { buildPhase1, newPhase1 } from '../continentSpec';
+import * as digestModule from '../historyDigest';
 import { choicesDigest, historyDigest } from '../historyDigest';
 
 const OUT = process.env.LOOP_R8_DIGEST;
@@ -46,6 +47,8 @@ describe.skipIf(!OUT)('ループ 8 の要約（版間比較・保存再生比較
     }
     const meta = {
       commit: sh('git rev-parse HEAD'), dirtyFiles: Number(sh('git status --porcelain | wc -l')), engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION,
+      // 要約が比べる範囲（ループ 9: historyDigest.ts の DIGEST_SCOPE。古い要約スクリプトにはない）
+      scope: (digestModule as { DIGEST_SCOPE?: unknown }).DIGEST_SCOPE ?? null, how: process.env.LOOP_AUDIT_HOW ?? '作業ツリーで直接実行',
       node: process.version, seeds: DIGEST_SEEDS, until: DIGEST_UNTIL, policy: 'AUDIT_POLICY（全分岐点を提示）', choosers: Object.keys(DIGEST_CHOOSERS), rand: '(n × 0.618) mod 1',
     };
     writeFileSync(OUT!, JSON.stringify({ meta, rows }, null, 1));

@@ -224,13 +224,15 @@ function reuseClaims(h: History, x: number, fell: number, cap: number, r: Ruin['
   { id: reuseRefId(x, r.polity), target: `polity:${r.polity},province:${cap}`, year: r.year });
   if (!r.after || !r.prior) return [late];
   const pr = r.prior;
+  // 成立が滅亡より後という比較の主張は、成立年だけでなく滅亡年にも依存する（ループ 9 の P1-4）
   const priorClaim = pr.kind === 'founded'
-    ? claim('computed', 'earth', `${qn}の成立は ${pr.year} 年（${h.polities[x].name}の滅亡 ${fell} 年より後）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity}`, year: pr.year })
+    ? { ...claim('computed', 'earth', `${qn}の成立は ${pr.year} 年（${h.polities[x].name}の滅亡 ${fell} 年より後）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},polity:${x}`, year: pr.year }), deps: [`ruin:${x}/fell`] }
     : pr.kind === 'none'
       ? claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都の記録がない（首都なし: その国が記録にないか、首都を持たない）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity}`, year: pr.year })
       : claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都は別の州（${provinceName(h, pr.province).name}、州 #${pr.province}）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},province:${pr.province}`, year: pr.year });
   const deps = [`ruin:${x}/fell`, reuseRefId(x, r.polity, 'prior'), reuseRefId(x, r.polity)];
-  const after = { ...claim('computed', 'earth', `→ 滅亡（${fell} 年）・${pr.kind === 'founded' ? `成立（${pr.year} 年）` : `${pr.year} 年の記録（${pr.kind === 'none' ? '首都なし' : '首都は別の州'}）`}・${r.year} 年の記録から、滅亡の後に首都になった（正確な年は ${r.since}〜${r.year} 年の間）`,
+  // 時期は記録の間で確定できる範囲だけ（ループ 9 の P1-4）: 区間内に少なくとも一度首都になった。最初の首都化の年・その後ずっと首都だったかは決めない
+  const after = { ...claim('computed', 'earth', `→ 滅亡（${fell} 年）・${pr.kind === 'founded' ? `成立（${pr.year} 年）` : `${pr.year} 年の記録（${pr.kind === 'none' ? '首都なし' : '首都は別の州'}）`}・${r.year} 年の記録から、滅亡の後、${r.since}〜${r.year} 年の間に少なくとも一度この州が首都になった（記録は 10 年ごとなので、その間の最初の首都化の年や、首都であり続けたかは決めない）`,
     { id: reuseRefId(x, r.polity, 'after'), target: `polity:${x},polity:${r.polity},province:${cap}`, year: r.year }), deps };
   return [late, priorClaim, after];
 }
@@ -320,7 +322,8 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
       const id = c.ref?.id ?? '';
       return id === `ruin:${ruin.polity}/fell` || id === `ruin:${ruin.polity}/seen` || id === reuseRefId(ruin.polity, polity) || id.startsWith(`${reuseRefId(ruin.polity, polity)}/`);
     };
-    facts.push(claim('computed', 'earth', `首都の州は、${h.polities[ruin.polity].name}の遺跡の州（滅亡前に最後に記録された首都）と同じ州（州単位の一致。根拠は下の各記録）`, { id: `capital:${polity}@${year}/ruin`, target: `polity:${polity},province:${cap}`, year }));
+    // 「遺跡の州と同じ」は、旧首都の記録（滅亡前に最後に記録された首都）と現在の首都の記録の 2 つに依存する（ループ 9 の P1-4）
+    facts.push({ ...claim('computed', 'earth', `首都の州は、${h.polities[ruin.polity].name}の遺跡の州（滅亡前に最後に記録された首都）と同じ州（州単位の一致。根拠は旧首都の記録と現在の首都の記録）`, { id: `capital:${polity}@${year}/ruin`, target: `polity:${polity},polity:${ruin.polity},province:${cap}`, year }), deps: [`ruin:${ruin.polity}/seen`, `capital:${polity}@${year}/site`] });
     facts.push(...ruin.reasons.filter((c) => c.nature === 'computed' && own(c)));
     rule.push(claim('model', 'earth', '州が同じでも、前の都の遺跡の上に建つか・建物を再利用したかは計算していない'));
   }

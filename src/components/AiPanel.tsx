@@ -370,6 +370,7 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
                 {r.titleProblem ? <span className="text-[10px] text-amber-300">（題は照合できないので出さない: {r.titleProblem}）</span> : r.title}
                 <span className="ml-1 font-mono text-[9px] text-slate-500">ev:{r.index}</span>
                 {/* 照合した計算値の段だけ。段の頭の「→」（因果のつながり）は計算した値ではないので外し、個別の記録として並べる */}
+                {r.computed.length > 0 && <p className="pl-2 text-[9px] text-slate-500">照合した段（語と構造化記録の対応のみ。意味・因果は未検証）</p>}
                 {r.computed.length > 0 && (
                   <ul className="pl-2 text-[10px] text-slate-300">
                     {r.computed.map((t, j) => <li key={j}>・{t.replace(/^→\s*/, '')}</li>)}
@@ -378,7 +379,7 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
                 {(r.unverified.length > 0 || r.interpretive.length > 0) && (
                   <details className="pl-2 text-[10px] text-slate-400">
                     <summary className="cursor-pointer py-0.5 text-slate-400">
-                      計算済みの歴史に入れない段（モデル・解釈 {r.interpretive.length}・照合できない計算値 {r.unverified.length}）
+                      計算済みの歴史に入れない段（モデル・解釈 {r.interpretive.length}・照合できない計算値 {r.unverified.length}。0 でも意味・因果の検証済みではない）
                     </summary>
                     <ul className="pl-1">
                       {r.interpretive.map((x, j) => <li key={`i${j}`} className="text-slate-400">{x.nature === 'model' ? 'モデルの規則' : '解釈'}: {x.text}</li>)}

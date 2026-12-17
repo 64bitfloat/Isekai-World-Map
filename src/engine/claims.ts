@@ -33,7 +33,14 @@ export interface Claim {
   deps?: string[];
   /** 文中の数量ごとの根拠（ループ 4 の P1-3）。計算値の段の数はすべてここに対応を持つ */
   quantities?: ClaimQuantity[];
+  /**
+   * 文中の州の呼び名と、生成時にその呼び名を作った州の ID（ループ 9 の P1-3）。呼び名は一意でないので、監査は呼び名ではなくこの ID で
+   * 依存の計算値の州の対象と照合する。生成時に同じ呼び名の別の州が候補にあった呼び名は結ばない（監査は照合不能として数える）
+   */
+  regions?: ClaimRegion[];
 }
+/** 文中の州の呼び名（text の at 文字目から）と州の ID */
+export interface ClaimRegion { at: number; label: string; province: number }
 
 // ------------------------------------------------------------------ 数量の構造化（ループ 4 の P1-3）
 /**

@@ -46,8 +46,23 @@ export interface AuditRow {
    * 根拠の区分（ループ 8 の P1-5）: 地球由来の知見（何に倣ったか）と、調整用の仮定（係数・閾値・式の形など、実証の値ではないもの）を分ける。
    * 架空要素（マナ・魔石・魔族と、そこから導出したもの）は earth を「架空」とする
    */
-  grounds?: { earth: string; assumption: string };
+  grounds?: Grounds;
 }
+
+/**
+ * 行の根拠（ループ 8 の P1-5、ループ 9 の P1-5）。
+ *  - earth: 地球由来の知見（何に倣ったか）。手で書いた分類
+ *  - assumption: 調整用の仮定（係数・閾値・式の形）
+ *  - source: 知見の所在（文献・指定の文書）。出典の所在を示すだけで、式・係数がその文献の値であることは主張しない
+ *  - check: 出典の検証の状態。'cited' = 所在を示したが式・係数との照合はしていない（手書きの対応づけ）/
+ *    'spec' = ユーザーの指定の文書（docs/思想・要件.md）が根拠 / 'fictional' = 架空要素（地球の出典はない）/ 'none' = 所在を示していない
+ */
+export interface Grounds { earth: string; assumption: string; source: string; check: 'cited' | 'spec' | 'fictional' | 'none' }
+/** 根拠の区分と出典の扱いの注記（表の下に添える） */
+export const GROUNDS_NOTE =
+  '根拠の区分: 地球由来の知見の欄は手で書いた分類で、出典の欄は知見の所在（文献・指定の文書）を示す。出典の検証の状態は「所在のみ（式・係数との照合なし）」「指定の文書」「架空（出典なし）」「所在なし」の 4 つで、' +
+  'どの行も、式の形・係数・閾値が文献の値であることは検証していない（調整用の仮定の欄）。';
+const CHECK_NAME: Record<Grounds['check'], string> = { cited: '所在のみ（式・係数との照合なし）', spec: '指定の文書', fictional: '架空（出典なし）', none: '所在なし' };
 
 /** 中世より後の技術（エンジンに入れない）。一覧上の宣言で、探索した対象は excludedTechScan */
 export const EXCLUDED_TECH = ['火薬・火器', '蒸気機関', '活版印刷による大量出版', '近代科学（実験科学の制度）', '近代的な国民国家と常備の徴兵制'] as const;
@@ -160,38 +175,62 @@ export function medievalAudit(): AuditRow[] {
 }
 
 const FICTIONAL = '架空（マナ・魔石・魔族とその導出。docs/思想・要件.md の「架空要素の範囲」）';
-/** 行ごとの根拠の区分（地球由来の知見 / 調整用の仮定）。手で書いた対応で、出典の検証ではない */
-export function groundsOf(r: AuditRow): { earth: string; assumption: string } {
+/**
+ * 知見の所在（ループ 9 の P1-5）。行の地球由来の知見の分類ごとに、参照した文献（著者・題・年）を示す。
+ * 所在を示すだけで、式・係数・閾値がその文献の値であることは主張しない（check = 'cited'）
+ */
+export const EARTH_SOURCES: Record<string, string> = {
+  reach: 'F. Braudel『地中海』（La Méditerranée et le monde méditerranéen à l\'époque de Philippe II, 1949）第 1 部「距離、第一の敵」',
+  farming: 'E. Boserup, The Conditions of Agricultural Growth (1965)',
+  bronze: 'K. Kristiansen & T. B. Larsson, The Rise of Bronze Age Society (2005)',
+  iron: 'T. A. Wertime & J. D. Muhly (eds.), The Coming of the Age of Iron (1980)',
+  axial: 'K. Jaspers, Vom Ursprung und Ziel der Geschichte (1949)（枢軸時代）',
+  lanchester: 'F. W. Lanchester, Aircraft in Warfare: The Dawn of the Fourth Arm (1916)（二乗則）',
+  bandwagon: 'S. M. Walt, The Origins of Alliances (1987)（バンドワゴン）',
+  bargaining: 'J. D. Fearon, "Rationalist Explanations for War", International Organization 49(3), 1995',
+  defense: 'C. von Clausewitz, Vom Kriege (1832) 第 6 篇（防御）',
+  succession: 'A. Kokkonen & A. Sundell, "Delivering Stability: Primogeniture and Autocratic Survival in European Monarchies 1000–1800", American Political Science Review 108(2), 2014',
+  polity: 'C. Tilly, Coercion, Capital, and European States, AD 990–1990 (1990)',
+  warCauses: 'J. S. Levy & W. R. Thompson, Causes of War (2010)',
+  decline: 'P. Turchin & S. A. Nefedov, Secular Cycles (2009)／P. Kennedy, The Rise and Fall of the Great Powers (1987)（広げすぎ）',
+  specialty: '各特産の定義の要約と利用の理由（engine/specialties.ts）に書いた産地の条件。定義ごとの文献の所在は示していない',
+  spec: 'docs/思想・要件.md（ユーザー指定: 時代の上限は中世まで）',
+};
+const G = (earth: string, assumption: string, src: keyof typeof EARTH_SOURCES): Grounds => ({ earth, assumption, source: EARTH_SOURCES[src], check: src === 'specialty' ? 'none' : src === 'spec' ? 'spec' : 'cited' });
+const GF = (assumption: string): Grounds => ({ earth: FICTIONAL, assumption, source: 'docs/思想・要件.md の「架空要素の範囲」（ユーザー確認待ち）', check: 'fictional' });
+
+/** 行ごとの根拠の区分（地球由来の知見 / 調整用の仮定 / 知見の所在 / 出典の検証の状態）。区分は手で書いた対応で、出典の照合ではない */
+export function groundsOf(r: AuditRow): Grounds {
   const n = r.name;
-  if (r.category === '含まないもの') return { earth: '中世上限（ユーザー指定の時代の上限）', assumption: '—' };
+  if (r.category === '含まないもの') return G('中世上限（ユーザー指定の時代の上限）', '—', 'spec');
   if (r.source?.startsWith('specialty:')) {
     const d = SPECIALTY_DEFS.find((x) => `specialty:${x.id}` === r.source);
     return d?.basis === 'mana'
-      ? { earth: FICTIONAL, assumption: '産物の存在そのものと、適性の閾値・係数（関数の境界値）は仮定' }
-      : { earth: '地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの', assumption: '適性の区間・係数（台形関数の境界値）と伝播の速さは調整用の仮定' };
+      ? GF('産物の存在そのものと、適性の閾値・係数（関数の境界値）は仮定')
+      : G('地球の産地の条件（気候・地質・植生・技術の伝播）。各定義の要約と利用の理由に書いたもの', '適性の区間・係数（台形関数の境界値）と伝播の速さは調整用の仮定', 'specialty');
   }
   if (r.source?.startsWith('polity:')) {
     return r.source === 'polity:arcane'
-      ? { earth: FICTIONAL, assumption: '判定の差 +0.4・係数（徴兵 ×0.85・魔導産業 ×1.3）は仮置き' }
-      : { earth: '中世の政体の類型（王国・神権政・辺境の軍事領・遊牧国家・商業都市国家）に倣う', assumption: '判定の閾値と係数（徴兵・防衛・交易の倍率）は仮置き' };
+      ? GF('判定の差 +0.4・係数（徴兵 ×0.85・魔導産業 ×1.3）は仮置き')
+      : G('中世の政体の類型（王国・神権政・辺境の軍事領・遊牧国家・商業都市国家）に倣う', '判定の閾値と係数（徴兵・防衛・交易の倍率）は仮置き', 'polity');
   }
-  if (r.source?.startsWith('motive:')) return { earth: '戦争原因の類型（資源・安全保障・宗教・領土回復など）に倣う', assumption: '講和の目的の倍率は仮定' };
-  if (r.source?.startsWith('decision:') || r.category === '選択肢') return { earth: '開戦・内戦・独立・崩壊の要因（動機・兵力差・広げすぎ・征服地・継承の危機）は地球の歴史の議論に倣う', assumption: '確率の式の形と係数・上限は調整用の仮定（実証の係数ではない）' };
-  if (r.category === '魔石') return { earth: FICTIONAL, assumption: '上乗せ率・消費の倍率・富の係数は仮定' };
-  const table: Record<string, { earth: string; assumption: string }> = {
-    '統治の到達範囲': { earth: '前近代の統治は交通の日数で届く範囲に限られる（道路・騎馬・使者）', assumption: '40 → 120 日・富で最大 ×1.6・smoothstep の形は調整用の仮定' },
-    '農法・道具の改良': { earth: '前近代の農業生産は収容力の一部しか実現せず、農法・道具の改良で漸進的に伸びる', assumption: '実現率 0.015 → 0.15 と魔導産業の上乗せは仮定' },
-    '青銅器': { earth: '青銅器時代の銅・錫の需要と遠距離の入手', assumption: `終わる年 ${BRONZE_END} は時間軸を合わせた仮定` },
-    '製鉄': { earth: '製鉄の普及で鉄の産地が求められる', assumption: `始まる年 ${IRON_START} は時間軸を合わせた仮定` },
-    '普遍宗教': { earth: '枢軸時代（交易と都市化の進んだ地域で普遍宗教が成立）', assumption: '通行量 0.5・人口 1.5 倍・確率 0.005〜0.01・宗教の上限数は仮定' },
-    '勝利確率': { earth: '兵力差が勝敗を左右する（ランチェスターの二乗則の形を借りる）', assumption: '兵力比² / (1 + 兵力比²) の形の採用そのものがモデルの仮定（実証の係数ではない）' },
-    '征服の勢い': { earth: '勝利による威信と周辺の追従（バンドワゴン）', assumption: '+0.2 + 0.06 × √州・減衰・上限は仮定' },
-    '講和で取れる州の上限': { earth: '講和の割譲は戦力差と戦争目的による', assumption: '式の形と目的の倍率は仮定' },
-    '局地的な兵力比の係数': { earth: '地形の障壁・城塞・兵站の距離・同盟の加勢が防衛を有利にする', assumption: `係数（障壁 ${WAR_RATIO_COEF.barrier}・砦 ${WAR_RATIO_COEF.fortress}・加勢 ${WAR_RATIO_COEF.ally}・兵站 ${WAR_RATIO_COEF.reachAtk}・戦時中 ${WAR_RATIO_COEF.atWar}）は調整用の仮定` },
-    '王位継承の危機': { earth: '継承の危機は中世国家の弱体化の主因（継承戦争）', assumption: `防衛力 ×${WAR_RATIO_COEF.crisis}・発生率 ${CRISIS_RATE}・期間 20 年は調整用の仮定で、実証的な根拠はない` },
+  if (r.source?.startsWith('motive:')) return G('戦争原因の類型（資源・安全保障・宗教・領土回復など）に倣う', '講和の目的の倍率は仮定', 'warCauses');
+  if (r.source?.startsWith('decision:') || r.category === '選択肢') return G('開戦・内戦・独立・崩壊の要因（動機・兵力差・広げすぎ・征服地・継承の危機）は地球の歴史の議論に倣う', '確率の式の形と係数・上限は調整用の仮定（実証の係数ではない）', 'decline');
+  if (r.category === '魔石') return GF('上乗せ率・消費の倍率・富の係数は仮定');
+  const table: Record<string, Grounds> = {
+    '統治の到達範囲': G('前近代の統治は交通の日数で届く範囲に限られる（道路・騎馬・使者）', '40 → 120 日・富で最大 ×1.6・smoothstep の形は調整用の仮定', 'reach'),
+    '農法・道具の改良': G('前近代の農業生産は収容力の一部しか実現せず、農法・道具の改良で漸進的に伸びる', '実現率 0.015 → 0.15 と魔導産業の上乗せは仮定', 'farming'),
+    '青銅器': G('青銅器時代の銅・錫の需要と遠距離の入手', `終わる年 ${BRONZE_END} は時間軸を合わせた仮定`, 'bronze'),
+    '製鉄': G('製鉄の普及で鉄の産地が求められる', `始まる年 ${IRON_START} は時間軸を合わせた仮定`, 'iron'),
+    '普遍宗教': G('枢軸時代（交易と都市化の進んだ地域で普遍宗教が成立）', '通行量 0.5・人口 1.5 倍・確率 0.005〜0.01・宗教の上限数は仮定', 'axial'),
+    '勝利確率': G('兵力差が勝敗を左右する（ランチェスターの二乗則の形を借りる）', '兵力比² / (1 + 兵力比²) の形の採用そのものがモデルの仮定（実証の係数ではない）', 'lanchester'),
+    '征服の勢い': G('勝利による威信と周辺の追従（バンドワゴン）', '+0.2 + 0.06 × √州・減衰・上限は仮定', 'bandwagon'),
+    '講和で取れる州の上限': G('講和の割譲は戦力差と戦争目的による', '式の形と目的の倍率は仮定', 'bargaining'),
+    '局地的な兵力比の係数': G('地形の障壁・城塞・兵站の距離・同盟の加勢が防衛を有利にする', `係数（障壁 ${WAR_RATIO_COEF.barrier}・砦 ${WAR_RATIO_COEF.fortress}・加勢 ${WAR_RATIO_COEF.ally}・兵站 ${WAR_RATIO_COEF.reachAtk}・戦時中 ${WAR_RATIO_COEF.atWar}）は調整用の仮定`, 'defense'),
+    '王位継承の危機': G('継承の危機は中世国家の弱体化の主因（継承戦争）', `防衛力 ×${WAR_RATIO_COEF.crisis}・発生率 ${CRISIS_RATE}・期間 20 年は調整用の仮定で、実証的な根拠はない`, 'succession'),
   };
   const hit = Object.keys(table).find((k) => n.includes(k));
-  return hit ? table[hit] : { earth: '（未分類）', assumption: '（未分類）' };
+  return hit ? table[hit] : { earth: '（未分類）', assumption: '（未分類）', source: '—', check: 'none' };
 }
 
 /**
@@ -253,13 +292,21 @@ export function excludedTechScan(h?: History): { searched: string[]; hits: { ter
 }
 
 export function formatMedievalAudit(rows = medievalAudit()): string {
-  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 | 地球由来の知見 | 調整用の仮定 |\n|---|---|---|---|---|---|---|---|';
-  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} | ${r.grounds?.earth ?? '—'} | ${r.grounds?.assumption ?? '—'} |`);
+  const head = '| 分類 | 名前 | 解禁年 | 前提 | 計算上の効果 | 最大値 | 地球由来の知見 | 調整用の仮定 | 知見の所在 | 出典の検証 |\n|---|---|---|---|---|---|---|---|---|---|';
+  const body = rows.map((r) => `| ${r.category} | ${r.name} | ${r.unlock == null ? '—' : `${r.unlock}${r.until != null ? `〜${r.until}` : ''}`} | ${r.prerequisite} | ${r.effect} | ${r.max} | ${r.grounds?.earth ?? '—'} | ${r.grounds?.assumption ?? '—'} | ${r.grounds?.source ?? '—'} | ${r.grounds ? CHECK_NAME[r.grounds.check] : '—'} |`);
   return [head, ...body].join('\n');
 }
 /** 監査の範囲の注記（表の下に添える）: 登録元との照合の件数と、含まないものの扱い */
 export function formatAuditScope(rows = medievalAudit(), h?: History): string {
   const cov = auditCoverage(rows).map((c) => `${c.registry} ${c.total - c.missing.length}/${c.total}${c.missing.length ? `（未掲載: ${c.missing.join('・')}）` : ''}`).join('、');
   const scan = excludedTechScan(h);
-  return `監査の範囲: 登録元との照合 ${cov}。含まないものは一覧上の宣言で、探索した対象は ${scan.searched.join('・')}（見つかった語 ${scan.hits.length} 件）に限る。実装全体に該当する機能がないことの証明ではない。`;
+  return `監査の範囲: 登録元との照合 ${cov}。含まないものは一覧上の宣言で、探索した対象は ${scan.searched.join('・')}（見つかった語 ${scan.hits.length} 件）に限る。実装全体に該当する機能がないことの証明ではない。${MEDIEVAL_SCAN_LIMITS}${GROUNDS_NOTE}`;
 }
+
+/**
+ * 中世上限の探索の限界（ループ 9 の P1-5）: 探した世界・文・語の範囲。ここに書いた範囲の外は探していない
+ */
+export const MEDIEVAL_SCAN_LIMITS =
+  '探索の限界: (世界) 実生成の探索は指定したシードの世界だけ（監査の既定は isekai。ほかのシード・選択ありの歴史は探していない）。' +
+  '(文) 探した文は、実装のソースの全行（src 以下）と、生成した表示の文のうち監査が集めたもの（年代記の題・段・計算値のラベル、人物、地名、首都、遺跡）。画面の部品が実行時に組み立てる文・AI の返答と物語は含まない（AI の文は ai/common.ts の禁止語で別に検査）。' +
+  '(語) 語の一覧（EXCLUDED_TERMS と計算していない出来事の語）に当たるものだけを探す。言い換え（例: 「火の粉を吐く筒」）や、語を使わずに近代的な制度・技術を表す文は検出できない。';
