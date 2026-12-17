@@ -33,17 +33,19 @@ export function Header() {
   const saved = useMemo(() => (world ? loadSessionSave(world) : null), [world, phase, saveStatus]);
   const startPhase2 = useWorldStore((s) => s.startPhase2);
   const backToPhase1 = useWorldStore((s) => s.backToPhase1);
-  const step = (on: boolean) => `flex items-center gap-1 rounded-full px-3 py-1 transition-colors ${on ? 'bg-sky-600 font-bold text-white' : 'text-slate-300 hover:bg-slate-800'}`;
+  // 狭い幅（390px 等）でも折り返さない: 文字は 1 行に保ち、余白を詰める
+  const step = (on: boolean) => `flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-1 transition-colors sm:px-3 ${on ? 'bg-sky-600 font-bold text-white' : 'text-slate-300 hover:bg-slate-800'}`;
 
   return (
-    <header className="paper relative z-30 flex h-12 shrink-0 items-center gap-4 border-b border-slate-700 px-4 text-slate-200">
-      <div className="flex items-center gap-2">
-        <Compass className="h-5 w-5 text-sky-400" />
-        <span className="font-engrave whitespace-nowrap text-base font-semibold text-slate-100">Isekai World Map</span>
+    <header className="paper relative z-30 flex h-12 shrink-0 items-center gap-2 border-b border-slate-700 px-2 text-slate-200 sm:gap-4 sm:px-4">
+      {/* 狭い幅では題字を羅針盤の印だけにして、フェーズの切り替えと重ならないようにする */}
+      <div className="flex shrink-0 items-center gap-2" title="Isekai World Map">
+        <Compass className="h-5 w-5 text-sky-400" aria-label="Isekai World Map" />
+        <span className="font-engrave hidden whitespace-nowrap text-base font-semibold text-slate-100 sm:inline">Isekai World Map</span>
         <span className="hidden whitespace-nowrap text-[10px] text-slate-500 lg:inline">地球物理と因果でつくる架空の世界</span>
       </div>
 
-      <div className="flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950/60 p-0.5 text-[11px]" title="フェーズ 1 で惑星と大陸図を決め、フェーズ 2 ではその大陸図を固定して歴史だけを作ります">
+      <div className="flex shrink-0 items-center gap-1 rounded-full border border-slate-700 bg-slate-950/60 p-0.5 text-[11px]" title="フェーズ 1 で惑星と大陸図を決め、フェーズ 2 ではその大陸図を固定して歴史だけを作ります">
         <button
           type="button"
           disabled={!!busy || phase === 1}
@@ -64,11 +66,12 @@ export function Header() {
           className={step(phase === 2)}
           aria-current={phase === 2 ? 'step' : undefined}
         >
-          <Scroll className="h-3.5 w-3.5" /> 2 歴史{phase === 1 && saved ? `（続き ${saved.year} 年から）` : ''}
+          <Scroll className="h-3.5 w-3.5" /> 2 歴史
+          {phase === 1 && saved && <span className="hidden sm:inline">（続き {saved.year} 年から）</span>}
         </button>
       </div>
 
-      <nav className="ml-auto flex items-center gap-0.5 rounded-full border border-slate-700 bg-slate-950/60 p-0.5" aria-label="地図の種類">
+      <nav className="ml-auto flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-700 bg-slate-950/60 p-0.5" aria-label="地図の種類">
         {LAYERS.map((l) => {
           const Icon = l.icon;
           const active = layer === l.id;
@@ -78,7 +81,7 @@ export function Header() {
               onClick={() => setLayer(l.id)}
               title={l.label}
               aria-pressed={active}
-              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-xs transition-colors ${active ? 'bg-sky-600 font-bold text-white' : 'text-slate-300 hover:bg-slate-800'}`}
+              className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs transition-colors sm:px-2.5 ${active ? 'bg-sky-600 font-bold text-white' : 'text-slate-300 hover:bg-slate-800'}`}
             >
               <Icon className="h-3.5 w-3.5" />
               <span className="hidden xl:inline">{l.label}</span>

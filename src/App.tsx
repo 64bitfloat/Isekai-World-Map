@@ -7,7 +7,9 @@ import { useWorldStore } from './store/useWorldStore';
 export default function App() {
   const generate = useWorldStore((s) => s.generate);
   useEffect(() => {
-    if (!useWorldStore.getState().world) generate();
+    // 前回の画面（惑星パラメータ・フェーズ・表示年）が自動保存されていれば、そこから続ける
+    const st = useWorldStore.getState();
+    if (!st.world && !st.busy && !st.restoreLast()) generate();
   }, [generate]);
 
   return (

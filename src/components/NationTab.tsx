@@ -5,7 +5,7 @@ import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
-import { nationTraits } from '../engine/nationTraits';
+import { nationTraits, type NationTraits } from '../engine/nationTraits';
 import { eventClaims, NATURE_DESC, NATURE_LABEL, SUBJECT_DESC, SUBJECT_LABEL, type Claim, type ClaimNature, type ClaimSubject } from '../engine/claims';
 import { CONTACT_LABEL, REGISTER_LABEL, SPECIES_BASE, demonSettings, setDemonSettings, speciesName, type DemonSettings, type SpeciesId } from '../engine/demons';
 import { useState } from 'react';
@@ -717,17 +717,40 @@ export function ClaimLegend() {
   );
 }
 
+/**
+ * 特色の分類名を、本文（世界の中の設定の言葉）と小窓へ移すメタ（計算の用語・係数・値）に分ける。
+ * 本文に計算方式・係数・括弧タグを残さない。分けた後に本文が空になるなら、元の文はメタとして小窓へ回す
+ */
+export function traitLabelText(label: string): { body: string; meta: string[] } {
+  const { body, meta } = splitMeta(label);
+  const tagless = body.replace(/\s*[[［][^\]］]*[\]］]\s*/g, '');
+  return tagless ? { body: tagless, meta } : { body: '', meta: [label] };
+}
+/** 特化部門の本文。どの部門も偏っていない国は「なし（最大は…の特化係数 …）」ではなく設定の言葉で言う */
+export function industryText(t: NationTraits['industry']): { body: string; meta: string[] } {
+  const r = traitLabelText(t.label);
+  return t.category === 'none' ? { body: '特に偏った産業はない', meta: r.meta.length ? r.meta : [t.label] } : r;
+}
+
+/** 魔法の使われ方の本文。分類の不等号・差の閾値（計算の用語）は小窓へ回し、設定の言葉で言う */
+const MAGIC_BODY: Record<NationTraits['magic']['kind'], string> = { industry: '魔石は主に産業に回る', military: '魔石は主に軍事に回る', balanced: '魔石は軍事と産業にほぼ等しく回る', little: '魔石をほとんど使わない' };
+export function magicText(t: NationTraits['magic']): { body: string; meta: string[] } {
+  const body = `${MAGIC_BODY[t.kind]}${t.sacred ? '・信仰と結びつく' : ''}`;
+  return { body, meta: t.kind === 'little' ? [] : [`分類: ${t.label}`] };
+}
+
 export function TraitsSection({ h, id, year }: { h: History; id: number; year: number }) {
   const t = nationTraits(h, id, year);
   if (!t) return null;
-  const rows: [string, string, Fact[], string[]][] = [
-    ['特化部門', `${t.industry.label}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, t.industry.facts, t.industry.chain],
-    ['統治の形', t.regime.label, t.regime.facts, t.regime.chain],
-    ['食の基盤', t.food.label, t.food.facts, t.food.chain],
-    ['魔物との関係', t.monsters.label, t.monsters.facts, t.monsters.chain],
-    ['魔法の使われ方', t.magic.label, t.magic.facts, t.magic.chain],
-    ['気風', t.outlook.label, t.outlook.facts, t.outlook.chain],
-    ['近隣との関係', t.neighbors.label, t.neighbors.facts, t.neighbors.chain],
+  const ind = industryText(t.industry);
+  const rows: [string, { body: string; meta: string[] }, Fact[], string[]][] = [
+    ['特化部門', { body: `${ind.body}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, meta: ind.meta }, t.industry.facts, t.industry.chain],
+    ['統治の形', traitLabelText(t.regime.label), t.regime.facts, t.regime.chain],
+    ['食の基盤', traitLabelText(t.food.label), t.food.facts, t.food.chain],
+    ['魔物との関係', traitLabelText(t.monsters.label), t.monsters.facts, t.monsters.chain],
+    ['魔法の使われ方', magicText(t.magic), t.magic.facts, t.magic.chain],
+    ['気風', traitLabelText(t.outlook.label), t.outlook.facts, t.outlook.chain],
+    ['近隣との関係', traitLabelText(t.neighbors.label), t.neighbors.facts, t.neighbors.chain],
   ];
   return (
     <div>
@@ -749,12 +772,13 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
               <dt className="text-slate-400">
                 <InfoTip label={body}>
                   {meta.length > 0 && <p className="text-slate-400">{meta.join('・')}</p>}
+                  {v.meta.length > 0 && <p className="text-slate-300">{v.meta.join('・')}</p>}
                   {k.startsWith('特化部門') && <p className="text-slate-400">世界平均との比で、最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>}
                   <Chain chain={chain} raw />
                   <Facts facts={facts} />
                 </InfoTip>
               </dt>
-              <dd className="text-slate-100">{v}</dd>
+              <dd className="text-slate-100">{v.body}</dd>
             </div>
           );
         })}

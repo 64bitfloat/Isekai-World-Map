@@ -52,8 +52,11 @@ interface WorldState {
   politicalMode: PoliticalMode;
   setPoliticalMode: (m: PoliticalMode) => void;
   ensureHistory: () => void;
-  /** フェーズ 2 を始める（大陸図を固定）。resume なら保存した続きから */
-  startPhase2: (resume?: boolean) => void;
+  /** フェーズ 2 を始める（大陸図を固定）。resume なら保存した続きから。
+   *  新しく始めるとき、この大陸に自動保存した続きがあれば confirm で確かめる（false なら何も変えない） */
+  startPhase2: (resume?: boolean, confirm?: ConfirmFn) => void;
+  /** 前回の画面（惑星パラメータ・フェーズ・表示年）を自動保存から戻す。戻せる記録がなければ false */
+  restoreLast: () => boolean;
   /** フェーズ 1 に戻る（歴史の進行は保存したまま閉じる） */
   backToPhase1: () => void;
   advanceHistory: (limit: AdvanceLimit) => void;
@@ -68,7 +71,7 @@ interface WorldState {
   setPolicy: (p: Partial<Policy>) => void;
   toggleWatch: (id: number) => void;
   /** 保存ファイル（JSON）から、大陸図と歴史の進行を読み込む */
-  loadSave: (save: SessionSave) => void;
+  loadSave: (save: SessionSave, confirm?: ConfirmFn) => void;
   setYear: (y: number) => void;
   /** 国を選ぶ。at を渡すと、その点の近くにポップアップを出す（省くと左上） */
   selectPolity: (id: number | null, at?: { x: number; y: number } | null) => void;
@@ -119,7 +122,60 @@ interface WorldState {
   deleteRecord: (cell: number) => void;
 }
 
+/** 上書きの確認（既定は window.confirm。ブラウザ外では確かめずに進める） */
+export type ConfirmFn = (message: string) => boolean;
+const defaultConfirm: ConfirmFn = (m) => (typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(m) : true);
+
+/** 自動保存した続きを消す操作の前に出す文。消える続きがなければ null（確かめない） */
+export function overwriteMessage(existing: SessionSave | null, action = '歴史を最初から始める'): string | null {
+  if (!existing) return null;
+  const renames = existing.names ? Object.keys(existing.names.polity).length + Object.keys(existing.names.capital).length : 0;
+  const detail = `${Math.max(0, existing.year)} 年・選択 ${existing.choices.length} 回${renames ? `・改名 ${renames} 件` : ''}`;
+  return `この大陸には自動保存した続き（${detail}）があります。${action}と、この続きは上書きされて消えます（年・選択・改名）。よろしいですか？`;
+}
+
 const SAVE_PREFIX = 'isekai.history.';
+/** 前回の画面（惑星パラメータ・大陸図の操作・フェーズ・表示年）の記録。歴史の進行そのものは SAVE_PREFIX の側 */
+export const RESUME_KEY = 'isekai.resume';
+export interface ResumeState {
+  v: 1;
+  phase: 1 | 2;
+  /** 大陸図を作った操作（シード・惑星パラメータを含む） */
+  phase1: Phase1Spec;
+  /** 入力中の惑星パラメータ（まだ作り直していない変更を含む） */
+  params: WorldParams;
+  /** 表示していた年（フェーズ 2） */
+  year: number;
+  /** 次に始める歴史に使う歴史用シード */
+  historySeed: string;
+}
+/** 記録を読む。無い・壊れている・知らない形式なら null（初期画面から始める） */
+export function parseResume(x: unknown): ResumeState | null {
+  const o = x as Partial<ResumeState> | null;
+  if (!o || typeof o !== 'object' || o.v !== 1 || (o.phase !== 1 && o.phase !== 2)) return null;
+  const p1 = o.phase1;
+  if (!p1 || typeof p1 !== 'object' || !p1.params || typeof p1.params.seed !== 'string' || !Array.isArray(p1.ops)) return null;
+  if (!p1.ops.every((op) => op && (op.op === 'deep' || (op.op === 'recalibrate' && op.params && typeof op.params === 'object')))) return null;
+  const phase1: Phase1Spec = { params: { ...DEFAULT_PARAMS, ...p1.params }, ops: p1.ops };
+  const params = o.params && typeof o.params === 'object' && typeof o.params.seed === 'string' ? { ...DEFAULT_PARAMS, ...o.params } : { ...phase1.params };
+  return { v: 1, phase: o.phase, phase1, params, year: typeof o.year === 'number' && Number.isFinite(o.year) ? o.year : 0, historySeed: typeof o.historySeed === 'string' ? o.historySeed : '' };
+}
+export function loadResume(): ResumeState | null {
+  try {
+    const raw = localStorage.getItem(RESUME_KEY);
+    return raw ? parseResume(JSON.parse(raw)) : null;
+  } catch {
+    return null;
+  }
+}
+function storeResume(r: ResumeState) {
+  try {
+    localStorage.setItem(RESUME_KEY, JSON.stringify(r));
+  } catch {
+    // 容量不足などで書けなくても、続きの本体（歴史の進行）は別に保存しているので画面は止めない
+  }
+}
+
 const saveKey = (w: World) => SAVE_PREFIX + worldKey(w);
 export function loadSessionSave(w: World): SessionSave | null {
   try {
@@ -213,12 +269,17 @@ export const useWorldStore = create<WorldState>((set, get) => ({
 
   // 一括計算はしない。歴史はフェーズ 2 で少しずつ進める
   ensureHistory: () => {
-    if (!get().session) get().startPhase2(false);
+    // 続きがあればそこから（黙って上書きしない）
+    if (!get().session) get().startPhase2(true);
   },
 
-  startPhase2: (resume = true) => {
+  startPhase2: (resume = true, confirm = defaultConfirm) => {
     const { world, phase1 } = get();
     if (!world) return;
+    if (!resume) {
+      const msg = overwriteMessage(loadSessionSave(world));
+      if (msg && !confirm(msg)) return;
+    }
     const save = resume ? loadSessionSave(world) : null;
     set({ busy: save ? `保存した歴史（${save.year} 年まで）を再生中…` : '歴史を始める準備中…' });
     defer(() => {
@@ -288,10 +349,16 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     get().setPolicy({ watched: w.includes(id) ? w.filter((x) => x !== id) : [...w, id] });
   },
 
-  loadSave: (save) => {
+  loadSave: (save, confirm = defaultConfirm) => {
+    const prev = get().busy;
     set({ busy: '保存ファイルから大陸図を作り直し、歴史を再生中…' });
     defer(() => {
       const w = buildPhase1(save.phase1);
+      // 読み込む大陸に別の続きが自動保存されていれば、上書きする前に確かめる（同じ内容なら確かめない）
+      const cur = loadSessionSave(w);
+      const same = !!cur && JSON.stringify(cur) === JSON.stringify(parseSave(JSON.parse(JSON.stringify(save))));
+      const msg = same ? null : overwriteMessage(cur, 'ファイルから読み込む');
+      if (msg && !confirm(msg)) return set({ busy: prev });
       const s = HistorySession.restore(w, save);
       set({
         saveStatus: storeSession(s), historySeed: s.historySeed ?? '', world: w, params: { ...save.phase1.params }, phase1: save.phase1, phase: 2, layer: 'political', session: s, history: s.history,
@@ -349,6 +416,33 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   stopAutoRun: () => {
     const a = get().autoRun;
     if (a) set({ autoRun: { ...a, stop: true } });
+  },
+
+  restoreLast: () => {
+    const r = loadResume();
+    if (!r) return false;
+    set({ params: { ...r.params }, historySeed: r.historySeed, busy: r.phase === 2 ? '前回の続き（大陸図と歴史）を戻しています…' : '前回の大陸図を戻しています…' });
+    defer(() => {
+      let w: World;
+      try {
+        w = buildPhase1(r.phase1);
+      } catch {
+        // 記録から大陸図を作れなければ、初期画面から始める
+        set({ busy: null });
+        return get().generate();
+      }
+      const save = r.phase === 2 ? loadSessionSave(w) : null;
+      const base = { world: w, phase1: r.phase1, selected: null, polity: null, records: loadRecords(worldKey(w)), lastAdvance: null, sessionRev: get().sessionRev + 1 };
+      if (!save) {
+        // 惑星づくりの途中、または歴史の続きが読めない（旧形式で壊れている等）: 大陸図だけ戻す
+        return set({ ...base, phase: 1, session: null, history: null, busy: null });
+      }
+      const s = HistorySession.restore(w, save);
+      if (s.year < 0) s.advance({ turns: 1 });
+      const year = Math.min(Math.max(0, r.year), Math.max(0, s.year));
+      set({ ...base, saveStatus: storeSession(s), historySeed: s.historySeed ?? '', phase: 2, layer: 'political', session: s, history: s.history, year, busy: null });
+    });
+    return true;
   },
 
   saveStatus: null,
@@ -411,3 +505,12 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setLayer: (layer) => set({ layer }),
   select: (selected) => set({ selected }),
 }));
+
+// 前回の画面の記録: 大陸図・フェーズ・表示年・入力中のパラメータが変わるたびに書く（世界がまだ無い間と、処理中は書かない）
+useWorldStore.subscribe((st, prev) => {
+  if (!st.world || st.busy) return;
+  if (st.world === prev.world && st.phase === prev.phase && st.phase1 === prev.phase1 && st.year === prev.year && st.params === prev.params && st.historySeed === prev.historySeed && prev.busy === st.busy) return;
+  // フェーズ 2 なのに歴史がまだ無い瞬間は、フェーズ 1 として書かない（次の更新で書く）
+  if (st.phase === 2 && !st.session) return;
+  storeResume({ v: 1, phase: st.phase, phase1: st.session?.phase1 ?? st.phase1, params: st.params, year: st.year, historySeed: st.historySeed });
+});

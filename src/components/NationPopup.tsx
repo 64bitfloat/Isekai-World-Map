@@ -6,7 +6,7 @@ import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
 import { nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, areaOf, fmtPop, landPct } from './NationTab';
+import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
@@ -20,6 +20,21 @@ const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
 /** ドラッグで画面の外へ出しても、この幅・高さだけは見えて掴めるように残す */
 const GRAB_KEEP_X = 96;
 const GRAB_KEEP_Y = 44;
+/** 右辺（閉じるボタンのある側）は地図の中に残す余白。右の引き出しのレールや地図の端に×を隠さない */
+const RIGHT_KEEP = 4;
+
+/**
+ * ドラッグした位置を地図（幅 pw・高さ ph）の中で掴める範囲に収める。左へは掴める幅だけ残して出せるが、
+ * 右辺は地図の中に止める（×は右上にあるので、右へ寄せても常に見えて押せる）
+ */
+export function clampPopupPos(left: number, top: number, pw: number, ph: number, w: number): { left: number; top: number } {
+  const maxLeft = Math.max(0, pw - w - RIGHT_KEEP);
+  const minLeft = Math.min(GRAB_KEEP_X - w, maxLeft);
+  return {
+    left: Math.round(Math.max(minLeft, Math.min(maxLeft, left))),
+    top: Math.round(Math.max(0, Math.min(ph - GRAB_KEEP_Y, top))),
+  };
+}
 
 type PopTab = 'overview' | 'traits' | 'specialties' | 'history' | 'diplomacy';
 const TABS: { id: PopTab; label: string }[] = [
@@ -50,16 +65,12 @@ export function NationPopup() {
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const open = !!world && !!history && history.world === world && polity !== null && !!history.polities[polity];
-  /** ドラッグした位置を、地図の中で掴める範囲に収める */
+  /** ドラッグした位置を、地図の中で掴める範囲に収める（右辺は地図の中） */
   const clampDragged = (left: number, top: number) => {
     const el = ref.current;
     const parent = el?.offsetParent as HTMLElement | null;
     if (!el || !parent) return { left, top };
-    const pw = parent.clientWidth, ph = parent.clientHeight, w = el.offsetWidth;
-    return {
-      left: Math.round(Math.max(GRAB_KEEP_X - w, Math.min(pw - GRAB_KEEP_X, left))),
-      top: Math.round(Math.max(0, Math.min(ph - GRAB_KEEP_Y, top))),
-    };
+    return clampPopupPos(left, top, parent.clientWidth, parent.clientHeight, el.offsetWidth);
   };
   // ドラッグで動かした位置があればそこ（閉じて開き直しても保つ）。なければ押した点の右下に置き、はみ出すなら左側へ。
   // 上下は操作バーの上に収める。押した点そのものは隠さない。高さは固定なので、タブを切り替えても位置は変わらない
@@ -207,15 +218,16 @@ export function NationPopup() {
                   </>
                 )}
                 <dt className="text-slate-400">統治の形</dt>
-                <dd className="text-slate-100">{traits.regime.label}</dd>
+                <dd className="text-slate-100">{traitLabelText(traits.regime.label).body}</dd>
                 <dt className="text-slate-400">
                   <InfoTip label="特化部門">
                     <p>世界平均と比べて最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>
+                    {industryText(traits.industry).meta.length > 0 && <p className="text-slate-300">この国: {industryText(traits.industry).meta.join('・')}</p>}
                   </InfoTip>
                 </dt>
-                <dd className="text-slate-100">{traits.industry.label}</dd>
+                <dd className="text-slate-100">{industryText(traits.industry).body}</dd>
                 <dt className="text-slate-400">気風</dt>
-                <dd className="text-slate-100">{traits.outlook.label}</dd>
+                <dd className="text-slate-100">{traitLabelText(traits.outlook.label).body}</dd>
               </>
             )}
           </dl>
@@ -292,7 +304,7 @@ export function NationPopup() {
               >
                 隣国との関係
               </SectionTitle>
-              <p className="mb-1.5 text-[11px] text-slate-300">{traits.neighbors.label}</p>
+              <p className="mb-1.5 text-[11px] text-slate-300">{traitLabelText(traits.neighbors.label).body}</p>
               {traits.neighbors.list.length === 0 && <p className="text-[11px] text-slate-500">隣接する国がありません。</p>}
               <ul className="space-y-1">
                 {traits.neighbors.list
