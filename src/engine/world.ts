@@ -35,6 +35,19 @@ import { accreteLostCrust, buildSupercontinent, clampDrift, distanceFrom } from 
 import { computeSecondary } from './landforms';
 
 export const DEEP_TIME_STEP_MYR = 50;
+
+/**
+ * 地史（advanceDeepTime）の版ごとの扱い（次の作業 7 周目、仮置き。docs/fix-report.md）。
+ * collisionGain: 移流で重なった（収束した）セルに足す衝突の造山の係数。版 1・2 は従来どおり 0.1。
+ *   版 3 は 0: 版 3 の地史は現在のプレート（再編後）をそのまま動かし続けるので、収束帯の山（大陸衝突・陸弧・弧状列島）は
+ *   次の段のテクトニクス隆起（今の境界から計算）と、移動した後の古い山として運ぶ焼き込み（bake × 隆起）ですでに表している。
+ *   衝突の造山を足すと同じ収束帯の山を二重に数え、地史を進めるたびに高地が積み上がる（terra-42 の +100 Myr で 1500 m 以上の陸 6.7% → 15.2%）。
+ *   生成時の 0.05 × 衝突（分裂中の衝突帯）は、再編で消えた分裂中の境界の山を残すためのもので、地史の段とは役割が違う（変えない）。
+ *   各段の真の極移動の近似は試したが入れていない（地球全体の回転で高さの場を写すと、最近傍では列ごとの段差、補間では海岸線の変化で陸が減る。fix-report 7 周目）
+ */
+export const DEEP_TIME = {
+  collisionGain: { v1: 0.1, v3: 0 },
+};
 /** これ未満のセル数の閉塞水域は内陸低地として埋める（≒ 300万 km² 未満） */
 export const MIN_INLAND_SEA_CELLS = 160;
 
@@ -331,7 +344,9 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   );
   const [crust, baseHeight, oro] = adv.fields;
 
-  // 3) 衝突造山・新生海洋地殻・侵食
+  // 3) 衝突造山・新生海洋地殻・侵食（衝突造山の係数は版 3 で 0。DEEP_TIME の説明）
+  const v3 = (world.params.terrainVersion ?? 1) === 3;
+  const collisionGain = v3 ? DEEP_TIME.collisionGain.v3 : DEEP_TIME.collisionGain.v1;
   for (let i = 0; i < N; i++) {
     if (adv.newCrust[i]) {
       const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
@@ -339,7 +354,7 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
       oro[i] = 0;
       baseHeight[i] = 0.3 + 0.05 * noise.fbm(x * 4 + world.ageMyr, y * 4, z * 4, 4);
     }
-    if (adv.collision[i] > 0) oro[i] += 0.1 * adv.collision[i];
+    if (adv.collision[i] > 0 && collisionGain > 0) oro[i] += collisionGain * adv.collision[i];
     oro[i] *= 0.5; // 侵食
   }
 
