@@ -258,6 +258,10 @@ describe('2. 飲用の閾値と州・国の水源の表示', () => {
     expect(a.meta.join(' ')).toContain('湖 1 区画（飲める 0%、最大 6.50）');
     const b = provinceWaterText(pw({ rain: stat(3, 0, 4), drinkable: false, manaSpring: true }));
     expect(b.body).toContain('飲める水源がない');
+    // 川は飲めるが湧き水がすべて濃い州でも、濃い湧き水の注意を本文に出す（Codexレビュー指摘）
+    const c = provinceWaterText(pw({ river: stat(2, 2, 0.8), rain: stat(3, 0, 4), drinkable: true, manaSpring: true }));
+    expect(c.body).toContain('飲める水: 川');
+    expect(c.body).toContain('マナの溶けた湧き水');
   });
 
   it('国の表示: 飲める水のある州の割合とマナ水の湖・川の州の数', () => {

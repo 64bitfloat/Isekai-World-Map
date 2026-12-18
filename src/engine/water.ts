@@ -81,7 +81,7 @@ export function provinceWaterText(w: ProvinceWater): { body: string; meta: strin
   const mana: string[] = [];
   if (w.manaLake) mana.push('マナの溶けた湖');
   if (w.manaRiver) mana.push('マナの溶けた川');
-  if (w.manaSpring && w.rain.clean) mana.push('マナの溶けた湧き水（小川・湧き水の半分以上）');
+  if (w.manaSpring) mana.push('マナの溶けた湧き水（小川・湧き水の半分以上）');
   const body = w.drinkable
     ? `飲める水: ${clean.join('・')}${mana.length ? `。ほかに${mana.join('・')}があり、その水を飲み続けると体調を崩す` : ''}`
     : `飲める水源がない（川も湖も湧き水もマナが濃く、飲み続けると体調を崩す）`;
