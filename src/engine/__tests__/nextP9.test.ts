@@ -19,10 +19,10 @@ const byIdOf = (e: HistEvent) => new Map((e.facts ?? []).filter((f) => f.id).map
 const name = (h: History) => (p: number) => h.polities[p]?.name ?? '';
 
 describe('版', () => {
-  it('歴史エンジン版 23・乱数版 3、歴史に計算の版を持つ', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(23);
+  it('歴史エンジン版 23 以上・乱数版 3、歴史に計算の版を持つ（次の作業 10 周目で分立の拠点の選び方を変え版 24: nextP10.test.ts）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(23);
     expect(HISTORY_RNG_VERSION).toBe(3);
-    expect(hist('isekai').engineVersion).toBe(23);
+    expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
 });
 
@@ -156,8 +156,8 @@ describe('首都の選び方の規則の文: 歴史の版の区別（Codex P2）
   const v21: History = { ...strip(h), events: h.events.filter((e) => e.kind !== 'relocate').concat([{ ...h.events.find((e) => e.kind === 'relocate' && e.relocation !== 'chosen')!, relocation: undefined, facts: [{ label: '遷都先の州の人口（残る州で最大）', value: 1 } as Fact] }]) };
   const unk: History = { ...strip(h), events: h.events.filter((e) => e.kind !== 'relocate') };
 
-  it('版の判定: engineVersion があれば版 23、なければ遷都の記録から版 22・版 21 以前、どちらもなければ不明', () => {
-    expect(capitalRuleEra(h)).toBe('v23');
+  it('版の判定: engineVersion があれば版 24 / 版 23、なければ遷都の記録から版 22・版 21 以前、どちらもなければ不明', () => {
+    expect(capitalRuleEra(h)).toBe('v24'); // 次の作業 10 周目で版 24（版 23 の記録の判定は nextP10.test.ts）
     expect(capitalRuleEra(v22)).toBe('v22');
     expect(capitalRuleEra(v21)).toBe('v21');
     expect(capitalRuleEra(unk)).toBe('unknown');

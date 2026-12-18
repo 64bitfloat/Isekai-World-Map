@@ -1,0 +1,204 @@
+// 次の作業 10 周目: C38 の切り分け＋都市表示＋C08 の実画面確認の材料
+//  1. 分立（内戦・中央崩壊）の拠点の点数に、乾燥気候で水源の根拠がない州は ARID_NO_WATER を掛ける（エンジン版 24）。
+//     首都の選定時に領内に水源の根拠のある州があるのに乾燥・水源なしの州が首都になる事例が、どの経路にも残らないこと
+//  2. 都市表示（首都でない適合地の名前を拡大時に書く。表示だけ）
+//  3. C08 の該当例（echo 1000 年 コミルペコ商業共和国）で、国の小窓と特化部門の説明の両方の経路に説明が出ること
+import { describe, expect, it } from 'vitest';
+import { generateWorld } from '../world';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, politiesAt, simulateHistory, snapshotAt, type HistEvent, type History } from '../history';
+import { ARID_NO_WATER, staticSuitability } from '../citySuitability';
+import { capitalInfo, capitalRule, capitalRuleEra } from '../capitals';
+import { CAPITAL_LABEL_SCALE, CITY_LABEL, capitalLabelShown, cityLabelShown, cityLabels, cityThreshold, staticCityScore } from '../mapStatus';
+import { buildGazetteer, cityOf } from '../gazetteer';
+import { merchantFoundingNote, merchantWaterProvince, nationTraits } from '../nationTraits';
+
+const histories = new Map<string, History>();
+const hist = (seed: string) => {
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  return histories.get(seed)!;
+};
+
+describe('版', () => {
+  it('歴史エンジン版 24・乱数版 3（分立の拠点の選び方を変え歴史の結果が変わる。乱数は新たに引かない）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBe(24);
+    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(hist('isekai').engineVersion).toBe(24);
+  });
+
+  it('首都の規則の文: 版 24 は分立の拠点の乾燥・水源なしの倍率と「候補でない州」を書き、版 23 の記録には版 23 の注記と倍率なしの規則', () => {
+    const h = hist('isekai');
+    expect(capitalRuleEra(h)).toBe('v24');
+    expect(capitalRuleEra({ ...h, engineVersion: 23 })).toBe('v23');
+    const t = (era: Parameters<typeof capitalRule>[0], how: Parameters<typeof capitalRule>[1]) => capitalRule(era, how).map((c) => c.text).join(' ');
+    expect(t('v24', 'split')).toContain(`× ${ARID_NO_WATER}`);
+    expect(t('v24', 'split')).toContain('候補でない州');
+    expect(t('v24', 'split')).not.toContain('版 2');
+    expect(t('v23', 'split')).toContain('版 23 の計算');
+    expect(t('v23', 'split')).not.toContain('候補でない州');
+    // 独立の規則は版 23 と同じ
+    expect(t('v24', 'secession')).toContain('独立した州の全体を新国の政体の重みで評価');
+    for (const c of capitalRule('v24', 'split')) expect(c.nature).toBe('model');
+  });
+});
+
+/** 首都を決めた出来事ごとの経路・首都・選定時の領土（出来事の移転の記録。遷都・中央崩壊の残存国はこの年の記録の領土） */
+function capitalChoices(h: History) {
+  const out: { path: string; e: HistEvent; id: number; cap: number; realm: number[] }[] = [];
+  const movesTo = (e: HistEvent, id: number) => [...new Set((e.moves ?? []).filter((m) => m.to === id).map((m) => m.p))];
+  const realmAt = (id: number, year: number) => { const s = snapshotAt(h, year); const r: number[] = []; for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === id) r.push(i); return r; };
+  for (const e of h.events) {
+    if (e.kind === 'found') out.push({ path: 'found', e, id: e.polities[0], cap: e.province!, realm: [e.province!] });
+    else if (e.kind === 'secession') out.push({ path: 'secession', e, id: e.polities[0], cap: e.capital ?? e.province!, realm: movesTo(e, e.polities[0]) });
+    else if (e.kind === 'civilwar' || e.kind === 'collapse') {
+      for (const id of e.split?.parties ?? []) out.push({ path: `${e.kind}Seat`, e, id, cap: h.polities[id].originProvince, realm: movesTo(e, id) });
+      if (e.kind === 'collapse') out.push({ path: 'collapseRemain', e, id: e.split!.from, cap: e.province!, realm: realmAt(e.split!.from, e.year) });
+    } else if (e.kind === 'relocate') out.push({ path: e.relocation ?? 'relocate', e, id: e.polities[0], cap: e.province!, realm: realmAt(e.polities[0], e.year) });
+  }
+  return out;
+}
+
+describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24）', () => {
+  const SEEDS = ['isekai', 'alpha', 'bravo'];
+  it.each(SEEDS)('%s: どの経路でも、選定時に領内に水源の根拠のある州があるのに乾燥・水源なしの州を首都にしない', (seed) => {
+    const h = hist(seed);
+    const st = staticSuitability(h.world, h.map);
+    const aw = (i: number) => st[i].arid && !st[i].water.any;
+    const ch = capitalChoices(h);
+    expect(ch.length).toBeGreaterThan(100);
+    const bad = ch.filter((c) => aw(c.cap) && c.realm.some((i) => st[i].water.any));
+    expect(bad.map((c) => `${c.path} ${c.e.year} ${h.polities[c.id].name}`)).toEqual([]);
+    // 分立の拠点の点数に倍率を掛けた: 経路の中で乾燥・水源なしの拠点は、領内のすべてが乾燥・水源なしか、乾燥でない州が拠点の候補の外の場合だけ（下の検査）
+    expect(ch.some((c) => c.path === 'civilwarSeat')).toBe(true);
+  });
+
+  it('分立の拠点が乾燥・水源なしで、領内に乾燥・水源なしでない州がある残りの事例は、首都の詳細に計算値（ほかの州の数と最適合地）と規則（候補でない州も入る）が出る', () => {
+    let rest = 0;
+    for (const seed of SEEDS) {
+      const h = hist(seed);
+      const st = staticSuitability(h.world, h.map);
+      const aw = (i: number) => st[i].arid && !st[i].water.any;
+      for (const c of capitalChoices(h)) {
+        if (!(c.path === 'civilwarSeat' || c.path === 'collapseSeat') || !aw(c.cap) || !c.realm.some((i) => !aw(i))) continue;
+        rest++;
+        // 中央崩壊の拠点の候補は残る州すべて（倍率で負けた）。内戦は候補が首都から遠い有力な州に限られる（候補の条件は変えていない）
+        const s = snapshotAt(h, c.e.year);
+        if (s.capital[c.id] !== c.cap) continue; // 同じターンにまた首都が動いた
+        const info = capitalInfo(h, c.id, c.e.year)!;
+        const alt = info.facts.find((f) => f.text.startsWith('領内のほかの州のうち'));
+        expect(alt?.nature, `${seed} ${c.e.year} ${h.polities[c.id].name}`).toBe('computed');
+        expect(alt!.text).toMatch(/乾燥気候で水源の根拠がない州でない州 [1-9]\d* 州/);
+        expect(info.rule.map((r) => r.text).join(' ')).toContain('候補でない州');
+        // 据え置きの理由は遷都の天秤の行で辿る
+        expect(info.facts.some((f) => f.text.startsWith('遷都の天秤'))).toBe(true);
+      }
+    }
+    // 版 24 の 3 シードで alpha 2240 年 ギョロア（内戦の拠点。領内の乾燥でない州は首都に近く、内戦の拠点の候補の外）の 1 件。増えれば落ちる歯止め（仮置き）
+    expect(rest).toBeLessThanOrEqual(1);
+  });
+
+  it('表示年 1000/2000/3000 の乾燥・水源なしの首都は、領内のほかの選択肢の有無を計算値で示す（alpha・bravo では領内すべてが乾燥・水源なしの国だけ）', () => {
+    let n = 0;
+    for (const seed of ['alpha', 'bravo']) {
+      const h = hist(seed);
+      const st = staticSuitability(h.world, h.map);
+      for (const year of [1000, 2000, 3000]) {
+        const s = snapshotAt(h, year);
+        for (let id = 0; id < s.capital.length; id++) {
+          const cap = s.capital[id];
+          if (cap < 0 || !(st[cap].arid && !st[cap].water.any)) continue;
+          n++;
+          const info = capitalInfo(h, id, year)!;
+          const f = info.facts.find((x) => x.text.startsWith('領内') && x.text.includes('乾燥気候で水源の根拠がない'));
+          expect(f?.nature, `${seed} ${year} ${h.polities[id].name}`).toBe('computed');
+          expect(f!.text).toContain('すべてが乾燥気候で水源の根拠がない州');
+        }
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
+  it('決定論: 同じ世界・同じ歴史用シードで同じ分立の拠点と首都の列', () => {
+    const w = generateWorld({ seed: 'alpha' });
+    const a = simulateHistory(w, { historySeed: 'p10-repeat' });
+    const b = simulateHistory(w, { historySeed: 'p10-repeat' });
+    const seats = (x: History) => x.events.filter((e) => e.kind === 'civilwar' || e.kind === 'collapse').map((e) => `${e.year}:${(e.split?.parties ?? []).map((p) => x.polities[p].originProvince).join('/')}`).join(',');
+    expect(seats(a)).toBe(seats(b));
+    expect(seats(a).length).toBeGreaterThan(0);
+    expect(a.snapshots.map((s) => Array.from(s.capital).join(',')).join('|')).toBe(b.snapshots.map((s) => Array.from(s.capital).join(',')).join('|'));
+  });
+});
+
+describe('都市表示（首都でない適合地。表示だけ）', () => {
+  it('候補は所有国のある首都でない州で、静的な適合度が閾値以上、1 国あたり上限まで。名前は地誌の都市名', () => {
+    const h = hist('isekai');
+    const gz = buildGazetteer(h);
+    const t = cityThreshold(h);
+    for (const year of [1000, 2000, 3000]) {
+      const s = snapshotAt(h, year);
+      const caps = new Set(Array.from(s.capital).filter((c) => c >= 0));
+      const list = cityLabels(h, year);
+      expect(list.length).toBeGreaterThan(0);
+      const per = new Map<number, number>();
+      for (const c of list) {
+        expect(s.owner[c.province]).toBe(c.polity);
+        expect(c.polity).toBeGreaterThanOrEqual(0);
+        expect(caps.has(c.province)).toBe(false);
+        expect(c.score).toBeGreaterThanOrEqual(t);
+        expect(c.score).toBeCloseTo(staticCityScore(h, c.province), 12);
+        expect(c.name).toBe(cityOf(gz, c.province)!.name);
+        per.set(c.polity, (per.get(c.polity) ?? 0) + 1);
+      }
+      for (const v of per.values()) expect(v).toBeLessThanOrEqual(CITY_LABEL.perPolity);
+      // 置く順は静的な適合度の高い順（同点は州の番号）
+      for (let k = 1; k < list.length; k++) expect(list[k - 1].score > list[k].score || (list[k - 1].score === list[k].score && list[k - 1].province < list[k].province)).toBe(true);
+    }
+  });
+
+  it('乾燥気候で水源の根拠がない州は静的な適合度に倍率が掛かり、歴史の結果を変えない（同じ歴史から同じ一覧・首都の列は不変）', () => {
+    const h = hist('isekai');
+    const st = staticSuitability(h.world, h.map);
+    const dry = h.map.provinces.findIndex((_, i) => st[i].arid && !st[i].water.any);
+    if (dry >= 0) expect(staticCityScore(h, dry)).toBeLessThanOrEqual(ARID_NO_WATER + 1e-12);
+    const before = h.snapshots.map((s) => Array.from(s.capital).join(',')).join('|');
+    const a = JSON.stringify(cityLabels(h, 2000));
+    expect(JSON.stringify(cityLabels(h, 2000))).toBe(a);
+    expect(h.snapshots.map((s) => Array.from(s.capital).join(',')).join('|')).toBe(before);
+  });
+
+  it('拡大の段: 全体図・国以外の表示では書かず、首都名（主要国・中規模の国）より一段後に出る。選んでいる国は早めに出る', () => {
+    expect(cityLabelShown({ mode: 'nation', zoom: 1, scale: 5 })).toBe(false);
+    expect(cityLabelShown({ mode: 'culture', zoom: 3, scale: 5 })).toBe(false);
+    expect(cityLabelShown({ mode: 'nation', zoom: 2, scale: CITY_LABEL.scale - 0.01 })).toBe(false);
+    expect(cityLabelShown({ mode: 'nation', zoom: 2, scale: CITY_LABEL.scale })).toBe(true);
+    expect(cityLabelShown({ mode: 'nation', zoom: 2, scale: CITY_LABEL.selected, selected: true })).toBe(true);
+    expect(CITY_LABEL.scale).toBeGreaterThan(CAPITAL_LABEL_SCALE.normal);
+    expect(CITY_LABEL.selected).toBeGreaterThan(CAPITAL_LABEL_SCALE.selected);
+    // 都市名が出る段では首都名も出ている（首都名 ＞ 都市名）
+    expect(capitalLabelShown({ mode: 'nation', zoom: 2, scale: CITY_LABEL.scale, tier: 'middle' })).toBe(true);
+  });
+});
+
+describe('C08 の実画面確認の材料: echo 1000 年 コミルペコ商業共和国', () => {
+  it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
+    const h = hist('echo');
+    const year = 1000;
+    const id = h.polities.findIndex((p) => p.name === 'コミルペコ' && p.kind === 'merchant');
+    expect(id).toBeGreaterThanOrEqual(0);
+    const s = snapshotAt(h, year);
+    const mine: number[] = [];
+    for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === id) mine.push(i);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(mine.some((i) => merchantWaterProvince(h, i))).toBe(false);
+    // 国の小窓は「その年に国がある」（politiesAt）ときに merchantFoundingNote を出す（NationPopup.tsx）
+    expect(politiesAt(h, year).some((x) => x.id === id)).toBe(true);
+    const note = merchantFoundingNote(h, id, year)!;
+    expect(note).not.toBeNull();
+    expect(note.some((c) => c.text.includes('成立時の根拠'))).toBe(true);
+    expect(note.some((c) => c.text.includes('起源の州の行方'))).toBe(true);
+    // 特化部門の説明（国の特色の小窓 TraitsSection が industry.chain を出す）
+    const tr = nationTraits(h, id, year)!;
+    for (const c of note) expect(tr.industry.chain).toContain(c.text);
+    // 首都の詳細も出る（首都州の特定に使う）
+    expect(capitalInfo(h, id, year)!.province).toBe(s.capital[id]);
+  });
+});

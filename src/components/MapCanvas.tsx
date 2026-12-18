@@ -36,7 +36,7 @@ import { drawnEdges, saltFlows } from '../engine/goodsFlow';
 import { distributionCanvas, politicalCanvas, polityLabels, polityOutlineCanvas, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
 import { cityNameOf, polityTitleOf } from './names';
 import { visiblePolities } from '../engine/mapStatus';
-import { capitalLabelShown, placeCapitalLabel, polityTiers } from '../engine/mapStatus';
+import { capitalLabelShown, cityLabelShown, cityLabels, placeCapitalLabel, polityTiers } from '../engine/mapStatus';
 import { provinceName } from '../engine/capitals';
 import { ControlBar } from './Timeline';
 import { NationPopup } from './NationPopup';
@@ -753,6 +753,46 @@ export function MapCanvas() {
           spacedText(ctx, name, at.x + cw / 2, at.y, spacing);
         }
       });
+      // 都市（首都でない適合地。次の作業 10 周目）: 首都名よりさらに拡大したときだけ、小さな点と細い字で。
+      // 国名 ＞ 首都名 ＞ 都市名の順に置き、重なるなら都市名（と点）を省く。基準は CITY_LABEL（mapStatus.ts、仮置き）
+      if (mode === 'nation' && cityLabelShown({ mode, zoom: cam.zoom, scale: k, selected: polityRef.current !== null })) {
+        const cr = Math.max(1.4, rr * 0.55);
+        const size = Math.min(11.5, 8 + 1 * k);
+        ctx.font = `400 ${size.toFixed(1)}px ${FONT_OLDBOOK}`;
+        const spacing = size * 0.04;
+        // 首都の丸印にも重ねない（首都の印は placed に積んでいないので、ここで足す）
+        const capBoxes: [number, number, number, number][] = [];
+        snap.capital.forEach((cap) => {
+          if (cap < 0) return;
+          const [px, py] = provincePixel(hist, cap);
+          for (const x0 of tiles) { const sx = x0 + px * k, sy = top + py * k; capBoxes.push([sx - rr, sy - rr, sx + rr, sy + rr]); }
+        });
+        placed.push(...capBoxes);
+        for (const c of cityLabels(hist, yr)) {
+          if (visible && !visible.has(c.polity)) continue;
+          const sel = polityRef.current === c.polity;
+          if (!cityLabelShown({ mode, zoom: cam.zoom, scale: k, selected: sel })) continue;
+          const [px, py] = provincePixel(hist, c.province);
+          const name = cityNameOf(c.province, c.name);
+          const cw = spacedWidth(ctx, name, spacing);
+          for (const x0 of tiles) {
+            const sx = x0 + px * k;
+            const sy = top + py * k;
+            if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+            const dot: [number, number, number, number] = [sx - cr, sy - cr, sx + cr, sy + cr];
+            if (placed.some((b) => b[0] < dot[2] && dot[0] < b[2] && b[1] < dot[3] && dot[1] < b[3])) continue;
+            const at = placeCapitalLabel(sx, sy, cr, cw, size, [...placed, dot]);
+            if (!at) continue;
+            placed.push(dot, at.box);
+            ctx.fillStyle = sel ? '#8a1c12' : 'rgba(52,34,20,0.85)';
+            ctx.beginPath();
+            ctx.arc(sx, sy, cr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = sel ? '#8a1c12' : INK_MINOR;
+            spacedText(ctx, name, at.x + cw / 2, at.y, spacing);
+          }
+        }
+      }
       ctx.textAlign = 'start';
       ctx.textBaseline = 'alphabetic';
     }

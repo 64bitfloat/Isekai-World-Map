@@ -16,7 +16,7 @@ import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
-import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
+import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 
@@ -920,8 +920,13 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   独立の核（独立と政体の判定の対象の州）の選び方は版 22 と同じ。独立の出来事に首都（capital）と首都・核の適合度の計算値、連鎖に首都の段を足した。
  *   歴史に版の番号（History.engineVersion）を持たせた。乱数は新たに引かない（乱数の引き方の版は 3 のまま）が、首都が変わるので統治の距離などを通じて
  *   歴史の結果が変わる（地形モデル 1・2 の世界でも変わる）
+ * 24（次の作業 10 周目）: 内戦・中央崩壊で分立する地方政権の拠点（= 新しい国の首都・起源の州・政体の判定の対象）の選び方で、
+ *   乾燥気候で水源の根拠がない州の点数に、首都の適合度と同じ倍率 ARID_NO_WATER を掛けるようにした（内戦の最初の拠点 = 人口 × 首都からの距離、
+ *   2 つ目以降の拠点 = 既存の拠点からの距離 × √人口。分立の候補の条件・拠点の数・州の割り振り（最も近い拠点）は版 23 と同じ）。
+ *   監査 C38 の切り分けで、選定時に領内に乾燥・水源なしでない州があるのに乾燥・水源なしの州が首都になった経路が分立の拠点だけだったため。
+ *   乱数は新たに引かない（乱数の引き方の版は 3 のまま）が、拠点が変わると州の割り振り・首都を通じて歴史の結果が変わる（地形モデル 1・2 の世界でも変わる）
  */
-export const HISTORY_ENGINE_VERSION = 23;
+export const HISTORY_ENGINE_VERSION = 24;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1730,7 +1735,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     momentum[id] = 0;
     return { nids, moves };
   };
-  /** 地域の拠点を選ぶ: 最初は first、次からは既存の拠点から最も遠い（距離 × 人口の重み）州 */
+  /**
+   * 分立の拠点の点数の倍率（版 24）: 拠点は新しい国の首都（起源の州）になるので、乾燥気候で水源の根拠がない州は
+   * 首都の適合度と同じ倍率 ARID_NO_WATER を掛ける（citySuitability.ts。仮置き）。それ以外は 1
+   */
+  const seatFactor = (i: number) => (aridWithoutWater(world, map, i) ? ARID_NO_WATER : 1);
+  /** 地域の拠点を選ぶ: 最初は first、次からは既存の拠点から最も遠い（距離 × 人口の重み × 乾燥・水源なしの倍率）州 */
   const pickSeats = (cands: number[], first: number, m: number) => {
     const seats = [first];
     while (seats.length < m) {
@@ -1738,7 +1748,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       for (const i of cands) {
         if (seats.includes(i)) continue;
         const d = Math.min(...seats.map((sx) => kmBetween(i, sx)));
-        const sc = d * Math.sqrt(Math.max(1, pop[i]));
+        const sc = d * Math.sqrt(Math.max(1, pop[i])) * seatFactor(i);
         if (sc > bestS) { bestS = sc; best = i; }
       }
       if (best < 0) break;
@@ -2531,7 +2541,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       diag.crisisLarge++;
       const conq = conqShareOf(id, year);
       const pCivil = civilWarP(over, conq, momentum[id], heir);
-      const seat = rivals.reduce((m, i) => (pop[i] * (dist.get(i) ?? rp) > pop[m] * (dist.get(m) ?? rp) ? i : m), rivals[0]);
+      // 版 24: 拠点は分立した国の首都になるので、乾燥気候で水源の根拠がない州は首都の適合度と同じ倍率（ARID_NO_WATER）で不利にする
+      const seatScore = (i: number) => pop[i] * (dist.get(i) ?? rp) * seatFactor(i);
+      const seat = rivals.reduce((m, i) => (seatScore(i) > seatScore(m) ? i : m), rivals[0]);
       const rollCivil = trng.next();
       const civFactor = FACTOR_BY_ID.W08;
       // 対象: 内戦の前の国（旧支配国）。分立した国・州は記録のときに別の計算値で持つ

@@ -139,7 +139,9 @@ describe('歴史の首都の選び方', () => {
     // 該当の件数は監査の写しで alpha 2・bravo 1・charlie 1（docs/fix-report.md 次の作業 8 周目）。0 件になってもよい
     // 次の作業 9 周目: 版 23 の alpha は全州乾燥・水源なしの国 3（1000/2000/3000 年の延べ）＋若い分立の拠点 1。上限は従来の区分（全州乾燥）に掛け、分立の拠点は別に 1 件まで
     expect(dry - youngSplit).toBeLessThanOrEqual(3);
-    expect(youngSplit).toBeLessThanOrEqual(1);
+    // 次の作業 10 周目（版 24）: 分立の拠点の点数に乾燥・水源なしの倍率を掛けたので、若い分立の拠点の型（版 23 の alpha アル）は 0 件。
+    // 経路別の検査は nextP10.test.ts
+    expect(youngSplit).toBe(0);
   });
 
   it('決定論: 同じ世界から同じ首都の列・遷都の記録になる（保存・再開の再生と同じ）', () => {

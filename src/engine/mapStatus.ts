@@ -1,6 +1,8 @@
 // 地図の見せ方のための分類（第 3 ラウンド §6・§7）。どちらも履歴のスナップショットから計算するだけで、歴史の計算には影響しない。
 import { HISTORY_STEP, STATE_POP, politiesAt, snapshotAt, type History } from './history';
 import { getGrid } from './sphere';
+import { ARID_NO_WATER, STATIC_PARTS, SUIT_WEIGHTS, staticSuitability } from './citySuitability';
+import { buildGazetteer } from './gazetteer';
 
 // ------------------------------------------------------------------ §6 空白地帯の内訳
 /**
@@ -159,4 +161,70 @@ export function placeCapitalLabel(sx: number, sy: number, r: number, width: numb
     if (!placed.some((b) => overlaps(b, box))) return { x, y: sy, box };
   }
   return null;
+}
+
+// ------------------------------------------------------------------ 都市名の拡大時表示（次の作業 10 周目）
+/**
+ * 首都でない適合地（都市）の名前を地図に書く基準（すべて仮置き）。表示だけで、歴史の計算には使わない（エンジンの版は変えない）。
+ * - 静的な適合度（citySuitability.ts の静的な要素の基本の重みの和 × 乾燥・水源なしの倍率。政体・人口・交易に依らない）が、
+ *   陸の州全体の分位点 q 以上の州を候補にする
+ * - 所有国がある州だけ。どの国の首都でもない州だけ（首都は首都名で書く）
+ * - 1 国あたり上位 perPolity 州まで（静的な適合度の高い順、同点は州の番号の小さい方）
+ * - 地図の縮尺 k ≥ scale のときだけ書く（首都名の主要国・中規模の国の段 1.8 より一段後。選んでいる国の都市は selected から）
+ * - 名前は地誌（gazetteer）の都市名（首都名と同じ命名: 最初に住んだ民族の言葉の基層地名）。都市名のない州は書かない（乱数は引かない）
+ * - 優先順位は国名 ＞ 首都名 ＞ 都市名。首都名の後に置き、既に置いた文字と重なるなら省く（placeCapitalLabel と同じ置き方）
+ */
+export const CITY_LABEL = { q: 0.75, perPolity: 3, scale: 2.4, selected: 1.8 } as const;
+
+/** 州の静的な適合度（政体の重みなし。0〜1） */
+export function staticCityScore(h: Pick<History, 'world' | 'map'>, i: number): number {
+  const st = staticSuitability(h.world, h.map)[i];
+  let sum = 0;
+  for (const k of STATIC_PARTS) sum += SUIT_WEIGHTS[k] * st.parts[k as keyof typeof st.parts];
+  return sum * (st.arid && !st.water.any ? ARID_NO_WATER : 1);
+}
+
+const cityThresholdCache = new WeakMap<object, number>();
+/** 都市の候補の閾値（陸の州全体の静的な適合度の分位点 CITY_LABEL.q。地図ごとに一度） */
+export function cityThreshold(h: Pick<History, 'world' | 'map'>): number {
+  const hit = cityThresholdCache.get(h.map);
+  if (hit !== undefined) return hit;
+  const v = h.map.provinces.map((_, i) => staticCityScore(h, i)).sort((a, b) => a - b);
+  const t = v.length ? v[Math.min(v.length - 1, Math.max(0, Math.floor(CITY_LABEL.q * (v.length - 1))))] : Infinity;
+  cityThresholdCache.set(h.map, t);
+  return t;
+}
+
+export interface CityLabel { province: number; polity: number; score: number; name: string }
+
+/** year の時点で地図に書く都市（首都でない適合地）の一覧。並びは静的な適合度の高い順（置く順 = 優先順） */
+export function cityLabels(h: History, year: number): CityLabel[] {
+  const s = snapshotAt(h, year);
+  const gz = buildGazetteer(h);
+  const names = new Map<number, string>();
+  for (const f of gz.features) if (f.kind === 'city' && f.province !== undefined && !names.has(f.province)) names.set(f.province, f.name);
+  const capitals = new Set<number>();
+  for (const c of s.capital) if (c >= 0) capitals.add(c);
+  const t = cityThreshold(h);
+  const byPolity = new Map<number, CityLabel[]>();
+  for (let i = 0; i < s.owner.length; i++) {
+    const o = s.owner[i];
+    if (o < 0 || capitals.has(i)) continue;
+    const name = names.get(i);
+    if (!name) continue;
+    const score = staticCityScore(h, i);
+    if (score < t) continue;
+    const list = byPolity.get(o) ?? [];
+    list.push({ province: i, polity: o, score, name });
+    byPolity.set(o, list);
+  }
+  const out: CityLabel[] = [];
+  for (const list of byPolity.values()) out.push(...list.sort((a, b) => b.score - a.score || a.province - b.province).slice(0, CITY_LABEL.perPolity));
+  return out.sort((a, b) => b.score - a.score || a.province - b.province);
+}
+
+/** 都市名を書くか（政治地図の「国」表示のときだけ。全体図では書かない） */
+export function cityLabelShown(o: { mode: string; zoom: number; scale: number; selected?: boolean }): boolean {
+  if (o.mode !== 'nation' || o.zoom <= 1) return false;
+  return o.scale >= (o.selected ? CITY_LABEL.selected : CITY_LABEL.scale);
 }

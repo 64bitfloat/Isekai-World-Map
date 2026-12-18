@@ -2,6 +2,7 @@
 //
 // 歴史エンジンの首都の決め方（モデルの規則。次の作業 8 周目 = 版 22 から首都の適合度 citySuitability.ts を使う）:
 //  - 建国・分立のとき、国が成立した州（国家形成の人口に最初に達した州・地方政権の拠点）を首都にする。
+//    分立の拠点の点数（人口と距離）には、版 24 から乾燥気候で水源の根拠がない州に ARID_NO_WATER を掛ける（版 23 以前は掛けない）
 //  - 独立（版 23 以降）: 独立が成立し領土と新国の政体が決まった後に、独立した州の全体を新国の政体の重みで評価し、首都の適合度の最も高い州を首都にする。
 //    独立の核（独立と政体の判定の対象）は、独立の候補の州のうち人口が最大の州の半分以上の州から、分離元の政体の重みで適合度の最も高い州（核と首都は違いうる）。
 //    版 22 は核 = 首都、版 21 以前は核 = 首都 = 候補の州で人口の最も多い州
@@ -107,14 +108,15 @@ const km = (h: History, a: number, b: number) => {
 /**
  * 表示している歴史の首都の選び方の版（次の作業 9 周目、Codex P2）。歴史は保存から再生すると今のエンジンで計算し直すが、
  * 歴史の記録そのもの（書き出し・古い計算結果）を表示する場合に、実際の計算と違う規則を現行として断定しないために使う:
- *  - v23: 版 23 以降（歴史に engineVersion がある）。独立の首都は独立後の領内の最適合地（新国の政体の重み）
+ *  - v24: 版 24 以降（次の作業 10 周目）。分立の拠点（= 分立した国の首都）の点数に、乾燥気候で水源の根拠がない州は ARID_NO_WATER を掛ける
+ *  - v23: 版 23（歴史に engineVersion = 23）。独立の首都は独立後の領内の最適合地（新国の政体の重み）。分立の拠点は人口と距離だけで選ぶ
  *  - v22: 版 22（engineVersion がなく、適合度で選んだ遷都の記録がある）。独立の核 = 首都（人口の核の近傍から分離元の政体の重み）、任意遷都あり
  *  - v21: 版 21 以前（engineVersion がなく、人口で選んだ遷都の記録がある）。首都陥落時は人口最大州、任意遷都なし、独立の核は人口最大州
  *  - unknown: engineVersion も遷都の記録もなく、版 22 と版 21 以前を区別できない
  */
-export type CapitalRuleEra = 'v23' | 'v22' | 'v21' | 'unknown';
+export type CapitalRuleEra = 'v24' | 'v23' | 'v22' | 'v21' | 'unknown';
 export function capitalRuleEra(h: History): CapitalRuleEra {
-  if (h.engineVersion !== undefined) return h.engineVersion >= 23 ? 'v23' : h.engineVersion === 22 ? 'v22' : 'v21';
+  if (h.engineVersion !== undefined) return h.engineVersion >= 24 ? 'v24' : h.engineVersion === 23 ? 'v23' : h.engineVersion === 22 ? 'v22' : 'v21';
   const rel = h.events.filter((e) => e.kind === 'relocate');
   if (rel.some((e) => e.relocation === 'chosen' || (e.facts ?? []).some((f) => f.label.startsWith('遷都先の州の首都適合度')))) return 'v22';
   if (rel.some((e) => (e.facts ?? []).some((f) => f.label.startsWith('遷都先の州の人口（')))) return 'v21';
@@ -122,7 +124,8 @@ export function capitalRuleEra(h: History): CapitalRuleEra {
 }
 /** 版の注記（規則の文の頭に付ける） */
 const ERA_TAG: Record<CapitalRuleEra, string> = {
-  v23: '',
+  v24: '',
+  v23: '（この歴史は版 23 の計算）',
   v22: '（この歴史は版 22 の計算）',
   v21: '（この歴史は版 21 以前の計算）',
   unknown: '（この歴史の記録には計算の版がなく、版 22 か版 21 以前かを記録から区別できない）',
@@ -353,12 +356,15 @@ function reuseClaims(h: History, x: number, fell: number, cap: number, r: Ruin['
 export function capitalRule(era: CapitalRuleEra, how: 'found' | 'secession' | 'split'): Claim[] {
   const tag = ERA_TAG[era];
   const found = '国は国家形成の人口に最初に達した州を首都にする（成立時の領土はその 1 州なので、領内の最適合地と同じ）';
-  const sec: Record<'v23' | 'v22' | 'v21', string> = {
-    v23: `独立した国の首都は、独立が成立し領土（移った州）と新国の政体が決まった後に、独立した州の全体を新国の政体の重みで評価し、首都の適合度の最も高い州に置く（独立の核 = 独立と政体の判定の対象の州は、候補の州のうち人口が最大の州の ${NUCLEUS_POP} 倍以上の州から分離元の政体の重みで適合度の最も高い州。核と首都は違う州になりうる）`,
+  const secV23 =  `独立した国の首都は、独立が成立し領土（移った州）と新国の政体が決まった後に、独立した州の全体を新国の政体の重みで評価し、首都の適合度の最も高い州に置く（独立の核 = 独立と政体の判定の対象の州は、候補の州のうち人口が最大の州の ${NUCLEUS_POP} 倍以上の州から分離元の政体の重みで適合度の最も高い州。核と首都は違う州になりうる）`;
+  const sec: Record<'v24' | 'v23' | 'v22' | 'v21', string> = {
+    v24: secV23,
+    v23: secV23,
     v22: `独立の核（首都）は、独立の候補の州のうち人口が最大の州の ${NUCLEUS_POP} 倍以上の州から、分離元の政体の重みで首都の適合度の最も高い州を選ぶ（独立後の領内全体・新国の政体の重みでは評価し直さない）`,
     v21: '独立の核（首都）は、独立の候補の州のうち人口の最も多い州を選ぶ（首都の適合度は使わない）',
   };
-  const split: Record<'v22' | 'v21', string> = {
+  const split: Record<'v24' | 'v22' | 'v21', string> = {
+    v24: `分立した地方政権は拠点の州を首都にする（元の首都・中央崩壊では残る州で適合度の最も高い州。ほかの拠点は、内戦の最初の拠点 = 首都から遠い有力な州のうち人口 × 首都からの距離、2 つ目以降 = 既存の拠点からの距離 × √人口の最も大きい州で、乾燥気候で水源の根拠がない州はこの点数に × ${ARID_NO_WATER}（首都の適合度と同じ倍率・仮置き）。拠点の候補は内戦では首都から統治の到達範囲の半分より遠く人口が国家形成の半分以上の州、中央崩壊では残る州。候補でない州も最も近い拠点の国に入るので、領内に拠点より首都に向く州がありうる）`,
     v22: '分立した地方政権は拠点の州（元の首都・中央崩壊では残る州で適合度の最も高い州・ほかは人口と距離で選んだ州）を首都にする',
     v21: '分立した地方政権は拠点の州（元の首都・中央崩壊では残る州で人口の最も多い州・ほかは人口と距離で選んだ州）を首都にする',
   };
@@ -366,8 +372,8 @@ export function capitalRule(era: CapitalRuleEra, how: 'found' | 'secession' | 's
     v22: `その後は ${RELOCATE_EVERY} 年ごとに遷都の天秤（国内で最も値の高い州の「適合度 × 保有年数の割引 − 遷都の費用」が、今の首都の「適合度 × ${1 + STAY_BONUS}」を上回り、今の首都を ${STAY_MIN_YEARS} 年以上保っていれば遷都）で首都を移し、首都を奪われれば残る州で適合度の最も高い州へ移す`,
     v21: 'その後に自ら遷都することはなく（任意の遷都なし）、首都を奪われれば残る州で人口の最も多い州へ移す',
   };
-  const howText = (e: 'v23' | 'v22' | 'v21') => (how === 'found' ? found : how === 'secession' ? sec[e] : split[e === 'v21' ? 'v21' : 'v22']);
-  const afterOf = (e: 'v23' | 'v22' | 'v21') => after[e === 'v21' ? 'v21' : 'v22'];
+  const howText = (e: 'v24' | 'v23' | 'v22' | 'v21') => (how === 'found' ? found : how === 'secession' ? sec[e] : split[e === 'v21' ? 'v21' : e === 'v24' ? 'v24' : 'v22']);
+  const afterOf = (e: 'v24' | 'v23' | 'v22' | 'v21') => after[e === 'v21' ? 'v21' : 'v22'];
   const main = era === 'unknown'
     ? `モデルの規則（実際の選び方）${tag}: 版 22 なら「${howText('v22')}。${afterOf('v22')}」、版 21 以前なら「${howText('v21')}。${afterOf('v21')}」`
     : `モデルの規則（実際の選び方）${tag}: ${howText(era)}。${afterOf(era)}`;
@@ -453,6 +459,18 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
     const ws = [st.water.irrigable ? '灌漑できるセル' : '', st.water.lake ? '湖岸' : '', st.water.mouth ? '大河の河口' : '', st.water.bigRiver ? '大河級の流量' : ''].filter(Boolean);
     const k = h.world.climate.koppen[p.center] === 3 ? '砂漠気候 BW' : 'ステップ気候 BS';
     facts.push(claim('computed', 'earth', `州都は乾燥気候（${k}）。水源の根拠: ${ws.length ? ws.join('・') : `なし（海岸だけは数えない。適合度 × ${ARID_NO_WATER}）`}`, ref('water')));
+    // 次の作業 10 周目: 水源の根拠のない乾燥気候の首都は、領内にほかの選択肢（水源の根拠のある州・乾燥・水源なしでない州）があるかを計算値で示す。
+    // 据え置きの理由は下の遷都の天秤の行（据え置きの値・候補の値・首都の年数）で辿る
+    if (!st.water.any) {
+      const stAll = staticSuitability(h.world, h.map);
+      const others = scores.filter((x) => x.province !== cap).sort((a, b) => b.total - a.total || a.province - b.province);
+      const wet = others.filter((x) => stAll[x.province].water.any);
+      const ok = others.filter((x) => !(stAll[x.province].arid && !stAll[x.province].water.any));
+      const best = (xs: SuitScore[]) => (xs.length ? `。最も適合度の高い${provinceName(h, xs[0].province).name}（州 #${xs[0].province}、${xs[0].total.toFixed(3)}）` : '');
+      facts.push(claim('computed', 'earth', ok.length === 0
+        ? `領内 ${n} 州のすべてが乾燥気候で水源の根拠がない州なので、領内のどこに首都を置いても水源の根拠はない（この年の記録の領土）`
+        : `領内のほかの州のうち、水源の根拠のある州 ${wet.length} 州${best(wet)}、乾燥気候で水源の根拠がない州でない州 ${ok.length} 州${best(ok)}（この年の記録の領土。首都がここにとどまる理由は遷都の天秤の行と規則の文）`, ref('waterAlt')));
+    }
   }
   if (balance?.candidate) {
     const c = balance.candidate;
