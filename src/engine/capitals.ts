@@ -17,6 +17,7 @@ import { HISTORY_STEP, foundingCapital, snapshotAt, tradeAt, type History } from
 import { buildGazetteer, cityOf } from './gazetteer';
 import { claim, type Claim } from './claims';
 import { getGrid } from './sphere';
+import { aridWater } from './water';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, SUIT_PART_NAME, realmSuitability, relocationBalance, staticSuitability, topParts, type RelocationBalance, type SuitScore } from './citySuitability';
 
 export interface CapitalMove {
@@ -467,6 +468,13 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
       const wet = others.filter((x) => stAll[x.province].water.any);
       const ok = others.filter((x) => !(stAll[x.province].arid && !stAll[x.province].water.any));
       const best = (xs: SuitScore[]) => (xs.length ? `。最も適合度の高い${provinceName(h, xs[0].province).name}（州 #${xs[0].province}、${xs[0].total.toFixed(3)}）` : '');
+      // 次の作業 11 周目: 水源の根拠のない乾燥気候の州は、水で人口収容力の上限が決まる（ecology.ts）。首都の人口が小さい理由を計算値で示す
+      const aw = aridWater(h.world, p);
+      if (aw.limited) {
+        const man = (v: number) => `${(v / 1e4).toFixed(1)} 万人`;
+        const kinds = [aw.cells.wadi ? `ワジ・小河川 ${aw.cells.wadi}` : '', aw.cells.oasis ? `地下水のオアシス ${aw.cells.oasis}` : '', aw.cells.dry ? `水源なし ${aw.cells.dry}` : ''].filter(Boolean).join('・');
+        facts.push(claim('computed', 'earth', `水の制約: この州の人口収容力は ${man(aw.capacity)}（乾燥地の水の上限がなければ ${man(aw.uncapped)}）。常時の水源のない乾燥気候の区画（${kinds}）は、水源なしの上限・ワジ・河道から浸み込む地下水（涵養 ${aw.recharge.toFixed(1)} m³/s）の分しか人を養えない（係数は仮置き）。人口は収容力 × 農法の水準に向かうので、首都の人口も水で抑えられる`, ref('waterLimit')));
+      }
       facts.push(claim('computed', 'earth', ok.length === 0
         ? `領内 ${n} 州のすべてが乾燥気候で水源の根拠がない州なので、領内のどこに首都を置いても水源の根拠はない（この年の記録の領土）`
         : `領内のほかの州のうち、水源の根拠のある州 ${wet.length} 州${best(wet)}、乾燥気候で水源の根拠がない州でない州 ${ok.length} 州${best(ok)}（この年の記録の領土。首都がここにとどまる理由は遷都の天秤の行と規則の文）`, ref('waterAlt')));

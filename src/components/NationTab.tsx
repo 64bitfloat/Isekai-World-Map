@@ -62,7 +62,7 @@ import { familyColor, familyName, languageName, languageOf, lineageOf, phonology
 import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, splitMeta } from './ui';
 import { polityNameOf, polityTitleOf } from './names';
 import { personsOf } from '../engine/persons';
-import { DRINKABLE_NOTE, nationWaterText } from '../engine/water';
+import { ARID_WATER_NOTE, DRINKABLE_NOTE, nationWaterText } from '../engine/water';
 import { modelSummary } from '../engine/languageModels';
 import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithNotes';
 
@@ -785,7 +785,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
     ['気風', traitLabelText(t.outlook.label), t.outlook.facts, t.outlook.chain],
     ['近隣との関係', traitLabelText(t.neighbors.label), t.neighbors.facts, t.neighbors.chain],
     // 水源: 飲める水のある州の割合とマナ水の湖・川（飲用の上限は仮置きで、小窓に注記する）
-    ['水源', { body: nationWaterText(t.geography.water), meta: [DRINKABLE_NOTE] }, t.geography.facts.filter((f) => f.label.startsWith('飲める水源') || f.label.startsWith('マナ水')), []],
+    ['水源', { body: nationWaterText(t.geography.water), meta: [DRINKABLE_NOTE, ...(t.geography.water.aridLimited ? [ARID_WATER_NOTE] : [])] }, t.geography.facts.filter((f) => f.label.startsWith('飲める水源') || f.label.startsWith('マナ水')), []],
   ];
   return (
     <div>

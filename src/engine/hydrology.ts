@@ -27,6 +27,13 @@ export const MAX_SYSTEMS_PER_CONTINENT = 15;
  * 本流・支流（HEADWATER_RATIO 以上）は削らない。版 1・2 は従来どおり（削らない）
  */
 export const RIVER_MAX_DRAWN_FRACTION = 0.05;
+/**
+ * 細い支流の下限（主要流路の閾値に対する比。地形モデル 3 だけ。次の作業 11 周目）。採用した水系の中で、
+ * 流量がこの比以上で HEADWATER_RATIO 未満の支流（灌漑できる川: ecology.ts IRRIGATION_RATIO と同じ値。テストで照合）も描く。
+ * 細い支流は、本流・支流の源流の延長を削った後（削り方は細い支流がない場合と同じ）の残りの枠に、流量の大きい順に入れる（placeMinorTributaries）。
+ * 本流・支流（HEADWATER_RATIO 以上）・その源流の延長と水系の採用の条件は変えない
+ */
+export const MINOR_TRIBUTARY_RATIO = 0.1;
 /** 陸塊のセル数あたりの水系上限（120 セルごとに 1 水系） */
 export const CELLS_PER_SYSTEM = 120;
 /** 湖とみなす最小湛水深 [m] と最小セル数 */
@@ -151,6 +158,16 @@ export function d8FlowDirections(grid: SphereGrid, elev: Float32Array, filled: F
 /** 実蒸発散を差し引いた流出高 [mm/yr]（Pike 式, 気温から可能蒸発散を推定） */
 export function potentialEvapotranspiration(temperature: number): number {
   return Math.max(60, 30 * temperature + 420);
+}
+
+/**
+ * 乾燥地の河道の伝達率（盆地の外の陸のセルを通る水のうち、下流へ渡る割合）。
+ * 失われる 1 − 伝達率 の分は川床から浸み込む水（河道の伝達損失）で、生態（ecology.ts）が帯水層の涵養として数える
+ */
+export function channelTransmission(precip: number, temperature: number): number {
+  const pet = potentialEvapotranspiration(temperature);
+  const deficit = Math.max(0, pet - precip);
+  return deficit > 0 ? 1 - 0.04 * (deficit / pet) : 1;
 }
 
 export function runoffMm(precip: number, temperature: number): number {
@@ -379,9 +396,7 @@ export function computeHydrology(world: World): HydrologyField {
 
   /** 乾燥地の河道の伝達損失（盆地の外の陸だけ） */
   function transmission(i: number): number {
-    const pet = potentialEvapotranspiration(climate.temperature[i]);
-    const deficit = Math.max(0, pet - climate.precipitation[i]);
-    return deficit > 0 ? 1 - 0.04 * (deficit / pet) : 1;
+    return channelTransmission(climate.precipitation[i], climate.temperature[i]);
   }
 
   // ---- 第 2 段: 実際の流れ。内陸湖・干上がった盆地では、水は越流点ではなく湖底・塩原に向かう。
@@ -468,6 +483,18 @@ export function computeHydrology(world: World): HydrologyField {
     const j = flowTo[i];
     if (j >= 0 && elev[j] >= 0) allUp[j].push(i);
   }
+  // 地形モデル 3: 細い支流（MINOR_TRIBUTARY_RATIO 以上）の網の上流一覧
+  const minorOn = (world.params.terrainVersion ?? 1) >= 3;
+  const minorMin = threshold * MINOR_TRIBUTARY_RATIO;
+  const isMinor = new Uint8Array(N);
+  const minorUp: number[][] = minorOn ? Array.from({ length: N }, () => []) : [];
+  if (minorOn) {
+    for (const i of order) if (flux[i] >= minorMin && world.ice[i] <= 50 && !terminalLake(i)) isMinor[i] = 1;
+    for (const i of order) {
+      const j = flowTo[i];
+      if (isMinor[i] && j >= 0 && isMinor[j]) minorUp[j].push(i);
+    }
+  }
   const sourceMin = threshold * SOURCE_RATIO;
   /** 水源 s から、流量最大の上流セルを sourceMin まで遡った列（上流 → s の直前） */
   const extendUpstream = (s: number, used: Set<number>): number[] => {
@@ -494,8 +521,10 @@ export function computeHydrology(world: World): HydrologyField {
     continent: number;
     terminal: RiverTerminal;
     basin: number;
-    /** 各 path の先頭にある細い源流の延長のセル数 */
+    /** 各 path の先頭にある細い源流の延長のセル数（細い支流は合流点を除く全体） */
     extLens: number[];
+    /** 各 path が細い支流（地形モデル 3）か */
+    minor: boolean[];
   }
   const candidates: Candidate[] = [];
   const distToMouth = new Int32Array(N).fill(-1);
@@ -555,6 +584,40 @@ export function computeHydrology(world: World): HydrologyField {
       paths.push(path);
       extLens.push(ext.length);
     }
+    const minor = paths.map(() => false);
+    if (minorOn) {
+      // 細い支流: 細い網の水源（上流に細い網のセルを持たない）から、描く流路に合流するまで。長い順
+      const mSources: number[] = [];
+      const mDist = new Map<number, number>([[mouth, 0]]);
+      const mq = [mouth];
+      for (let h = 0; h < mq.length; h++) {
+        const c = mq[h];
+        if (minorUp[c].length === 0) mSources.push(c);
+        for (const u of minorUp[c]) { mDist.set(u, mDist.get(c)! + 1); mq.push(u); }
+      }
+      mSources.sort((a, b) => mDist.get(b)! - mDist.get(a)! || a - b);
+      for (const s of mSources) {
+        if (used.has(s)) continue;
+        const path: number[] = [];
+        let c = s;
+        let ok = false;
+        for (let guard = 0; guard < 4000; guard++) {
+          path.push(c);
+          const nx = flowTo[c];
+          if (nx < 0) break;
+          if (used.has(nx)) { path.push(nx); ok = true; break; }
+          c = nx;
+        }
+        if (!ok || path.length - 1 < MIN_TRIBUTARY_LENGTH) continue;
+        for (let k = 0; k < path.length - 1; k++) used.add(path[k]);
+        const ext = extendUpstream(path[0], used);
+        for (const e of ext) used.add(e);
+        path.unshift(...ext);
+        paths.push(path);
+        extLens.push(ext.length);
+        minor.push(true);
+      }
+    }
     candidates.push({
       mouth,
       outlet: out >= 0 ? out : mouth,
@@ -565,6 +628,7 @@ export function computeHydrology(world: World): HydrologyField {
       terminal,
       basin: terminal === 'lake' ? basinOf[out] : terminal === 'sink' ? basinOf[mouth] : -1,
       extLens,
+      minor,
     });
   }
 
@@ -584,8 +648,9 @@ export function computeHydrology(world: World): HydrologyField {
     perContinent.set(c.continent, used + 1);
     chosen.push(c);
   }
-  // 地形モデル 3: 描画する川が陸地の RIVER_MAX_DRAWN_FRACTION を超えるなら、細い源流の延長を上流端から削る
-  if ((world.params.terrainVersion ?? 1) >= 3) trimSourceExtensions(chosen, flux, elev);
+  // 地形モデル 3: 描画する川が陸地の RIVER_MAX_DRAWN_FRACTION を超えるなら、細い源流の延長を上流端から削る。
+  // 細い支流はその後、残りの枠に流量の大きい順に入れる（本流・支流の源流の延長を細い支流のために削らない）
+  if ((world.params.terrainVersion ?? 1) >= 3) placeMinorTributaries(chosen, flux, elev);
   for (const c of chosen) {
     const sys: RiverSystem = {
       id: systems.length,
@@ -632,7 +697,7 @@ export function computeHydrology(world: World): HydrologyField {
  * 各 path の先頭（延長部分）から、その下限に届かない上流端のセルを落とす（延長の途中から切らないので川はつながったまま）。
  * 延長をすべて落としても上限を超えるなら、延長をすべて落とした状態で止める（本流・支流は削らない）
  */
-export function trimSourceExtensions(chosen: { paths: number[][]; extLens: number[] }[], flux: Float32Array, elev: Float32Array): void {
+export function trimSourceExtensions(chosen: { paths: number[][]; extLens: number[] }[], flux: Float32Array, elev: Float32Array): number {
   let land = 0;
   for (let i = 0; i < elev.length; i++) if (elev[i] >= 0) land++;
   const limit = RIVER_MAX_DRAWN_FRACTION * land;
@@ -650,11 +715,11 @@ export function trimSourceExtensions(chosen: { paths: number[][]; extLens: numbe
       });
     return cells.size;
   };
-  if (drawn(0) <= limit) return;
+  if (drawn(0) <= limit) return 0;
   const cuts: number[] = [];
   for (const c of chosen) c.paths.forEach((path, p) => { for (let k = 0; k < c.extLens[p]; k++) cuts.push(flux[path[k]]); });
   const uniq = [...new Set(cuts)].sort((a, b) => a - b);
-  if (!uniq.length) return;
+  if (!uniq.length) return 0;
   // 削る下限を二分探索（下限を上げるほど描画セルは減る）。どれでも超えるなら延長をすべて落とす
   let lo = 0, hi = uniq.length; // uniq[k] より大きい（k 番目まで削る）下限は uniq[k] の次の値
   const cutAt = (k: number) => (k >= uniq.length ? Infinity : uniq[k]);
@@ -672,6 +737,48 @@ export function trimSourceExtensions(chosen: { paths: number[][]; extLens: numbe
         c.extLens[p] -= k;
       }
     });
+  return cut;
+}
+
+/**
+ * 細い支流の配置（地形モデル 3。次の作業 11 周目）。細い支流（minor）を一度外して、本流・支流だけで trimSourceExtensions を行い
+ * （細い支流を足す前と同じ削り方・同じ下限）、その後、細い支流を合流点の手前の流量の大きい順に、描画する陸のセルが
+ * RIVER_MAX_DRAWN_FRACTION 以下に収まる限り足す。足す支流の源流の延長は同じ下限で削り、削った後に MIN_TRIBUTARY_LENGTH 未満のもの、
+ * 合流先のセルが描く流路（終点を除く）にないもの（合流先の細い支流が入らなかった）は描かない
+ */
+export function placeMinorTributaries(chosen: { paths: number[][]; extLens: number[]; minor?: boolean[] }[], flux: Float32Array, elev: Float32Array): void {
+  const pending: { c: number; path: number[]; ext: number }[] = [];
+  chosen.forEach((c, ci) => {
+    if (!c.minor) return;
+    const keep = c.paths.map((_, p) => !c.minor![p]);
+    c.paths.forEach((path, p) => { if (!keep[p]) pending.push({ c: ci, path, ext: c.extLens[p] }); });
+    c.paths = c.paths.filter((_, p) => keep[p]);
+    c.extLens = c.extLens.filter((_, p) => keep[p]);
+    c.minor = c.minor.filter((_, p) => keep[p]);
+  });
+  const cut = trimSourceExtensions(chosen, flux, elev);
+  let land = 0;
+  for (let i = 0; i < elev.length; i++) if (elev[i] >= 0) land++;
+  const limit = RIVER_MAX_DRAWN_FRACTION * land;
+  const drawn = new Set<number>();
+  const inner = new Set<number>();
+  for (const c of chosen) for (const path of c.paths) path.forEach((x, k) => { if (elev[x] >= 0) drawn.add(x); if (k < path.length - 1) inner.add(x); });
+  const peak = (path: number[]) => flux[path[path.length - 2]];
+  pending.sort((a, b) => peak(b.path) - peak(a.path) || b.path.length - a.path.length || a.path[0] - b.path[0]);
+  for (const m of pending) {
+    let k = 0;
+    while (k < m.ext && flux[m.path[k]] < cut) k++;
+    const path = m.path.slice(k);
+    if (path.length - 1 < MIN_TRIBUTARY_LENGTH || !inner.has(path[path.length - 1])) continue;
+    let add = 0;
+    for (let q = 0; q < path.length - 1; q++) if (elev[path[q]] >= 0 && !drawn.has(path[q])) add++;
+    if (drawn.size + add > limit) continue;
+    for (let q = 0; q < path.length - 1; q++) { if (elev[path[q]] >= 0) drawn.add(path[q]); inner.add(path[q]); }
+    const c = chosen[m.c];
+    c.paths.push(path);
+    c.extLens.push(m.ext - k);
+    c.minor!.push(true);
+  }
 }
 
 export function topologicalOrder(flowTo: Int32Array, elev: Float32Array): Int32Array {

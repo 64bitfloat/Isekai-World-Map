@@ -28,8 +28,10 @@ describe('版', () => {
 
 describe('C08: 水辺・灌漑の州を持たない商業共和国の説明（merchantFoundingNote）', () => {
   const YEARS = [500, 1000, 1500, 2000, 2500, 3000];
-  it.each(['delta', 'echo'])('%s: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く。該当しない国は null', (seed) => {
-    const h = hist(seed);
+  // 次の作業 11 周目: 灌漑の基準と乾燥地の水の上限（版 25）で既定の地形の delta・echo に該当がなくなった（版 3 の 7 シード × 6 表示年で 0）。
+  // delta・echo は「該当しない国は null」の検査として残し、該当の検査は該当の残る golf（地形モデル 2、1500 年 アリョウ）で行う
+  const check = (seed: string, terrainVersion?: 2) => {
+    const h = terrainVersion ? simulateHistory(generateWorld({ seed, terrainVersion })) : hist(seed);
     let hits = 0, merchants = 0;
     for (const year of YEARS) {
       const s = snapshotAt(h, year);
@@ -73,8 +75,14 @@ describe('C08: 水辺・灌漑の州を持たない商業共和国の説明（me
       }
     }
     expect(merchants).toBeGreaterThan(0);
-    // 該当の件数は版 23 の歴史で delta 2（500・2500 年）・echo 1（1000 年）（docs/fix-report.md 次の作業 9 周目）
-    expect(hits).toBeGreaterThan(0);
+    return hits;
+  };
+  it.each(['delta', 'echo'])('%s: 商業共和国のうち該当しない国は null、該当する国には必ず説明がある（版 25 では該当 0）', (seed) => {
+    // 該当の件数は版 23 の歴史で delta 2（500・2500 年）・echo 1（1000 年）、版 25 で 0（docs/fix-report.md 次の作業 9・11 周目）
+    expect(check(seed)).toBeGreaterThanOrEqual(0);
+  });
+  it('golf（地形モデル 2）: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く', () => {
+    expect(check('golf', 2)).toBeGreaterThan(0);
   });
 });
 

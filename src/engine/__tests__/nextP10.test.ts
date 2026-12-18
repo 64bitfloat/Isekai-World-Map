@@ -19,15 +19,15 @@ const hist = (seed: string) => {
 };
 
 describe('版', () => {
-  it('歴史エンジン版 24・乱数版 3（分立の拠点の選び方を変え歴史の結果が変わる。乱数は新たに引かない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(24);
+  it('歴史エンジン版 24 以上・乱数版 3（分立の拠点の選び方を変え歴史の結果が変わる。乱数は新たに引かない。11 周目に 25、今の版の固定は nextP11.test.ts）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(24);
     expect(HISTORY_RNG_VERSION).toBe(3);
-    expect(hist('isekai').engineVersion).toBe(24);
+    expect(hist('isekai').engineVersion).toBeGreaterThanOrEqual(24);
   });
 
   it('首都の規則の文: 版 24 は分立の拠点の乾燥・水源なしの倍率と「候補でない州」を書き、版 23 の記録には版 23 の注記と倍率なしの規則', () => {
     const h = hist('isekai');
-    expect(capitalRuleEra(h)).toBe('v24');
+    expect(capitalRuleEra(h)).toBe('v24'); // 版 25 は首都の選び方の規則を変えていない（v24 の規則のまま）
     expect(capitalRuleEra({ ...h, engineVersion: 23 })).toBe('v23');
     const t = (era: Parameters<typeof capitalRule>[0], how: Parameters<typeof capitalRule>[1]) => capitalRule(era, how).map((c) => c.text).join(' ');
     expect(t('v24', 'split')).toContain(`× ${ARID_NO_WATER}`);
@@ -96,7 +96,9 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
     expect(rest).toBeLessThanOrEqual(1);
   });
 
-  it('表示年 1000/2000/3000 の乾燥・水源なしの首都は、領内のほかの選択肢の有無を計算値で示す（alpha・bravo では領内すべてが乾燥・水源なしの国だけ）', () => {
+  // 次の作業 11 周目（版 25）: 水源なし乾燥地の収容力に水の上限を掛けたので、alpha・bravo の表示年に乾燥・水源なしの首都はなくなった（版 24 は 6 国年）。
+  // 出る場合の表示の検査はそのまま残し、件数は 0 であること（是正の結果）を確かめる。表示の関数は nextP11.test.ts（aridWater・aridWaterText）でも確かめる
+  it('表示年 1000/2000/3000 の乾燥・水源なしの首都は、領内のほかの選択肢の有無を計算値で示す（版 25 の alpha・bravo では該当 0）', () => {
     let n = 0;
     for (const seed of ['alpha', 'bravo']) {
       const h = hist(seed);
@@ -114,7 +116,7 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
         }
       }
     }
-    expect(n).toBeGreaterThan(0);
+    expect(n).toBe(0);
   });
 
   it('決定論: 同じ世界・同じ歴史用シードで同じ分立の拠点と首都の列', () => {
@@ -178,11 +180,13 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
   });
 });
 
-describe('C08 の実画面確認の材料: echo 1000 年 コミルペコ商業共和国', () => {
+// 次の作業 11 周目: 灌漑の基準（IRRIGATION_RATIO 0.25 → 0.1）と乾燥地の水の上限（版 25）で、既定の地形（版 3）の歴史に C08 の該当がほぼなくなった
+// （監査 6 シード 0/68、版 3 の 7 シード × 6 表示年で 0）。説明の経路を試すため、該当の残る golf（地形モデル 2）1500 年 アリョウに替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: golf（地形モデル 2）1500 年 アリョウ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = hist('echo');
-    const year = 1000;
-    const id = h.polities.findIndex((p) => p.name === 'コミルペコ' && p.kind === 'merchant');
+    const h = simulateHistory(generateWorld({ seed: 'golf', terrainVersion: 2 }));
+    const year = 1500;
+    const id = h.polities.findIndex((p) => p.name === 'アリョウ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

@@ -289,7 +289,9 @@ export function buildProvinces(world: World): ProvinceMap {
       lakeCells: shoreOf[id],
       resources: [...res], traits,
       martial: score('martial'), fortress: score('fortress'), arcane: score('arcane'), sanctuary: score('sanctuary'),
-      nomadic: eco.pastoral[center] > eco.agriculture[center] && eco.pastoral[center] > 1.5,
+      // 遊牧: 牧畜が農耕より有利で、植生が牧畜を養える（水の上限を掛ける前の牧畜の収容力で判定する。
+      // 乾燥地の水の上限は農耕・牧畜を同じ倍率で下げるので、どちらが有利かは変わらず、人の数だけが水で決まる。次の作業 11 周目）
+      nomadic: eco.pastoral[center] > eco.agriculture[center] && eco.pastoral[center] / Math.max(1e-6, eco.waterFactor[center]) > 1.5,
       threat: area > 0 ? threat / area : 0,
       links: [],
     };

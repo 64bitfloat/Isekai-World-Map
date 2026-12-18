@@ -235,7 +235,8 @@ describe('R11 P1-2 分岐の結果の照合不能を段に対応づけ、歴史�
       if (a.length) {
         again++;
         expect(x.kind).toBe('relocate');
-        expect(h.events.some((y, j) => j > k && y.year === x.year && y.kind === 'relocate' && y.polities[0] === x.polities[0])).toBe(true);
+        // 後の出来事は同じ国の遷都か、同じ国の中央崩壊（split.from。次の作業 11 周目に版 25 の isekai カチ 1800 年で現れた）
+        expect(h.events.some((y, j) => j > k && y.year === x.year && ((y.kind === 'relocate' && y.polities[0] === x.polities[0]) || (y.kind === 'collapse' && y.split?.from === x.polities[0])))).toBe(true);
         expect(snapshotAt(h, x.year).capital[x.polities[0]]).not.toBe(x.province);
       }
       unv += steps.length - e.length - a.length;

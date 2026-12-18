@@ -3,7 +3,7 @@
 // LLM 対話（Phase 4）にも、この構造化された事実だけを根拠として渡す。
 import { BoundaryType, Koppen, type World } from '../types/world';
 import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailingWind, rainRegime, monthlyRain } from './climate';
-import { IRRIGATION_RATIO, LIMIT_INFO, Limit, SOIL_INFO, Soil } from './ecology';
+import { ARID_WATER, IRRIGATION_RATIO, LIMIT_INFO, Limit, PREMODERN_SHARE, SOIL_INFO, Soil, WADI_RATIO, WATER_ACCESS_NAME, WaterAccess, aridCeiling } from './ecology';
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
 import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts, ventAt } from './mana';
@@ -327,6 +327,18 @@ export function explainCell(world: World, i: number): Explanation[] {
     ];
     if (eco.pastoral[i] > eco.agriculture[i]) reasons.push({ cause: '農耕より牧畜が有利', effect: `遊牧で ${fmt(eco.pastoral[i], 1)} 人/km² を養える`, sign: 'neutral' });
     if (eco.fishing[i] > 2) reasons.push({ cause: '豊かな漁場に面する', effect: `漁労で +${fmt(eco.fishing[i], 1)} 人/km²`, sign: 'up' });
+    // 乾燥地の水の上限（次の作業 11 周目）: 区分と上限の内訳（ecology.ts の計算と同じ関数）
+    const acc = eco.waterAccess[i];
+    if (acc === WaterAccess.Perennial) reasons.push({ cause: `乾燥気候だが${WATER_ACCESS_NAME[acc]}がある`, effect: '水の上限は掛からない', sign: 'up' });
+    else if (acc !== WaterAccess.Rain && eco.waterCeiling[i] >= 0) {
+      const km2 = getGrid().area[i] * 4 * Math.PI * 6371 * 6371;
+      const ac = aridCeiling(world.climate.koppen[i], acc === WaterAccess.Wadi, eco.recharge[i], km2);
+      reasons.push({
+        cause: `乾燥気候で常時の水源がない（${WATER_ACCESS_NAME[acc]}）`,
+        effect: `水で決まる上限 ${fmt(ac.ceiling, 2)} 人/km²（水源なし${acc === WaterAccess.Wadi ? `×ワジ ${ARID_WATER.wadiMult}` : ''} ${fmt(ac.dry, 2)} ＋ 地下水 ${fmt(ac.groundwater, 2)}: 河道の伝達損失 ${fmt(eco.recharge[i], 2)} m³/s の ${ARID_WATER.gwUsable} を 1 人年 ${ARID_WATER.waterPerCapita} m³ で割った人数 ÷ ${PREMODERN_SHARE}）${eco.waterFactor[i] < 1 ? `。上限で収容力 × ${fmt(eco.waterFactor[i], 2)}` : '。上限より低いので効いていない'}。ワジは流量 ${fmt(world.hydrology.riverThreshold * WADI_RATIO)} m³/s 以上。係数は仮置き`,
+        sign: eco.waterFactor[i] < 1 ? 'down' : 'neutral',
+      });
+    }
     const lim = eco.limit[i];
     out.push({
       topic: '人口収容力',

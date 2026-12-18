@@ -6,7 +6,7 @@
 //   → 農業・牧畜・漁労の収容力（前近代の人口密度 [人/km²]）と、その制限要因
 import { BoundaryType, Koppen, type World } from '../types/world';
 import { getGrid, smoothstep } from './sphere';
-import { potentialEvapotranspiration } from './hydrology';
+import { channelTransmission, potentialEvapotranspiration } from './hydrology';
 
 export const Soil = {
   None: 0,
@@ -78,6 +78,14 @@ export interface EcologyField {
   slope: Float32Array;
   /** 灌漑に使える河川水がある（流量 ≥ 閾値） */
   irrigable: Uint8Array;
+  /** 水の入手の区分（WaterAccess。乾燥気候 BW/BS のセルだけ常時の水源・オアシス・ワジ・水源なしに分ける。次の作業 11 周目） */
+  waterAccess: Uint8Array;
+  /** 帯水層の涵養 [m³/s]: 乾燥地の河道の伝達損失（川床から浸み込む水）。オアシスの地下水の元（無制限の水源にしない） */
+  recharge: Float32Array;
+  /** 水で決まる収容力の上限 [人/km²]（乾燥気候で常時の水源がないセルだけ。上限のないセルは −1） */
+  waterCeiling: Float32Array;
+  /** 水の上限を掛けた倍率（収容力 / 上限を掛ける前の収容力。上限のないセルは 1） */
+  waterFactor: Float32Array;
   /** 前近代の収容力 [人/km²]: 農耕・牧畜・漁労 */
   agriculture: Float32Array;
   pastoral: Float32Array;
@@ -102,15 +110,84 @@ export interface EcologyField {
 export const MAX_AGRI_DENSITY = 100;
 /** 遊牧の最大人口密度 [人/km²] */
 export const MAX_PASTORAL_DENSITY = 8;
-/** 灌漑に使える河川: 主要流路の閾値（陸地流量上位 1.75%）に対する比 */
-export const IRRIGATION_RATIO = 0.25;
+/**
+ * 灌漑に使える河川: 主要流路の閾値（陸地流量上位 1.75%）に対する比。
+ * 次の作業 11 周目に 0.25 → 0.1: 主要流路の閾値は 33,000〜51,000 m³/s（コンゴ川級）で、0.25 倍では 8,000〜13,000 m³/s の川しか灌漑に数えず、
+ * ナイル（約 2,800 m³/s）・ティグリス（約 1,000）・アムダリヤ（約 1,400）級の灌漑文明の川が水源にならなかった。
+ * この世界の海への総流出は地球の約 2.7 倍（陸の面積はほぼ同じ）なので、0.1 倍（3,300〜5,100 m³/s）は地球換算で約 1,200〜1,900 m³/s
+ */
+export const IRRIGATION_RATIO = 0.1;
+/** ワジ（季節河川・間欠河川）: 乾燥気候で常時の水源がないセルのうち、流量が主要流路の閾値のこの比以上（雨の後に流れる谷がある） */
+export const WADI_RATIO = 0.01;
+
+/** 水の入手の区分（乾燥気候 BW/BS のセルだけ。ほかは降水で足りる） */
+export const WaterAccess = {
+  /** 乾燥気候でない（降水で足りる） */
+  Rain: 0,
+  /** 常時の水源: 灌漑できる川か、湖に接する */
+  Perennial: 1,
+  /** 地下水のオアシス: ワジでないセルで、河道の伝達損失による帯水層の涵養で養える分が ARID_WATER.oasisMin 以上 */
+  Oasis: 2,
+  /** ワジ・小河川: 流量が WADI_RATIO 以上で灌漑の基準に届かない流れ（乾燥気候では季節的・間欠的）。常時の水源より効きが弱い。地下水の分も足す */
+  Wadi: 3,
+  /** 水源なし: 雨水と散在する井戸だけ */
+  Dry: 4,
+} as const;
+export type WaterAccess = (typeof WaterAccess)[keyof typeof WaterAccess];
+export const WATER_ACCESS_NAME: Record<number, string> = {
+  [WaterAccess.Rain]: '降水で足りる',
+  [WaterAccess.Perennial]: '常時の水源（灌漑できる川・湖）',
+  [WaterAccess.Oasis]: '地下水のオアシス',
+  [WaterAccess.Wadi]: 'ワジ・小河川（季節的な流れ）',
+  [WaterAccess.Dry]: '水源なし',
+};
+
+/**
+ * 収容力のうち、前近代の農法の上限で実際に養える割合（歴史の farmFracAt(HISTORY_YEARS) と同じ値。テストで照合）。
+ * 水で決まる上限は「実際に住める人口」から逆算するので、この割合で収容力の単位に戻す
+ */
+export const PREMODERN_SHARE = 0.15;
+/**
+ * 乾燥気候（BW/BS）で常時の水源（灌漑できる川・湖）がないセルの収容力の上限（次の作業 11 周目。値はすべて仮置き）。
+ *  - dryDensity: 水源なしの上限 [人/km²、収容力の単位]。前近代の上限（× PREMODERN_SHARE）で BW 約 0.1・BS 約 0.3 人/km²。
+ *    根拠の方向: サハラ・ルブアルハリ内陸の遊牧民は 0.1 人/km² 前後、水場の乏しいゴビ・サヘル縁辺の乾燥ステップの牧畜は 0.2〜1 人/km²
+ *  - wadiMult: ワジのセルは水源なしの上限にこの倍率（季節の洪水を使う耕作・家畜の水場。常時の川よりずっと弱い）
+ *  - 地下水: 涵養 [m³/s] × gwUsable（河道の伝達損失のうち帯水層に届く割合 約 1/3（残りは浅い砂礫からの蒸発・河畔植生の蒸散）×
+ *    持続的に汲める割合 約 1/3）÷ waterPerCapita（1 人が年に使う水 [m³]。灌漑込みのオアシス農業）
+ *    で養える人口を、PREMODERN_SHARE と面積で収容力の単位にして上限に足す（oasisMax で頭打ち。実在のオアシスは数千〜数万人）
+ *  - oasisMin: 地下水の分がこれ以上のセルをオアシスとする
+ */
+export const ARID_WATER = {
+  dryDensity: { BW: 0.7, BS: 2.0 },
+  wadiMult: 1.5,
+  gwUsable: 0.1,
+  waterPerCapita: 3000,
+  oasisMin: 1.0,
+  oasisMax: 6.0,
+} as const;
+
+/** 地下水（涵養 [m³/s]）で養える分の収容力の上限への上乗せ [人/km²]（oasisMax で頭打ちする前の値） */
+export function groundwaterDensity(rechargeM3s: number, areaKm2: number): number {
+  if (!(rechargeM3s > 0) || !(areaKm2 > 0)) return 0;
+  const people = (rechargeM3s * 31_536_000 * ARID_WATER.gwUsable) / ARID_WATER.waterPerCapita;
+  return people / PREMODERN_SHARE / areaKm2;
+}
+
+/** 乾燥気候で常時の水源がないセルの収容力の上限 [人/km²] */
+export function aridCeiling(koppen: number, wadi: boolean, rechargeM3s: number, areaKm2: number): { ceiling: number; dry: number; groundwater: number } {
+  const base = koppen === Koppen.BW ? ARID_WATER.dryDensity.BW : ARID_WATER.dryDensity.BS;
+  const dry = base * (wadi ? ARID_WATER.wadiMult : 1);
+  const groundwater = Math.min(ARID_WATER.oasisMax, groundwaterDensity(rechargeM3s, areaKm2));
+  return { ceiling: dry + groundwater, dry, groundwater };
+}
 /** 氾濫原（沖積平野）ができる河川: 主要流路の閾値に対する比 */
 export const FLOODPLAIN_RATIO = 0.6;
 
 export function emptyEcology(N: number): EcologyField {
   const f = () => new Float32Array(N);
   return {
-    npp: f(), soil: new Uint8Array(N), fertility: f(), slope: f(), irrigable: new Uint8Array(N), agriculture: f(),
+    npp: f(), soil: new Uint8Array(N), fertility: f(), slope: f(), irrigable: new Uint8Array(N),
+    waterAccess: new Uint8Array(N), recharge: f(), waterCeiling: f().fill(-1), waterFactor: f().fill(1), agriculture: f(),
     pastoral: f(), fishing: f(), capacity: f(), limit: new Uint8Array(N),
     factors: { temperature: f(), water: f(), soil: f(), slope: f(), health: f(), safety: f().fill(1) },
   };
@@ -156,6 +233,10 @@ export function computeEcology(world: World): EcologyField {
   const fertility = new Float32Array(N);
   const slope = new Float32Array(N);
   const irrigable = new Uint8Array(N);
+  const waterAccess = new Uint8Array(N);
+  const recharge = new Float32Array(N);
+  const waterCeiling = new Float32Array(N).fill(-1);
+  const waterFactor = new Float32Array(N).fill(1);
   const agriculture = new Float32Array(N);
   const pastoral = new Float32Array(N);
   const fishing = new Float32Array(N);
@@ -186,8 +267,10 @@ export function computeEcology(world: World): EcologyField {
     let maxS = 0;
     const n = g.neighbors8(i, nb);
     let coastFish = 0;
+    let lakeAdj = false;
     for (let k = 0; k < n; k++) {
       const j = nb[k];
+      if (hyd.lake[j]) lakeAdj = true;
       const dx = (j % g.W) - (i % g.W);
       const dy = Math.floor(j / g.W) - y;
       const d = Math.hypot(dx === 0 ? 0 : kx, dy === 0 ? 0 : cellKm) || cellKm;
@@ -235,12 +318,40 @@ export function computeEcology(world: World): EcologyField {
     fishing[i] = 25 * coastFish;
     capacity[i] = Math.max(agri, pastoral[i]) + fishing[i];
 
+    // ---- 水の入手（次の作業 11 周目）: 乾燥気候（BW/BS）で常時の水源（灌漑できる川・湖）がなければ、水が人口の上限を決める。
+    // 帯水層の涵養 = 河道の伝達損失（hydrology.ts の流量から差し引かれ、川床から浸み込んだ水。盆地の外の陸だけ）
+    const koppen = c.koppen[i];
+    if (hyd.basinOf[i] < 0 && world.ice[i] <= 50) {
+      const tr = channelTransmission(p, t);
+      if (tr < 1 && tr > 0) recharge[i] = flux * (1 / tr - 1);
+    }
+    if (koppen === Koppen.BW || koppen === Koppen.BS) {
+      if (irrigable[i] || lakeAdj) waterAccess[i] = WaterAccess.Perennial;
+      else {
+        const areaKm2 = g.area[i] * 4 * Math.PI * 6371 * 6371;
+        const wadi = flux >= hyd.riverThreshold * WADI_RATIO;
+        const ac = aridCeiling(koppen, wadi, recharge[i], areaKm2);
+        waterAccess[i] = wadi ? WaterAccess.Wadi : ac.groundwater >= ARID_WATER.oasisMin ? WaterAccess.Oasis : WaterAccess.Dry;
+        waterCeiling[i] = ac.ceiling;
+        if (capacity[i] > ac.ceiling) {
+          // 農耕・牧畜・漁労を同じ倍率で下げる（漁村も飲み水が要る）。農耕の水の係数にも掛けて、制限要因に「水が足りない」が出るようにする
+          const fw = ac.ceiling / capacity[i];
+          waterFactor[i] = fw;
+          fW[i] *= fw;
+          agriculture[i] *= fw;
+          pastoral[i] *= fw;
+          fishing[i] *= fw;
+          capacity[i] = ac.ceiling;
+        }
+      }
+    }
+
     // 最大の制限要因（係数が最も小さいもの）
     if (world.ice[i] > 50) limit[i] = Limit.Ice;
     else {
       const f = [
         [temp, Limit.Cold],
-        [water, Limit.Dry],
+        [fW[i], Limit.Dry],
         [soilF, Limit.Soil],
         [slopeF, Limit.Slope],
         [health, Limit.Disease],
@@ -252,7 +363,7 @@ export function computeEcology(world: World): EcologyField {
     }
   }
   return {
-    npp, soil, fertility, slope, irrigable, agriculture, pastoral, fishing, capacity, limit,
+    npp, soil, fertility, slope, irrigable, waterAccess, recharge, waterCeiling, waterFactor, agriculture, pastoral, fishing, capacity, limit,
     factors: { temperature: fT, water: fW, soil: fS, slope: fG, health: fH, safety: new Float32Array(N).fill(1) },
   };
 }

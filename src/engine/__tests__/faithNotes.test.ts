@@ -138,8 +138,9 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
     });
   }
 
-  it('bravo 1000 年: 聖地から生まれた教国で、建国の時から首都が祖霊・精霊信仰の国に、ずれと記録の根拠が出る', () => {
-    const h = hist('bravo');
+  // 次の作業 11 周目: 乾燥地の水の上限（版 25）で歴史が変わり、bravo 1000 年に該当の教国がなくなったので、同じ条件（既定の地形・1000 年）で該当のある golf に替えた
+  it('golf 1000 年: 聖地から生まれた教国で、建国の時から首都が祖霊・精霊信仰の国に、ずれと記録の根拠が出る', () => {
+    const h = hist('golf');
     const s = snapshotAt(h, 1000);
     const theo = politiesAt(h, 1000).filter((x) => h.polities[x.id].kind === 'theocracy' && capRelKind(h, s, x.id) === null);
     expect(theo.length).toBeGreaterThan(0);
@@ -158,8 +159,10 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
 
   // 次の作業 9 周目: 独立の首都の選び方（版 23）で歴史が変わり、charlie（版 2）1000 年に該当の教国がなくなったので、同じ条件（地形モデル 2・1000 年）で
   // 該当のある hotel に替えた（条件・検査は同じ）
-  it('hotel 1000 年: 聖都から生まれ、今もその宗教（天空神など）を奉じる教国は「ずれ」ではなく奉じる宗教の説明になる', () => {
-    const h = hist2('hotel');
+  // 次の作業 11 周目: 版 25 で hotel（版 2）1000 年に該当の教国がなくなったので、同じ条件（地形モデル 2・1000 年）で該当のある zulu に替えた
+  // （版 2 の 20 シード余りを探して 1000 年の該当は zulu の 1 件だけ）
+  it('zulu 1000 年: 聖都から生まれ、今もその宗教（天空神など）を奉じる教国は「ずれ」ではなく奉じる宗教の説明になる', () => {
+    const h = hist2('zulu');
     const s = snapshotAt(h, 1000);
     const cases = politiesAt(h, 1000).filter((x) => {
       const p = h.polities[x.id];
@@ -205,8 +208,9 @@ describe('作り物の条件: 教国・マナの薄さの説明の出し分け',
    * charlie 1000 年の、首都の信仰が泉・魔導系でない教国（地形モデル 2 の世界: 泉の信仰がある歴史）。
    * 次の作業 8 周目に首都の適合度で歴史が変わり、bravo（版 2）の歴史に泉の信仰が現れなくなったので charlie（版 2）に移した（試すのは表示の関数）
    */
+  // 次の作業 11 周目: 版 25 で charlie（版 2）1000 年に該当の教国がなくなったので、同じ条件（版 2・1000 年・泉の信仰がある歴史）の alpha に移した
   const pick = () => {
-    const h = hist2('charlie');
+    const h = hist2('alpha');
     const s = snapshotAt(h, 1000);
     const x = politiesAt(h, 1000).find((y) => h.polities[y.id].kind === 'theocracy' && !isSpiritualFaith(capRelKind(h, s, y.id)))!;
     return { h, id: x.id };

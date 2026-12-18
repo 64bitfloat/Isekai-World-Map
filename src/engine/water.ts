@@ -4,6 +4,8 @@
 // 飲用の上限 DRINKABLE_WATER_MANA_MAX は仮置き。居住適性・人口・歴史の計算には使わない（表示と監査だけ）。
 import type { World } from '../types/world';
 import { DRINKABLE_WATER_MANA_MAX, isDrinkable } from './mana';
+import { ARID_WATER, PREMODERN_SHARE, WaterAccess } from './ecology';
+import { getGrid } from './sphere';
 
 /** 水源の種類ごとの集計 */
 export interface WaterSourceStat {
@@ -104,11 +106,19 @@ export interface NationWater {
   manaLake: number;
   /** マナ水の川がある州 */
   manaRiver: number;
+  /** 乾燥地の水の上限が収容力を下げている州（次の作業 11 周目）と、領内の収容力・水の上限を掛けない場合の収容力 [人] */
+  aridLimited?: number;
+  capacity?: number;
+  uncapped?: number;
 }
 
 export function nationWater(world: World, provinces: { cells: number[]; lakeCells?: number[] }[]): NationWater {
-  const out: NationWater = { provinces: provinces.length, drinkable: 0, manaLake: 0, manaRiver: 0 };
+  const out: NationWater = { provinces: provinces.length, drinkable: 0, manaLake: 0, manaRiver: 0, aridLimited: 0, capacity: 0, uncapped: 0 };
   for (const pr of provinces) {
+    const a = aridWater(world, pr);
+    if (a.limited) out.aridLimited!++;
+    out.capacity! += a.capacity;
+    out.uncapped! += a.uncapped;
     const w = provinceWater(world, pr);
     if (w.drinkable) out.drinkable++;
     if (w.manaLake) out.manaLake++;
@@ -126,5 +136,75 @@ export function nationWaterText(w: NationWater): string {
     : share >= 0.4 ? `飲める水のある州は ${Math.round(share * 10)} 割ほど`
     : `飲める水のある州は少ない（${w.drinkable}/${w.provinces} 州）`;
   const mana = [w.manaLake ? `マナ水の湖 ${w.manaLake} 州` : '', w.manaRiver ? `マナ水の川 ${w.manaRiver} 州` : ''].filter(Boolean);
-  return mana.length ? `${head}。${mana.join('・')}` : head;
+  const text = mana.length ? `${head}。${mana.join('・')}` : head;
+  // 乾燥地の水の上限（次の作業 11 周目）: 領内の収容力がどれだけ水で抑えられているか
+  if (w.aridLimited && w.uncapped && w.capacity !== undefined && w.uncapped > w.capacity) {
+    const cut = Math.round((1 - w.capacity / w.uncapped) * 100);
+    return `${text}。乾燥地で常時の水源がなく水が人口を抑える州 ${w.aridLimited} 州（領内の人口収容力は水の上限で ${cut}% 減）`;
+  }
+  return text;
+}
+
+// ---- 乾燥地の水の上限（次の作業 11 周目）: 乾燥気候（BW/BS）で常時の水源（灌漑できる川・湖）がないセルは、
+// 水の量（水源なしの上限・ワジ・地下水の涵養）が人口収容力の上限を決める（ecology.ts）。州・国の説明はその計算値を集計して出す
+
+/** 州の乾燥地の水の内訳 */
+export interface AridWater {
+  /** 区分ごとのセル数（乾燥気候のセルだけ。Rain は乾燥気候でないセル） */
+  cells: Record<'rain' | 'perennial' | 'oasis' | 'wadi' | 'dry', number>;
+  /** 水の上限が効いた（収容力を下げた）セル数 */
+  limited: number;
+  /** 州の人口収容力 [人] と、水の上限を掛けない場合の値 [人] */
+  capacity: number;
+  uncapped: number;
+  /** 帯水層の涵養の合計 [m³/s]（常時の水源のないセルの分） */
+  recharge: number;
+}
+
+const ACCESS_KEY: Record<number, keyof AridWater['cells']> = {
+  [WaterAccess.Rain]: 'rain', [WaterAccess.Perennial]: 'perennial', [WaterAccess.Oasis]: 'oasis', [WaterAccess.Wadi]: 'wadi', [WaterAccess.Dry]: 'dry',
+};
+
+/** 州のセルの水の区分と、水の上限の効き方を集計する（州の capacity と同じ面積の重みで数える） */
+export function aridWater(world: World, pr: { cells: number[] }): AridWater {
+  const eco = world.ecology;
+  const g = getGrid();
+  const out: AridWater = { cells: { rain: 0, perennial: 0, oasis: 0, wadi: 0, dry: 0 }, limited: 0, capacity: 0, uncapped: 0, recharge: 0 };
+  for (const c of pr.cells) {
+    const a = g.area[c] * 510e6;
+    out.cells[ACCESS_KEY[eco.waterAccess[c]] ?? 'rain']++;
+    out.capacity += eco.capacity[c] * a;
+    out.uncapped += (eco.capacity[c] / Math.max(1e-6, eco.waterFactor[c])) * a;
+    if (eco.waterFactor[c] < 1) out.limited++;
+    if (eco.waterCeiling[c] >= 0) out.recharge += eco.recharge[c];
+  }
+  return out;
+}
+
+/** 水の上限の仮置きの注記 */
+export const ARID_WATER_NOTE = `乾燥気候（BW/BS）で常時の水源（灌漑できる川・湖）がないセルは、水で収容力の上限が決まる: 水源なし BW ${ARID_WATER.dryDensity.BW}・BS ${ARID_WATER.dryDensity.BS} 人/km²（前近代の上限 ×${PREMODERN_SHARE} で約 ${(ARID_WATER.dryDensity.BW * PREMODERN_SHARE).toFixed(2)}・${(ARID_WATER.dryDensity.BS * PREMODERN_SHARE).toFixed(2)} 人/km²）、ワジ・小河川はその ${ARID_WATER.wadiMult} 倍、地下水は河道の伝達損失（川床から浸み込む水）の ${ARID_WATER.gwUsable} を 1 人年 ${ARID_WATER.waterPerCapita} m³ で割った人数分を足す（上乗せは ${ARID_WATER.oasisMax} 人/km² まで、${ARID_WATER.oasisMin} 以上をオアシスとする）。係数はすべて仮置き`;
+
+const man = (v: number) => (v >= 1e4 ? `約 ${Math.round(v / 1e4).toLocaleString()} 万人` : `約 ${Math.round(v).toLocaleString()} 人`);
+
+/** 州の乾燥地の水の上限の本文と小窓の計算値（乾燥気候のセルがなければ null） */
+export function aridWaterText(w: AridWater): { body: string; meta: string[] } | null {
+  const arid = w.cells.perennial + w.cells.oasis + w.cells.wadi + w.cells.dry;
+  if (!arid) return null;
+  const parts = [
+    w.cells.perennial ? `常時の水源 ${w.cells.perennial}` : '',
+    w.cells.wadi ? `ワジ・小河川 ${w.cells.wadi}` : '',
+    w.cells.oasis ? `地下水のオアシス ${w.cells.oasis}` : '',
+    w.cells.dry ? `水源なし ${w.cells.dry}` : '',
+  ].filter(Boolean).join('・');
+  const cut = w.uncapped > 0 ? 1 - w.capacity / w.uncapped : 0;
+  const body = w.limited
+    ? `乾燥地の水が人口を抑える: 人口収容力 ${man(w.capacity)}（水の上限がなければ ${man(w.uncapped)}。${Math.round(cut * 100)}% 減）`
+    : `乾燥気候の区画はあるが、水の上限は効いていない（常時の水源がある）`;
+  const meta = [
+    `乾燥気候の区画 ${arid}（${parts}）${w.cells.rain ? `、乾燥気候でない区画 ${w.cells.rain}` : ''}`,
+    ...(w.limited ? [`水の上限が効いた区画 ${w.limited}、帯水層の涵養の合計 ${w.recharge.toFixed(1)} m³/s`] : []),
+    `実際の人口は収容力 × 農法の水準（最大 ${PREMODERN_SHARE}）に向かって増減する（歴史の計算と同じ値）`,
+    ARID_WATER_NOTE,
+  ];
+  return { body, meta };
 }

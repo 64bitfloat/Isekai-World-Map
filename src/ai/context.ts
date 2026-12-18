@@ -345,14 +345,15 @@ export function buildPointContext(world: World, history: History | null, gx: num
       anchor.polity = owner >= 0 ? owner : null;
       anchor.culture = snap.culture[p] >= 0 ? snap.culture[p] : null;
       anchor.religion = snap.religion[p] >= 0 ? snap.religion[p] : null;
-      add('人の営み', '支配する国', owner >= 0 ? polityTitle(history, owner, year) : '無主地（国家の支配外）', { scope: PO });
+      // 対象がない（-1: 無主地・狩猟採集民・祖霊信仰）なら、その事実は州の状態なので州の範囲にする（存在しない #-1 の対象にしない。次の作業 11 周目）
+      add('人の営み', '支配する国', owner >= 0 ? polityTitle(history, owner, year) : '無主地（国家の支配外）', { scope: owner >= 0 ? PO : P_ });
       const cu = snap.culture[p];
       const CU = { level: 'culture' as const, target: cu, year };
-      add('人の営み', '民族', cu >= 0 ? history.cultures[cu].name : '狩猟採集民', { scope: CU });
-      add('人の営み', '言語', cu >= 0 ? `${languageName(history, cu)}（${familyName(history, history.cultures[cu].family)}。系譜: ${lineageOf(history, cu).map((c) => languageName(history, c)).join(' → ')}）` : '狩猟採集民の言葉', { scope: CU });
+      add('人の営み', '民族', cu >= 0 ? history.cultures[cu].name : '狩猟採集民', { scope: cu >= 0 ? CU : P_ });
+      add('人の営み', '言語', cu >= 0 ? `${languageName(history, cu)}（${familyName(history, history.cultures[cu].family)}。系譜: ${lineageOf(history, cu).map((c) => languageName(history, c)).join(' → ')}）` : '狩猟採集民の言葉', { scope: cu >= 0 ? CU : P_ });
       const re = snap.religion[p];
       const RE = { level: 'religion' as const, target: re, year };
-      add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰', { scope: RE });
+      add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰', { scope: re >= 0 ? RE : P_ });
       add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし', { subject: 'fictional' });
       const tr = tradeAt(history, year);
       const s = tr.salt;

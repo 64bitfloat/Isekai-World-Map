@@ -7,7 +7,7 @@ import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { InfoTip, KeepScroll, SectionTitle } from './ui';
-import { provinceWater, provinceWaterText } from '../engine/water';
+import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
@@ -230,6 +230,8 @@ function ProvinceWaterSection({ i }: { i: number }) {
   if (p === undefined || p < 0) return null;
   // 州を作った世界（hist.world）の水で集計する
   const { body, meta } = provinceWaterText(provinceWater(hist.world, hist.map.provinces[p]));
+  // 乾燥地の水の上限（次の作業 11 周目）: 水が人口収容力を抑えているかを計算値で示す
+  const arid = aridWaterText(aridWater(hist.world, hist.map.provinces[p]));
   return (
     <div>
       <SectionTitle>州の水源</SectionTitle>
@@ -240,6 +242,15 @@ function ProvinceWaterSection({ i }: { i: number }) {
           </ul>
         </InfoTip>
       </p>
+      {arid && (
+        <p className="mt-1 text-[11px] leading-snug text-slate-200" data-testid="arid-water-limit">
+          <InfoTip label={arid.body}>
+            <ul className="space-y-0.5 text-slate-300">
+              {arid.meta.map((m, k) => <li key={k}>{m}</li>)}
+            </ul>
+          </InfoTip>
+        </p>
+      )}
     </div>
   );
 }

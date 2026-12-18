@@ -79,10 +79,13 @@ describe('C14 遷都の記録（relocate）', () => {
       // 次の作業 9 周目: 同じターンに首都を何度も失い、遷都を重ねた国（版 23 の isekai: ヴェラムナードゥが 820 年に 3 回）は、前の遷都の遷都先を
       // この年の記録の首都では確かめられない。前提（同じ年・同じ国の後の遷都があり、この年の記録の首都がその後の遷都先で、この遷都先とは違う）を確かめ、
       // 照合できない理由はこの場合の理由と巻き添えだけ。分岐の結果の問題は 0 のまま
-      const laterMove = h.events.find((x, j) => j > k && x.year === e.year && x.kind === 'relocate' && x.polities[0] === b);
+      // 次の作業 11 周目: 後の出来事が同じ国の中央崩壊（split.from = この国。残る州で首都を選び直し、崩壊の記録の province が新しい首都）の場合も同じ扱い
+      // （版 25 の isekai: カチが 1800 年に遷都した後、同じターンに中央崩壊）。前提は同じく、この年の記録の首都が最後の移動先でこの遷都先と違うこと
+      const movesCapital = (x: HistEvent) => (x.kind === 'relocate' && x.polities[0] === b) || (x.kind === 'collapse' && x.split?.from === b);
+      const laterMove = h.events.find((x, j) => j > k && x.year === e.year && movesCapital(x));
       if (laterMove && snapshotAt(h, e.year).capital[b] !== e.province) {
         movedAgain++;
-        const lastMove = h.events.filter((x, j) => j > k && x.year === e.year && x.kind === 'relocate' && x.polities[0] === b).at(-1)!;
+        const lastMove = h.events.filter((x, j) => j > k && x.year === e.year && movesCapital(x)).at(-1)!;
         expect(snapshotAt(h, e.year).capital[b], e.title).toBe(lastMove.province);
         expect(v.unverified.some((u) => u.text.endsWith('に遷都する')), e.title).toBe(true);
         for (const u of v.unverified) expect(u.reason, e.title).toMatch(/分岐の結果をすべて照合できなかった|同じターンの後の出来事でまた首都が動き/);
@@ -170,7 +173,8 @@ describe('C01/C26・C03 の表示説明', () => {
   // 次の作業 6 周目: 地形モデル 3 の調整後の delta には該当する国がなくなった（空振りさせないため、該当のある iota に替えた）
   // 次の作業 8 周目: 首都の適合度で歴史が変わり、charlie に該当の国がなくなったので bravo に替えた（該当は bravo・iota・gamma に各 1 件）
   // 次の作業 9 周目: 独立の首都の選び方（版 23）で歴史が変わり、bravo に該当の国がなくなったので gamma に替えた（gamma・golf・hotel に各 1 件。条件・検査は同じ）
-  it.each(['gamma', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 11 周目: 乾燥地の水の上限（版 25）で歴史が変わり、gamma に該当の国がなくなったので delta に替えた（版 25 の該当は delta・iota に各 1 件。条件・検査は同じ）
+  it.each(['delta', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {
