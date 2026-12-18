@@ -278,7 +278,9 @@ describe('R10 P1-2 条件監査と表示: 州対象のない段・受け身の�
     expect(r.problems.some((p) => p.problem.includes('件数ではなく州ごとの照合'))).toBe(true);
     expect(conditionAudit(withEvent(k, bad), nm, [k]).issues.some((x) => x.problem.includes('州ごとの照合'))).toBe(true);
     // 新国の記録（分離元・成立年）と出来事が合わなければ検出
-    const hp: History = { ...h, polities: h.polities.map((p) => (p.id === nid ? { ...p, parent: nid === 0 ? 1 : 0 } : p)) };
+    // 分離元を実際の元の国（old）と違う国にする（次の作業 6 周目: 歴史が変わって old = 0 の独立が選ばれ、「nid === 0 ? 1 : 0」では分離元が変わらなかった）
+    const wrongParent = [0, 1, 2].find((x) => x !== old && x !== nid)!;
+    const hp: History = { ...h, polities: h.polities.map((p) => (p.id === nid ? { ...p, parent: wrongParent } : p)) };
     expect(branchIssues(e, byIdOf(e), nm, hp)!.problems.some((p) => p.problem.includes('分離元'))).toBe(true);
     // 歴史が渡されなければ照合できないとして理由を残す（問題にも、照合済みにもしない）
     expect(branchIssues(bad, byIdOf(bad), nm)!.unverifiable!.some((x) => x.includes('歴史の記録が渡されていない'))).toBe(true);
@@ -318,7 +320,8 @@ describe('R10 P1-2 条件監査と表示: 州対象のない段・受け身の�
     expect(a.issues).toEqual([]);
     const reasons = a.unverifiable.map((x) => x.reason);
     // ループ 11 の P1-2: 出来事ごとの移転の記録（moves）と記録しない移転（expansions）で照合できるようになり、isekai では照合できなかった分岐の結果は 0 件（loopR11.test.ts）
-    expect(reasons.some((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの'))).toBe(false);
+    // 次の作業 6 周目: 遷都した国が同じターンの後の出来事（併合・滅亡）でなくなった遷都（前提は照合済み、loopR11・foundingRecords）だけは残る
+    expect(reasons.filter((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの') && !r.includes('遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり'))).toEqual([]);
     expect(reasons.some((r) => r.includes('同じ名前の別の国'))).toBe(true);
     expect(CONDITION_AUDIT_SCOPE_NOTE).toMatch(/各州が前の記録で旧支配国の州/);
   });

@@ -92,6 +92,18 @@ export const MANA = {
   emitBase: 0.05,
   emitMountain: 0.3,
   emitLey: 0.12,
+  /**
+   * 現役のホットスポット火山の火道からの放出率（地形モデル 3 だけ。次の作業 6 周目、仮置き）。
+   * プルームの範囲（PLUME_RADIUS_KM）で exp(-(km/r)²) を掛けて放出率に足す。高山の放出 emitMountain（0.3）の 10 倍:
+   * 開いた火道では、プルームのマナが地殻内で広く拡散する前に地表へ噴き出す
+   */
+  emitVent: 3,
+  /**
+   * マントルプルーム（ホットスポット）の発生量の倍率（地形モデル 3 だけ。次の作業 6 周目、仮置き）。
+   * 版 3 は超大陸の分裂でリフト・衝突の弱〜中程度の発生源が陸に広く散らばり、正規化の分母（陸の中央値）が版 2 の約 2 倍になる
+   * （terra-42 で陸の放出の中央値 0.034 → 0.069）。プルームの相対的な突出を版 2 並みに戻すための倍率
+   */
+  plumeGainV3: 3,
   /** 大気中での散逸率 */
   airDecay: 0.3,
   /** 降水 1000mm あたりの洗い落とし率 */
@@ -229,8 +241,30 @@ export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): {
   const mountain = 0.8 * smoothstep(1500, 5000, e) * relief;
   // ホットスポット: マントルプルーム
   let hotspot = 0;
-  for (const h of hotspots) hotspot += h.strength * Math.exp(-((hotspotKm(i, h) / 350) ** 2));
+  const gain = (world.params?.terrainVersion ?? 1) >= 3 ? MANA.plumeGainV3 : 1;
+  for (const h of hotspots) hotspot += gain * h.strength * Math.exp(-((hotspotKm(i, h) / PLUME_RADIUS_KM) ** 2));
   return { rift, arc, collision, mountain, hotspot, activity, reliefActivity: relief };
+}
+
+/** マントルプルームの発生源の広がり [km]（exp(-(km/r)²)。火道の放出の範囲にも使う） */
+export const PLUME_RADIUS_KM = 350;
+
+/**
+ * 現役のホットスポット火山の火道の強さ 0..1（地形モデル 3 の火山列の現役の火山だけ。版 1・2 の世界は 0）。
+ * 現役の火山からの距離 km で exp(-(km/PLUME_RADIUS_KM)²) の最大
+ */
+export function ventAt(world: World, i: number): number {
+  const vols = world.secondary?.volcanoes;
+  if (!vols) return 0;
+  const g = getGrid();
+  let best = 0;
+  for (const vo of vols) {
+    if (!vo.active) continue;
+    const dot = g.vx[i] * g.vx[vo.cell] + g.vy[i] * g.vy[vo.cell] + g.vz[i] * g.vz[vo.cell];
+    const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
+    best = Math.max(best, Math.exp(-((km / PLUME_RADIUS_KM) ** 2)));
+  }
+  return best;
 }
 
 export function generateHotspots(seed: string): Hotspot[] {
@@ -278,7 +312,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     source[i] = out * (p.rift + p.arc + p.collision + p.mountain + p.hotspot);
     ley[i] = Math.exp(-world.boundary.distanceKm[i] / 200);
     // 高山の放出も活動している山だけ（古い山地では断層が閉じていて地表へ抜けにくい）
-    emitRate[i] = manaEmitRate(elev[i], p.reliefActivity, ley[i]);
+    // 地形モデル 3: 現役のホットスポット火山の火道からも放出する（版 1・2 は ventAt = 0）
+    emitRate[i] = manaEmitRate(elev[i], p.reliefActivity, ley[i]) + M.emitVent * ventAt(world, i);
   }
 
   // ---------------- 地殻内: 拡散（地脈で高伝導）の定常解（ガウス・ザイデル）

@@ -43,7 +43,8 @@ describe('C13 成立の出来事の記録', () => {
 
 describe('C14 遷都の記録（relocate）', () => {
   it('歴史エンジン版 19・乱数版 3（記録の追加だけ。乱数の引き方は変えない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(19);
+    // 次の作業 6 周目で 20（地形モデル 3 の生成の調整）。今の版の固定は terrainP6.test.ts に移した
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(19);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 
@@ -52,10 +53,26 @@ describe('C14 遷都の記録（relocate）', () => {
     const rel = h.events.map((e, k) => ({ e, k })).filter((x) => x.e.kind === 'relocate');
     expect(rel.length).toBe(h.diag.capitalLost - h.diag.collapse);
     expect(rel.length).toBeGreaterThan(5);
+    let ended = 0;
     for (const { e, k } of rel) {
       expect(expectedTitle(h, e)).toBe(e.title);
       const v = verifyEventRecord(h, k);
       expect(v.titleProblem, e.title).toBeNull();
+      // 次の作業 6 周目: 遷都した国が同じターンの後の出来事（併合・滅亡）でなくなった場合は、この年の記録に首都がなく、遷都先の段は照合できない段に分かれる
+      // （isekai の地形モデル 3 の調整後の歴史で 2 件）。前提（国の滅亡の年がこの年・この年の記録に首都がない・後に併合・滅亡の出来事がある）を確かめ、
+      // それ以外の照合できない段は 0 のまま
+      const b = e.polities[0];
+      if (h.polities[b].fell === e.year && !(snapshotAt(h, e.year).capital[b] >= 0)) {
+        ended++;
+        expect(h.events.some((x, j) => j > k && x.year === e.year && (x.kind === 'annex' || x.kind === 'fall') && x.outcome?.loser === b), e.title).toBe(true);
+        expect(v.unverified.some((u) => u.text.endsWith('に遷都する')), e.title).toBe(true);
+        // 照合できない理由は、この場合の理由（と、分岐の結果を出来事の単位で扱うための巻き添え「分岐の結果をすべて照合できなかった」）だけ
+        for (const u of v.unverified) expect(u.reason, e.title).toMatch(/分岐の結果をすべて照合できなかった|同じターンの後の出来事（併合・滅亡）で国がなくなり/);
+        const br = branchIssues(e, byIdOf(e), (p) => h.polities[p]?.name ?? '', h)!;
+        expect(br.problems).toEqual([]);
+        expect(br.unverifiable!.some((x) => x.includes('同じターンの後の出来事（併合・滅亡）で国がなくなり'))).toBe(true);
+        continue;
+      }
       expect(v.unverified, e.title).toEqual([]);
       expect(v.computed.some((t) => t.endsWith('に遷都する'))).toBe(true);
       // 首都の選び方・崩壊の判定はモデルの規則の段（計算済みの歴史として断定しない）
@@ -66,6 +83,7 @@ describe('C14 遷都の記録（relocate）', () => {
       // 遷都先は、残った州の一覧にあり、この年の記録の首都（同じターンの後でまた動いた場合を除く）
       expect(snapshotAt(h, e.year).capital[e.polities[0]]).toBe(e.province);
     }
+    expect(ended).toBeLessThanOrEqual(3);
   });
 
   it('定型文の一覧と意味の対応に、遷都の 3 つの段がある（すべて record で主張ごとの検査つき）', () => {
@@ -121,7 +139,8 @@ describe('C14 遷都の記録（relocate）', () => {
 // 次の作業 5 周目の残り（4 周目の持ち越し）: 監査 C01/C26（魔導国なのに魔法をほとんど使わない）と C03（特化が魔導産業なのに魔石の配分が 5% 未満）の表示説明。
 // 分類・政体の判定は変えず、成立時の根拠と現状の区別・魔導産業の富の出どころを書く
 describe('C01/C26・C03 の表示説明', () => {
-  it.each(['charlie', 'delta'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 6 周目: 地形モデル 3 の調整後の delta には該当する国がなくなった（空振りさせないため、該当のある iota に替えた）
+  it.each(['charlie', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {

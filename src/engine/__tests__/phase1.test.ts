@@ -250,6 +250,9 @@ describe('ディープタイム（+5,000万年）', () => {
       // 地史で低地が減るのは版 2 でも同じ（版 2 の alpha 0.241・12345 0.204・zephyr 0.235・c3 0.185、+100 Myr）で、版 3 だけの問題ではない。
       // 焼き込みの割合を 0.18 → 0.05 にしても 0.01 も変わらない。基準（0.25）は生成時の地形には残し、地史はこの値を下回らない歯止め（仮置き）にして、地史の調整は次周に回す。
       // 次の作業 5 周目: 歯止めの範囲を説明と合わせ、版 3 全体ではなく「terra-42 の版 3」だけにした（Codex の指摘。他のシード・版は基準 0.25 のまま）
+      // 次の作業 6 周目: 残す（+50 Myr 0.248、+100 Myr 0.207）。切り分けると二次地形は原因でなく（成因を 1 つずつ外しても 0.199〜0.220）、
+      // 地史の衝突の造山（advanceDeepTime の 0.1 × 衝突）を外すと 0.254、残りは版 3 の外向きの運動が続いて陸が高緯度へ寄り氷床が載る分。
+      // 地史（advanceDeepTime）の版 3 の扱いの見直しが要るため次周（docs/fix-report.md「次の作業 6 周目」）
       expect(w.stats.lowland).toBeGreaterThanOrEqual(KNOWN_PALEO_LOWLAND_MIN[`terra-42|t${w0.params.terrainVersion}`] ?? 0.25);
       expect(seamRatio(w.elevation, w.width, w.height)).toBeLessThan(2.0);
     }

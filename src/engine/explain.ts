@@ -6,7 +6,7 @@ import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailing
 import { IRRIGATION_RATIO, LIMIT_INFO, Limit, SOIL_INFO, Soil } from './ecology';
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
-import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts } from './mana';
+import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts, ventAt } from './mana';
 import { waterKind } from './water';
 import { MONSTER_CAPACITY_COST } from './monsters';
 import { regionalTraits } from './character';
@@ -419,6 +419,9 @@ function explainMana(world: World, i: number): Explanation {
     });
   }
   if (parts.hotspot > 0.2) reasons.push({ cause: 'ホットスポット（マントルプルーム）', effect: '地球深部から直接マナが噴き上がる', sign: 'up' });
+  // 地形モデル 3: 現役のホットスポット火山の火道（mana.ts ventAt・MANA.emitVent）
+  const vent = ventAt(world, i);
+  if (vent > 0.2) reasons.push({ cause: `現役のホットスポット火山の火道（火道の強さ ${fmt(vent * 100)}%）`, effect: 'プルームのマナが地殻の中で広がる前に、開いた火道から地表へ噴き出す', sign: 'up' });
   if (m.ley[i] > 0.5) reasons.push({ cause: `地脈 ${fmt(m.ley[i] * 100)}%`, effect: 'プレート境界の破砕帯がマナの通り道（レイライン）になっている', sign: 'up' });
   const local = 0.6 * m.emission[i];
   if (m.ambient[i] > local * 1.5) reasons.push({ cause: '卓越風', effect: '風上の湧出地から大気に乗って運ばれてきたマナが大半', sign: 'neutral' });

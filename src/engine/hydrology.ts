@@ -21,6 +21,12 @@ export const SOURCE_RATIO = 0.02;
 export const MIN_RIVER_LENGTH = 15;
 export const MIN_TRIBUTARY_LENGTH = 5;
 export const MAX_SYSTEMS_PER_CONTINENT = 15;
+/**
+ * 描画する川のセル（細い源流を含む）の陸地に対する上限（地形モデル 3 だけ。次の作業 6 周目）。
+ * 超えたら、細い源流の延長（SOURCE_RATIO 以上の上流セル）を流量の小さい上流端から削る。
+ * 本流・支流（HEADWATER_RATIO 以上）は削らない。版 1・2 は従来どおり（削らない）
+ */
+export const RIVER_MAX_DRAWN_FRACTION = 0.05;
 /** 陸塊のセル数あたりの水系上限（120 セルごとに 1 水系） */
 export const CELLS_PER_SYSTEM = 120;
 /** 湖とみなす最小湛水深 [m] と最小セル数 */
@@ -488,6 +494,8 @@ export function computeHydrology(world: World): HydrologyField {
     continent: number;
     terminal: RiverTerminal;
     basin: number;
+    /** 各 path の先頭にある細い源流の延長のセル数 */
+    extLens: number[];
   }
   const candidates: Candidate[] = [];
   const distToMouth = new Int32Array(N).fill(-1);
@@ -520,6 +528,7 @@ export function computeHydrology(world: World): HydrologyField {
     sources.sort((a, b) => distToMouth[b] - distToMouth[a]);
     const used = new Set<number>();
     const paths: number[][] = [];
+    const extLens: number[] = [];
     for (const s of sources) {
       const path: number[] = [];
       let c = s;
@@ -544,6 +553,7 @@ export function computeHydrology(world: World): HydrologyField {
       path.unshift(...ext);
       if (!joined && out >= 0) path.push(out);
       paths.push(path);
+      extLens.push(ext.length);
     }
     candidates.push({
       mouth,
@@ -554,6 +564,7 @@ export function computeHydrology(world: World): HydrologyField {
       continent: continentId[mouth],
       terminal,
       basin: terminal === 'lake' ? basinOf[out] : terminal === 'sink' ? basinOf[mouth] : -1,
+      extLens,
     });
   }
 
@@ -562,6 +573,7 @@ export function computeHydrology(world: World): HydrologyField {
   const perContinent = new Map<number, number>();
   const rivers: RiverSegment[] = [];
   const systems: RiverSystem[] = [];
+  const chosen: Candidate[] = [];
   for (const c of candidates) {
     const limit = Math.min(
       MAX_SYSTEMS_PER_CONTINENT,
@@ -570,6 +582,11 @@ export function computeHydrology(world: World): HydrologyField {
     const used = perContinent.get(c.continent) ?? 0;
     if (used >= limit) continue;
     perContinent.set(c.continent, used + 1);
+    chosen.push(c);
+  }
+  // 地形モデル 3: 描画する川が陸地の RIVER_MAX_DRAWN_FRACTION を超えるなら、細い源流の延長を上流端から削る
+  if ((world.params.terrainVersion ?? 1) >= 3) trimSourceExtensions(chosen, flux, elev);
+  for (const c of chosen) {
     const sys: RiverSystem = {
       id: systems.length,
       mouth: c.mouth,
@@ -610,6 +627,53 @@ export function computeHydrology(world: World): HydrologyField {
 }
 
 /** 流向の木の上流 → 下流の順（Kahn 法）。陸セルのみ */
+/**
+ * 細い源流の延長の削り（地形モデル 3）。描画する陸のセルが陸地の RIVER_MAX_DRAWN_FRACTION 以下になる最小の流量の下限を求め、
+ * 各 path の先頭（延長部分）から、その下限に届かない上流端のセルを落とす（延長の途中から切らないので川はつながったまま）。
+ * 延長をすべて落としても上限を超えるなら、延長をすべて落とした状態で止める（本流・支流は削らない）
+ */
+export function trimSourceExtensions(chosen: { paths: number[][]; extLens: number[] }[], flux: Float32Array, elev: Float32Array): void {
+  let land = 0;
+  for (let i = 0; i < elev.length; i++) if (elev[i] >= 0) land++;
+  const limit = RIVER_MAX_DRAWN_FRACTION * land;
+  /** 下限 cut で削ったときの、各 path の先頭から落とすセル数 */
+  const dropFor = (path: number[], ext: number, cut: number) => {
+    let k = 0;
+    while (k < ext && flux[path[k]] < cut) k++;
+    return k;
+  };
+  const drawn = (cut: number) => {
+    const cells = new Set<number>();
+    for (const c of chosen)
+      c.paths.forEach((path, p) => {
+        for (let k = dropFor(path, c.extLens[p], cut); k < path.length; k++) if (elev[path[k]] >= 0) cells.add(path[k]);
+      });
+    return cells.size;
+  };
+  if (drawn(0) <= limit) return;
+  const cuts: number[] = [];
+  for (const c of chosen) c.paths.forEach((path, p) => { for (let k = 0; k < c.extLens[p]; k++) cuts.push(flux[path[k]]); });
+  const uniq = [...new Set(cuts)].sort((a, b) => a - b);
+  if (!uniq.length) return;
+  // 削る下限を二分探索（下限を上げるほど描画セルは減る）。どれでも超えるなら延長をすべて落とす
+  let lo = 0, hi = uniq.length; // uniq[k] より大きい（k 番目まで削る）下限は uniq[k] の次の値
+  const cutAt = (k: number) => (k >= uniq.length ? Infinity : uniq[k]);
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (drawn(cutAt(mid)) <= limit) hi = mid;
+    else lo = mid + 1;
+  }
+  const cut = cutAt(lo);
+  for (const c of chosen)
+    c.paths.forEach((path, p) => {
+      const k = dropFor(path, c.extLens[p], cut);
+      if (k > 0) {
+        c.paths[p] = path.slice(k);
+        c.extLens[p] -= k;
+      }
+    });
+}
+
 export function topologicalOrder(flowTo: Int32Array, elev: Float32Array): Int32Array {
   const N = flowTo.length;
   const indeg = new Int32Array(N);

@@ -11,6 +11,8 @@ import { provinceAvailableFrom, provinceEnv, provinceSuitability, specialtiesOf,
 
 const h = simulateHistory(generateWorld({ seed: 'isekai' }));
 const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+// 次の作業 6 周目: 地形モデル 3 の調整後の isekai・alpha には合流した音の事例がなくなった（空振りさせないため、事例のある beta を足した）
+const h3 = simulateHistory(generateWorld({ seed: 'beta' }));
 
 const base: Phonology = {
   consonants: ['p', 'b', 'm', 'w', 'f', 'v', 't', 'd', 'n', 'k', 'g', 'ŋ', 's', 'l', 'j', 'h'], vowels: ['i', 'e', 'a', 'o', 'u'],
@@ -55,7 +57,7 @@ describe('1. 魔族の発声は種族ごとに違い、話者構成で変わり�
   });
   it('実際の世界でも、合流した音は接触の主体の種族が出せない音で、その種族が話者の閾値以上を占め、共通語が声の言語', () => {
     let n = 0;
-    for (const x of [h, h2]) for (const c of x.cultures) {
+    for (const x of [h, h2, h3]) for (const c of x.cultures) {
       const ph = phonologyOf(x, c.id);
       for (const r of ph.rules) {
         expect(ph.contact!.partners).toContain(r.species);

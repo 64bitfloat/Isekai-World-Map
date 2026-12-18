@@ -819,7 +819,14 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const later = h.events.some((x, k) => k > idx && x.year === e.year && x.polities.includes(b) && (x.kind === 'relocate' || x.kind === 'collapse' || x.kind === 'fall' || x.kind === 'annex'));
     if (after.year !== e.year) unv(dest, '遷都: この年の記録がない');
     else if (after.capital[b] !== e.province) {
-      if (later) unv(dest, '遷都: 同じターンの後の出来事でまた首都が動き、この年の記録の首都では遷都先を確かめられない');
+      // 次の作業 6 周目: 同じターンの後の出来事（併合・滅亡）で国がなくなった場合は、この年の記録に首都がない。
+      // そのときも、遷都先がその後の移転の記録で遷都した国から出ていったこと（遷都の後も国の州だった）と、国の滅亡の年は照合する
+      const ended = h.polities[b]?.fell === e.year && !(after.capital[b] >= 0);
+      const endEvent = h.events.some((x, k) => k > idx && x.year === e.year && (x.kind === 'annex' || x.kind === 'fall') && x.outcome?.loser === b);
+      if (ended && endEvent) {
+        if (tm && !tm.some((m) => m.p === e.province && m.from === b)) prob(dest, `遷都先 ${destRef} が、国がなくなる同じターンの移転の記録で polity:${b} から出ていっていない（遷都の後に国の州だったことを確かめられない）`);
+        unv(dest, '遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり、この年の記録に首都がないので遷都先を確かめられない（遷都先が国の州だったことと滅亡の年は照合済み）');
+      } else if (later) unv(dest, '遷都: 同じターンの後の出来事でまた首都が動き、この年の記録の首都では遷都先を確かめられない');
       else prob(dest, `遷都先 ${destRef} が、この年の記録の首都（province:${after.capital[b]}）と違う`);
     }
     return { checked: true, problems, unverifiableSteps };

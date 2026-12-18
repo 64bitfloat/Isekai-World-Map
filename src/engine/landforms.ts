@@ -27,8 +27,8 @@ export const LANDFORM = {
   remnant: { amp: 0.075, boundaryKm: [250, 500] as [number, number], edgeWeight: 0.7 },
   /** 1c ホットスポット火山列 */
   hotspot: { amp: 0.12, spacingKm: 260, maxAgeMyr: 80, decayMyr: 22, activeMyr: 5, radiusKm: 120, minSpeedCm: 0.3 },
-  /** 1d アイソスタシー隆起: ドームの高さと、縁の窪地の深さ（ドームの高さに対する割合） */
-  isostatic: { amp: 0.028, rimDepth: 0.4 },
+  /** 1d アイソスタシー隆起: ドームの高さ、縁の窪地の深さ（ドームの高さに対する割合）、ドームの立ち上がり・最大・縁の窪地の位置（今の氷床の縁から何度低緯度側か。次の作業 6 周目） */
+  isostatic: { amp: 0.028, rimDepth: 0.4, domeFromDeg: 14, domeFullDeg: 5, rimDeg: 15 },
   /** 成因タグを付ける二次隆起の下限（正規化高度単位） */
   tagMin: 0.012,
 };
@@ -134,10 +134,10 @@ export function computeSecondary(world: World, noise: Noise3D, tect: Float32Arra
       const lump = smoothstep(-0.2, 0.35, noise.fbm(x * 3.3 - 8.1, y * 3.3 + 17.9, z * 3.3 - 2.4, 3));
       remnantRaw[i] = L.remnant.amp * old * interior * lump * cont;
     }
-    // 1d アイソスタシー隆起: 今の氷床の縁（iceLat）より 8〜20 度低緯度側から立ち上がるドーム。今の氷床の下は重しが残るので低め
+    // 1d アイソスタシー隆起: 今の氷床の縁（iceLat）より domeFromDeg（14）度低緯度側から立ち上がり domeFullDeg（5）度で最大のドーム（旧氷床の厚かった中心側。次の作業 6 周目に 20→9 度から変更）。今の氷床の下は重しが残るので低め
     const a = Math.abs(g.latDeg(i));
-    const dome = smoothstep(iceLat - 20, iceLat - 9, a) * (1 - 0.6 * smoothstep(iceLat, iceLat + 12, a));
-    const rimU = (a - (iceLat - 21)) / 3;
+    const dome = smoothstep(iceLat - L.isostatic.domeFromDeg, iceLat - L.isostatic.domeFullDeg, a) * (1 - 0.6 * smoothstep(iceLat, iceLat + 12, a));
+    const rimU = (a - (iceLat - L.isostatic.rimDeg)) / 3;
     const rim = Math.exp(-rimU * rimU);
     const wav = 0.75 + 0.25 * noise.fbm(x * 2.2 + 3.3, y * 2.2 + 41.1, z * 2.2 - 9.9, 3);
     iso[i] = L.isostatic.amp * (dome * wav - L.isostatic.rimDepth * rim) * cont;
