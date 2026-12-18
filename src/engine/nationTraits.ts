@@ -149,7 +149,7 @@ export function arcaneFoundingNote(h: History, id: number, year: number, nationD
     out.push(claim('computed', 'fictional', `→ 起源の州は ${year} 年の記録で領内にない（${o >= 0 && s.owner[o] >= 0 ? `${h.polities[s.owner[o]].name}の領土` : '無主か不明'}）。成立時の根拠の土地を失っている`, ref));
   } else {
     const om = demonOrigin(h.world, h.map.provinces, o).magic;
-    out.push(claim('computed', 'fictional', `→ 起源の州は領内にあり、その州の魔族の魔法は ${om.toFixed(2)}（国全体の住民 1 人あたりは ${nationDemonMagic.toFixed(2)}${om >= DEMON_MAGIC_MIN && nationDemonMagic < DEMON_MAGIC_MIN ? '。国が広がって、魔族の多い起源の州の比重が薄まった' : ''}）`, ref));
+    out.push(claim('computed', 'fictional', `→ 起源の州は領内にあり、その州の魔族の魔法は ${om.toFixed(2)}（国全体の住民 1 人あたりは ${nationDemonMagic.toFixed(2)}${om >= DEMON_MAGIC_MIN && nationDemonMagic < DEMON_MAGIC_MIN ? '。現在の国全体の平均は起源の州より低く、分類の基準に届かない' : ''}）`, ref));
     if (basis.includes('arcane')) out.push(claim('computed', 'fictional', `→ 人の魔導の根拠だった魔石は、${year} 年には産業・軍事とも需要の 5% 未満しか配分されていない（産地の枯渇・喪失か、配分の不足。どちらかは計算から区別していない）`, ref));
   }
   return out;
