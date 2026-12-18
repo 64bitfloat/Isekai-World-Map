@@ -219,3 +219,14 @@ describe('河川等: 物理的に説明できる形で増やす', () => {
     expect(minor(world('isekai', 2)).length).toBe(0);
   });
 });
+
+describe('水の上限の表示文（Codexレビュー11周目P2）', () => {
+  it('上限が効いていない理由を区分で出し分ける（水源なしでも「常時の水源がある」と書かない）', () => {
+    const base = { limited: 0, capacity: 1000, uncapped: 1000, recharge: 0 };
+    const dry = aridWaterText({ ...base, cells: { rain: 0, perennial: 0, oasis: 0, wadi: 1, dry: 2 } })!;
+    expect(dry.body).toContain('水の上限による収容力の減少はない');
+    expect(dry.body).not.toContain('常時の水源がある');
+    const wet = aridWaterText({ ...base, cells: { rain: 1, perennial: 3, oasis: 0, wadi: 0, dry: 0 } })!;
+    expect(wet.body).toContain('すべて常時の水源がある');
+  });
+});

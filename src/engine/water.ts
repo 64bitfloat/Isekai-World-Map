@@ -197,9 +197,12 @@ export function aridWaterText(w: AridWater): { body: string; meta: string[] } | 
     w.cells.dry ? `水源なし ${w.cells.dry}` : '',
   ].filter(Boolean).join('・');
   const cut = w.uncapped > 0 ? 1 - w.capacity / w.uncapped : 0;
+  // limited=0 は「常時の水源がある」とは限らない: ワジ・オアシス・水源なしでも元の収容力が上限以下なら効かない（Codexレビュー11周目P2）
   const body = w.limited
     ? `乾燥地の水が人口を抑える: 人口収容力 ${man(w.capacity)}（水の上限がなければ ${man(w.uncapped)}。${Math.round(cut * 100)}% 減）`
-    : `乾燥気候の区画はあるが、水の上限は効いていない（常時の水源がある）`;
+    : w.cells.perennial === arid
+      ? `乾燥気候の区画はあるが、水の上限は効いていない（乾燥気候の区画はすべて常時の水源がある）`
+      : `乾燥気候の区画はあるが、水の上限による収容力の減少はない（元の収容力が水の上限以下）`;
   const meta = [
     `乾燥気候の区画 ${arid}（${parts}）${w.cells.rain ? `、乾燥気候でない区画 ${w.cells.rain}` : ''}`,
     ...(w.limited ? [`水の上限が効いた区画 ${w.limited}、帯水層の涵養の合計 ${w.recharge.toFixed(1)} m³/s`] : []),
