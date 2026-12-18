@@ -88,7 +88,7 @@ describe('1. 地殻の活動性と高山項', () => {
     expect([...inactive.values()].reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
   });
 
-  it('説明: 活動していない高い山地では「古い山地で活動しておらず、マナは漏れていない」と書き、活動的な高山では活動中の山地と書く', () => {
+  it('説明: 活動していない高い山地では「古い山地で活動しておらず、マナはほとんど漏れていない」と書き、活動的な高山では活動中の山地と書く', () => {
     let quiet = 0, active = 0;
     for (const s of SEEDS) {
       const w = world(s);
@@ -100,12 +100,15 @@ describe('1. 地殻の活動性と高山項', () => {
         if (p.activity < 0.2 && p.mountain <= 0.15) {
           quiet++;
           expect(text).toContain('活動していない古い山地');
-          expect(text).toContain('マナは漏れていない');
+          // 高山の項の活動性は 0 ではなく上限（GENESIS_ACTIVITY_CAP）なので「ほとんど漏れていない」（51c5258 の文の変更に追随）
+          expect(text).toContain('マナはほとんど漏れていない');
           expect(text).not.toContain('活動中の山地');
+          // 地形モデル 3 の世界（二次地形あり）で「地形モデル 1・2 の世界では」と書かない
+          if (w.secondary) expect(text).not.toContain('地形モデル 1・2');
         } else if (p.mountain > 0.15) {
           active++;
           expect(text).toContain('活動中の山地');
-          expect(text).not.toContain('マナは漏れていない');
+          expect(text).not.toContain('漏れていない');
         }
       }
     }

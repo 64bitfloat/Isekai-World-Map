@@ -400,7 +400,10 @@ describe('R7 P1-5 地名: 安定した識別子で、名前・代表セル・構
     const a = recs(h);
     const rivers = [...a.values()].filter((f) => f.kind === 'river');
     expect(rivers.length).toBeGreaterThan(1);
-    const [r1, r2] = rivers;
+    // 名前の違う 2 本を選ぶ（同じ名前の川どうしを入れ替えても何も変わらない。地形モデル 3 の isekai では先頭の 2 本が同じ名前）
+    const r1 = rivers[0];
+    const r2 = rivers.find((f) => f.name !== r1.name)!;
+    expect(r2).toBeDefined();
     // 名前を入れ替えた（＝名前が別の川に移った）地誌
     const b = new Map(a);
     b.set(r1.key, { ...r1, name: r2.name });

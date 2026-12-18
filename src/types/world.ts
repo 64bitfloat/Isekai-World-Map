@@ -26,7 +26,7 @@ export interface WorldParams {
   /** 主要プレート枚数（5〜14）。小プレート2〜3枚は自動追加 */
   plateCount: number;
   /**
-   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は DEFAULT_PARAMS の版（今は 2。3 は選べる）、
+   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は DEFAULT_PARAMS の版（今は 3。1・2 は同じ大陸図を作り直す再現用に選べる）、
    * この項目のない古い保存は 1 として読む（同じシードで同じ大陸図を作り直せるように）
    */
   terrainVersion: 1 | 2 | 3;
@@ -49,8 +49,8 @@ export const DEFAULT_PARAMS: WorldParams = {
   moisture: 1.0,
   manaOutput: 1.0,
   plateCount: 9,
-  // 地形モデル 3 は選べるが、新しい世界の既定は 2 のまま（次の作業 3 周目の判断: 版 3 の世界では歴史の監査テストに未対応の事例が出るため。docs/fix-report.md）
-  terrainVersion: 2,
+  // 新しい世界の既定は地形モデル 3（次の作業 4 周目で 2 から切り替え。docs/fix-report.md）。古い保存の版の欠落は版 1 として読む（historySession.ts parseSave・useWorldStore.ts parseResume）
+  terrainVersion: 3,
   driftMyr: DEFAULT_DRIFT_MYR,
 };
 

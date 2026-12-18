@@ -74,7 +74,8 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
         }
       }
     });
-    expect(n).toBeGreaterThan(3000);
+    // 空振りしないことの下限。次の作業 4 周目に既定が地形モデル 3 になり、isekai の歴史の出来事が 1,868 → 1,261 件に減ったので 3000 → 2000（照合した差し込み値は 2,343）
+    expect(n).toBeGreaterThan(2000);
     // 資源は地図の鉱床、地形は地図の境、宗教・民族は年ごとの記録（前の年だけでなく同じ年も）・一覧と照合した
     for (const g of ['deposit', 'border', 'snapshot', 'record', 'religionList', 'cultureList', 'polityList']) expect(grounds[g] ?? 0, g).toBeGreaterThan(0);
   });
@@ -174,7 +175,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
     expect(r2.unverified.find((u) => u.text === bad2.claims![ds.s].text)?.reason).toMatch(/民族の一覧の分化の元/);
   });
 
-  it('定型文の record 109 種はすべて主張ごとの検査を持ち、検査が段で働かなければ（依存の条件・閾値の比較が合わなければ）歴史の枠に入らない', () => {
+  it('定型文の record 110 種はすべて主張ごとの検査を持ち、検査が段で働かなければ（依存の条件・閾値の比較が合わなければ）歴史の枠に入らない', () => {
     let rec = 0;
     for (const [kind, m] of Object.entries(TEMPLATE_SUPPORT)) {
       for (const [sk, v] of Object.entries(m)) {
@@ -188,7 +189,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
         if (sk.includes('{州')) expect(v.claims!.some((c) => c.check === 'region'), sk).toBe(true);
       }
     }
-    expect(rec).toBe(109); // 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した
+    expect(rec).toBe(110); // 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した。次の作業 4 周目で地形モデル 3 の世界に現れた国境の干ばつを戻した（検査は 5d5ef99 の時と同じ）
     // 「met:」の主張: 依存の条件の計算値の成否を消すと、その段は「検査が働かなかった」で外れる
     const k = h.events.findIndex((e) => e.kind === 'war' && (e.claims ?? []).some((c) => c.text.includes('は海に面する') && verifyEventRecord(h, h.events.indexOf(e)).computed.includes(c.text)));
     const e = h.events[k];
@@ -305,7 +306,8 @@ describe('R12 P2-4 新しい記録（moves・expansions・slots・同定の計�
         expect((e.claims ?? []).some((c) => (c.slots ?? []).some((x) => x.factId === f.id))).toBe(false);
       }
     }
-    expect(a.slots.total).toBeGreaterThan(3000);
+    // 下限は 3000 → 2000（次の作業 4 周目: 既定の地形モデル 3 で isekai の出来事が約 3 分の 2 になったため。差し込み値は 2,345）
+    expect(a.slots.total).toBeGreaterThan(2000);
     expect(a.slots.problems).toBe(0);
     expect(a.ident.total).toBeGreaterThan(500);
     expect(a.ident.labelMismatch).toBe(0);

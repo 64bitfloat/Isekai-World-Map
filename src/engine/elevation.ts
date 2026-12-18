@@ -20,7 +20,7 @@ import { SphereGrid, smoothstep, sphereBlur } from './sphere';
  *     大陸配置（supercontinent.ts）に、成因タグ付きの二次地形（landforms.ts）を足す。主山脈の係数は 2 と同じ
  */
 export type TerrainVersion = 1 | 2 | 3;
-/** 実装済みの最新の版（新しい世界の既定は types/world.ts DEFAULT_PARAMS.terrainVersion。今は 2） */
+/** 実装済みの最新の版（新しい世界の既定は types/world.ts DEFAULT_PARAMS.terrainVersion。今は 3） */
 export const LATEST_TERRAIN_VERSION: TerrainVersion = 3;
 /** v2: 大陸地殻の面積の目標（海洋面積 7 割の既定で、陸が 3 割前後になる大きさ） */
 const V2_CRUST_SHARE = 0.36;

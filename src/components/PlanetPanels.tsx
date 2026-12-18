@@ -7,6 +7,7 @@ import { getGrid } from '../engine/sphere';
 import { Koppen, type World } from '../types/world';
 import { useEffect, useMemo, useRef } from 'react';
 import { SectionTitle } from './ui';
+import { terrainVersionLabel } from './terms';
 import { MOUNTAIN_M, terrainStats } from '../engine/terrainStats';
 
 interface SliderProps {
@@ -217,13 +218,11 @@ function TerrainBias({ world }: { world: World }) {
         <span>複数プレートの大陸</span>
         <span className="text-right text-slate-200">{fmtPct(t.multiPlateContinents)}（{t.continents}）</span>
         <span>地形の版</span>
-        <span className="text-right text-slate-200">{TERRAIN_VERSION_LABEL[world.params.terrainVersion ?? 1]}</span>
+        <span className="text-right text-slate-200">{terrainVersionLabel(world.params.terrainVersion ?? 1)}</span>
       </div>
     </section>
   );
 }
-
-export const TERRAIN_VERSION_LABEL: Record<number, string> = { 1: '旧（プレート）', 2: '大陸核（既定）', 3: '超大陸の分裂（試験）' };
 
 /** 地形モデル 3: 超大陸 → 分裂の途中 → 現在の大陸地殻（同じ剛体回転を途中の時間で止めたもの。プレビューのみ） */
 function SupercontinentHistory({ world }: { world: World }) {

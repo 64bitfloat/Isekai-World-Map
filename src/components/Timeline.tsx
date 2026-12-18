@@ -10,7 +10,7 @@ import { BLANK_INFO, blankCounts, MAP_FILTER_NAME, polityTiers, TIER_NAME, CONFL
 import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
 import { BTN, BTN_ACCENT, BTN_DANGER, BTN_PRIMARY, SectionTitle } from './ui';
-import { CELL_NOTE } from './terms';
+import { CELL_NOTE, TERRAIN_VERSION_ORDER, terrainVersionLabel } from './terms';
 
 export function eraName(year: number): string {
   return year < 1000 ? '青銅器時代' : year < 1500 ? '青銅器・鉄器の移行期' : year < 2400 ? '鉄器時代' : '中世後期';
@@ -120,7 +120,7 @@ function WorldBar() {
           <Hourglass className="h-3.5 w-3.5" /> +5,000万年
           {world && <span className="font-mono text-[10px] text-slate-400">（{world.ageMyr} Myr）</span>}
         </button>
-        <label className="flex items-center gap-1 text-[11px] text-slate-400" title="地形の生成の版。同じシードでも版が違えば別の大陸になる（前の版の大陸を作り直すときは旧を選ぶ）">
+        <label className="flex items-center gap-1 text-[11px] text-slate-400" title="地形の生成の版。同じシードでも版が違えば別の大陸になる（前の版で作った大陸を作り直すときは、その版（再現用）を選ぶ）">
           地形
           <select
             value={terrainVersion}
@@ -131,9 +131,9 @@ function WorldBar() {
             }}
             className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-100 outline-none focus:border-sky-500"
           >
-            <option value={2}>大陸核（既定）</option>
-            <option value={3}>超大陸の分裂（試験）</option>
-            <option value={1}>旧（プレート）</option>
+            {TERRAIN_VERSION_ORDER.map((v) => (
+              <option key={v} value={v}>{terrainVersionLabel(v)}</option>
+            ))}
           </select>
         </label>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">

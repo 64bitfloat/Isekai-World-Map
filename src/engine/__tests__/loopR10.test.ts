@@ -54,7 +54,9 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
       }
       miss += r.unverified.filter((u) => u.reason.split(' / ').some((x) => x.includes('定型文') && !x.startsWith('定型文の主張「'))).length; // ループ 12: 主張ごとの検査が働かなかった理由（差し込み値の照合不能などの帰結）は定型文の不一致ではない
     });
-    expect(comp).toBeGreaterThan(9000);
+    // 空振りしないことの下限。次の作業 4 周目に既定が地形モデル 3 になり、isekai の歴史の出来事が 1,868 → 1,261 件に減ったので 9000 → 5000
+    // （照合した段は 6,953。照合の中身の検査は変えていない）
+    expect(comp).toBeGreaterThan(5000);
     // 一覧を集めた歴史（isekai を含む）では、定型文に一致しない計算値の段はない
     expect(miss).toBe(0);
     expect(CLAIM_TEMPLATE_SOURCE.histories.some((x) => x.includes('isekai'))).toBe(true);
@@ -89,7 +91,9 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
         miss++;
       }
     });
-    expect(comp).toBeGreaterThan(9000);
+    // 空振りしないことの下限。次の作業 4 周目に既定が地形モデル 3 になり、isekai の歴史の出来事が 1,868 → 1,261 件に減ったので 9000 → 5000
+    // （照合した段は 6,953。照合の中身の検査は変えていない）
+    expect(comp).toBeGreaterThan(5000);
     expect(miss).toBe(0);
     expect(sameName).toBeLessThanOrEqual(3);
   }, 120_000);

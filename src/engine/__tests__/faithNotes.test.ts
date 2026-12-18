@@ -9,10 +9,17 @@ import { nationTraits } from '../nationTraits';
 
 const YEARS = [1000, 2000, 3000];
 const histories = new Map<string, History>();
-const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
-  return histories.get(seed)!;
+const hist = (seed: string, terrainVersion?: 2) => {
+  const key = terrainVersion ? `${seed}|t${terrainVersion}` : seed;
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld(terrainVersion ? { seed, terrainVersion } : { seed })));
+  return histories.get(key)!;
 };
+/**
+ * 特定の事例（charlie の聖都の教国、bravo の泉の信仰など）を使う試験は、事例を見つけた地形モデル 2 の世界に固定する
+ * （次の作業 4 周目で既定が版 3 になり、同じシードでも別の大陸・歴史になったため。試すのは表示の関数で、世界には依らない）。
+ * 監査の該当例すべてを確かめる試験は既定（版 3）の世界で回す
+ */
+const hist2 = (seed: string) => hist(seed, 2);
 const kinds = (h: History, id: number, year: number) => faithNotes(h, id, year).map((n) => n.kind);
 const capRelKind = (h: History, s: Snapshot, id: number) => {
   const r = s.religion[s.capital[id]];
@@ -150,7 +157,7 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
   });
 
   it('charlie 1000 年: 聖都から生まれ、今もその宗教（天空神など）を奉じる教国は「ずれ」ではなく奉じる宗教の説明になる', () => {
-    const h = hist('charlie');
+    const h = hist2('charlie');
     const s = snapshotAt(h, 1000);
     const cases = politiesAt(h, 1000).filter((x) => {
       const p = h.polities[x.id];
@@ -192,9 +199,9 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
 });
 
 describe('作り物の条件: 教国・マナの薄さの説明の出し分け', () => {
-  /** bravo 1000 年の、首都の信仰が泉・魔導系でない教国 */
+  /** bravo 1000 年の、首都の信仰が泉・魔導系でない教国（地形モデル 2 の世界: 泉の信仰がある歴史） */
   const pick = () => {
-    const h = hist('bravo');
+    const h = hist2('bravo');
     const s = snapshotAt(h, 1000);
     const x = politiesAt(h, 1000).find((y) => h.polities[y.id].kind === 'theocracy' && !isSpiritualFaith(capRelKind(h, s, y.id)))!;
     return { h, id: x.id };

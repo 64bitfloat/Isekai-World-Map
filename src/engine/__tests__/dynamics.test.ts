@@ -30,13 +30,14 @@ describe('1. 地形モデル', () => {
     }
   });
 
-  it('新しい世界はモデル 2。版のない保存はモデル 1 として読み、記録の鍵もモデル 1 は前と同じ', () => {
-    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(2);
+  it('新しい世界はモデル 3（次の作業 4 周目から）。版のない保存はモデル 1 として読み、記録の鍵もモデル 1・2 は前と同じ', () => {
+    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(3);
     const save = parseSave({ version: 2, engine: 3, rng: 2, phase1: { params: { seed: 'old', oceanFraction: 0.7, globalTemperature: 15, moisture: 1, manaOutput: 1, plateCount: 9 }, ops: [] }, year: 0, pending: null, policy: {}, choices: [] });
     expect(save!.phase1.params.terrainVersion).toBe(1);
     const w1 = generateWorld({ seed: 'k', terrainVersion: 1 });
     expect(worldKey(w1)).toBe('k|0.7|15|1|1|9|0|quantile');
-    expect(worldKey(generateWorld({ seed: 'k' }))).toBe('k|0.7|15|1|1|9|0|quantile|t2');
+    expect(worldKey(generateWorld({ seed: 'k', terrainVersion: 2 }))).toBe('k|0.7|15|1|1|9|0|quantile|t2');
+    expect(worldKey(generateWorld({ seed: 'k' }))).toBe('k|0.7|15|1|1|9|0|quantile|t3|d240');
   });
 
   const SEEDS = ['isekai', 'alpha', 'terra-42', 'nova', 'zephyr', '12345'];

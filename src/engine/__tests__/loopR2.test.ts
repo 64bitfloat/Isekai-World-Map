@@ -226,14 +226,19 @@ describe('P1-5 特産の代理表示', () => {
 describe('P1-6 参照年より後の定住・人口・所有者・文化の成立を変えても、参照年までの起源・到達年・表示・代理指数は変わらない', () => {
   const Y = 1500;
   const after = (hh: History, f: (s: History['snapshots'][number]) => History['snapshots'][number]): History => ({ ...hh, snapshots: hh.snapshots.map((s) => (s.year <= Y ? s : f(s))) });
-  const variants: [string, History][] = [
-    ['定住時点（参照年より後に、未定住の州へ民族を置く）', after(h, (s) => ({ ...s, culture: Int16Array.from(s.culture, (c) => (c < 0 ? 0 : c)) }))],
-    ['人口（参照年より後を 3 倍）', after(h, (s) => ({ ...s, population: Float32Array.from(s.population, (p) => p * 3) }))],
-    ['所有者（参照年より後の州の国を入れ替える）', after(h, (s) => ({ ...s, owner: Int16Array.from(s.owner, (o) => (o >= 0 ? (o + 1) % h.polities.length : o)) }))],
-    ['文化の成立（参照年より後に成立した民族の語族・成立年）', { ...h, cultures: h.cultures.map((c) => (c.founded > Y ? { ...c, family: c.family + 1000, founded: c.founded + 7 } : c)) }],
+  // 文化の成立の変更は、参照年より後に成立した民族がある歴史で試す（次の作業 4 周目: 既定の地形モデル 3 の isekai では
+  // 民族の成立が 820 年までで、変更が空振りする。isekai・alpha の順に探し、なければ事例のある地形モデル 2 の isekai）
+  const hasLate = (x: History) => x.cultures.some((c) => c.founded > Y);
+  const cultureBase = HS.find(hasLate) ?? simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 2 }));
+  const variants: [string, History, History][] = [
+    ['定住時点（参照年より後に、未定住の州へ民族を置く）', h, after(h, (s) => ({ ...s, culture: Int16Array.from(s.culture, (c) => (c < 0 ? 0 : c)) }))],
+    ['人口（参照年より後を 3 倍）', h, after(h, (s) => ({ ...s, population: Float32Array.from(s.population, (p) => p * 3) }))],
+    ['所有者（参照年より後の州の国を入れ替える）', h, after(h, (s) => ({ ...s, owner: Int16Array.from(s.owner, (o) => (o >= 0 ? (o + 1) % h.polities.length : o)) }))],
+    ['文化の成立（参照年より後に成立した民族の語族・成立年）', cultureBase, { ...cultureBase, cultures: cultureBase.cultures.map((c) => (c.founded > Y ? { ...c, family: c.family + 1000, founded: c.founded + 7 } : c)) }],
   ];
-  for (const [name, alt] of variants) {
+  for (const [name, base, alt] of variants) {
     it(name, () => {
+      const h = base;
       // 変更が実際に対象データを変えたこと
       const changed =
         alt.cultures !== h.cultures ? alt.cultures.some((c, i) => c !== h.cultures[i])

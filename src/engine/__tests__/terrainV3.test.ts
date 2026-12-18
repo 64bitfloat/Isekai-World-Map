@@ -1,7 +1,7 @@
 // 次の作業 3 周目: 超大陸の初期条件（地形モデル 3）と、成因タグ付きの二次地形・拡大時の表示ランク
 import { describe, expect, it } from 'vitest';
 import { advanceDeepTime, driftMyrOf, generateWorld } from '../world';
-import { BoundaryType, DEFAULT_DRIFT_MYR, DRIFT_MYR_RANGE, Genesis, type World } from '../../types/world';
+import { BoundaryType, DEFAULT_DRIFT_MYR, DEFAULT_PARAMS, DRIFT_MYR_RANGE, Genesis, type World } from '../../types/world';
 import { getGrid } from '../sphere';
 import { GENESIS_ACTIVITY_CAP, MANA, generateHotspots, manaEmitRate, manaSourceParts } from '../mana';
 import { GENESIS_INFO, LANDFORM, provinceLandformText } from '../landforms';
@@ -13,6 +13,7 @@ import { worldKey } from '../../ai/records';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 import { parseSave } from '../historySession';
 import { parseResume } from '../../store/useWorldStore';
+import { TERRAIN_VERSION_ORDER, terrainVersionLabel } from '../../components/terms';
 import { DISPLAY_RANK, rankAlpha, riverRank, riverRankThresholds, secondaryMarks } from '../../renderer/displayRank';
 
 /** 値の列の指紋（地形が 1 セルでも変われば変わる） */
@@ -63,9 +64,11 @@ describe('1. 版 1・2 の再現性と版 3 の決定論', () => {
     expect(b.params.driftMyr).toBe(DEFAULT_DRIFT_MYR);
   });
 
-  it('新しい世界の既定は版 2 のまま（版 3 は選ぶ）。分裂時間は範囲に収め、なければ既定値', () => {
-    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(2);
-    expect(generateWorld({ seed: 'k' }).paleo).toBeUndefined();
+  it('新しい世界の既定は版 3（次の作業 4 周目から。版 1・2 は選べる）。分裂時間は範囲に収め、なければ既定値', () => {
+    expect(DEFAULT_PARAMS.terrainVersion).toBe(3);
+    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(3);
+    expect(generateWorld({ seed: 'k' }).paleo).toBeDefined();
+    expect(generateWorld({ seed: 'k', terrainVersion: 2 }).paleo).toBeUndefined();
     expect(driftMyrOf({})).toBe(DEFAULT_DRIFT_MYR);
     expect(driftMyrOf({ driftMyr: 10 })).toBe(DRIFT_MYR_RANGE[0]);
     expect(driftMyrOf({ driftMyr: 9999 })).toBe(DRIFT_MYR_RANGE[1]);
@@ -333,6 +336,29 @@ describe('5. 新しいパラメータの保存・再開', () => {
     expect(fp(buildPhase1(old.phase1).elevation)).toBe('dfe2f2c5');
     const noDrift = generateWorld({ seed: 'k', terrainVersion: 3, driftMyr: undefined });
     expect(noDrift.params.driftMyr).toBe(DEFAULT_DRIFT_MYR);
+  });
+
+  it('既定が版 3 になっても、地形の版・分裂時間のない古い保存は版 1 の大陸図で作り直す（版 3 に化けない）。新しい大陸図の操作の記録は版 3', () => {
+    const old = parseSave({ version: 2, engine: 18, rng: 2, phase1: { params: { seed: 'k', oceanFraction: 0.7, globalTemperature: 15, moisture: 1, manaOutput: 1, plateCount: 9 }, ops: [] }, year: 0, pending: null, policy: {}, choices: [] })!;
+    expect(old.phase1.params.terrainVersion).toBe(1);
+    const w = buildPhase1(old.phase1);
+    expect(fp(w.elevation)).toBe('91d24666');
+    expect(w.paleo).toBeUndefined();
+    expect(w.secondary).toBeUndefined();
+    expect(worldKey(w)).toBe('k|0.7|15|1|1|9|0|quantile');
+    const r = parseResume({ v: 1, phase: 2, phase1: { params: { seed: 'k' }, ops: [] }, params: { seed: 'k' }, year: 500 })!;
+    expect(r.phase1.params.terrainVersion).toBe(1);
+    expect(r.params.terrainVersion).toBe(1);
+    expect(newPhase1({ seed: 'k' }).params.terrainVersion).toBe(3);
+  });
+
+  it('地形の版の表示: 既定の版（3）に「既定」、版 1・2 に「再現用」。「試験」は付けない。選択肢は既定の版が先頭で、3 つとも選べる', () => {
+    expect(terrainVersionLabel(DEFAULT_PARAMS.terrainVersion)).toBe('超大陸の分裂（既定）');
+    expect(terrainVersionLabel(2)).toBe('大陸核（再現用）');
+    expect(terrainVersionLabel(1)).toBe('旧プレート（再現用）');
+    for (const v of [1, 2, 3]) expect(terrainVersionLabel(v)).not.toContain('試験');
+    expect(TERRAIN_VERSION_ORDER[0]).toBe(DEFAULT_PARAMS.terrainVersion);
+    expect([...TERRAIN_VERSION_ORDER].sort()).toEqual([1, 2, 3]);
   });
 
   it('前回の続き（再開の状態）: 分裂時間を保ち、地形の版のない古い状態は版 1 として読む', () => {

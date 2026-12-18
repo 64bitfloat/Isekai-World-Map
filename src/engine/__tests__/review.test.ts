@@ -427,13 +427,23 @@ describe('§7 マナは流れ出る水の分だけ下流へ運ばれ、魔石は
     }
   });
 
-  it('マナ噴出量を増やすと魔石の供給が増え、枯渇が減る（相対評価で相殺されない）', () => {
+  // 次の作業 4 周目: 以前は「枯渇の件数が減る」も確かめていたが、マナを増やすと人口・国も増えて採掘が増えるので、件数は世界によって増える
+  // （地形モデル 2 の seed b で 30 → 47、版 3 の a で 47 → 59。版 2 の a で減っていたのは偶然）。件数の比較は外し、
+  // 相対評価で相殺されないこと（州ごとの初期在庫・年間供給が増え、どの州でも減らない）を絶対量で確かめる
+  it('マナ噴出量を増やすと魔石の供給（州ごとの初期在庫）が増える（相対評価で相殺されない）', () => {
     const base = reviewWorld('a');
     const rich = recalibrateWorld(base, { manaOutput: 4 });
-    const count = (w: typeof base) => simulateHistory(w).events.filter((e) => e.kind === 'deplete').length;
-    const nb = count(base), nr = count(rich);
-    expect(nb).toBeGreaterThan(0);
-    expect(nr).toBeLessThan(nb);
+    const hb = simulateHistory(base), hr = simulateHistory(rich);
+    expect(hb.events.filter((e) => e.kind === 'deplete').length).toBeGreaterThan(0);
+    // 年間供給 = 州の結晶化量（history.ts crystalSupply、初期在庫はその CRYSTAL_ACCUM_YEARS 年分）。結晶化量はセルごとに比べる
+    const cb = base.mana.crystal, cr = rich.mana.crystal;
+    const sum = (a: Float32Array) => a.reduce((x, y) => x + y, 0);
+    expect(sum(cr)).toBeGreaterThan(sum(cb) * 1.5);
+    let lower = 0;
+    for (let i = 0; i < cb.length; i++) if (cr[i] < cb[i] * (1 - 1e-6)) lower++;
+    expect(lower).toBe(0);
+    // 枯渇は相対評価の鉱床フラグではなく絶対量で起きる（豊かな世界でも人口が増えれば枯渇は起きうる）
+    expect(hr.events.filter((e) => e.kind === 'deplete').every((e) => e.province >= 0)).toBe(true);
   });
 });
 

@@ -88,9 +88,9 @@ describe('1a 魔族の発生と人口（2 系統と補充の上限）', () => {
         expect(np.total).toBeCloseTo(np.human + np.demon, 0);
       }
     }
-    // 魔族の多い国がある（魔族割合 > 0.2 の国は人口に魔族を含む）
-    const ids = politiesAt(h, 1000).map((r) => r.id);
-    expect(ids.some((id) => nationPopulation(h, id, 1000).demonShare > 0.2)).toBe(true);
+    // 魔族の多い国がある（魔族割合 > 0.2 の国は人口に魔族を含む）。どの年に現れるかは世界による
+    // （次の作業 4 周目: 既定の地形モデル 3 の isekai では 1000 年の最大が 0.200 ちょうどで、2000 年に 0.237。版 2 では 1000 年に 0.353）
+    expect(YEARS.some((year) => politiesAt(h, year).some((r) => nationPopulation(h, r.id, year).demonShare > 0.2))).toBe(true);
   });
 
   it('話者数は住民（人 + 魔族）を代表の民族に割り当てた合計。魔族語には話者と分布（州の一覧）がある', () => {
