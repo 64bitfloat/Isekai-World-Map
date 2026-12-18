@@ -825,7 +825,9 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
       const endEvent = h.events.some((x, k) => k > idx && x.year === e.year && (x.kind === 'annex' || x.kind === 'fall') && x.outcome?.loser === b);
       if (ended && endEvent) {
         if (tm && !tm.some((m) => m.p === e.province && m.from === b)) prob(dest, `遷都先 ${destRef} が、国がなくなる同じターンの移転の記録で polity:${b} から出ていっていない（遷都の後に国の州だったことを確かめられない）`);
-        unv(dest, '遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり、この年の記録に首都がないので遷都先を確かめられない（遷都先が国の州だったことと滅亡の年は照合済み）');
+        unv(dest, tm
+          ? '遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり、この年の記録に首都がないので遷都先を確かめられない（遷都先が国の州だったことと滅亡の年は照合済み）'
+          : '遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり、この年の記録に首都がないので遷都先を確かめられない（州の移転の記録がないので、遷都先が国の州だったことは未照合。滅亡の年は照合済み）');
       } else if (later) unv(dest, '遷都: 同じターンの後の出来事でまた首都が動き、この年の記録の首都では遷都先を確かめられない');
       else prob(dest, `遷都先 ${destRef} が、この年の記録の首都（province:${after.capital[b]}）と違う`);
     }
