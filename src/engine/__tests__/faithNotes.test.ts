@@ -199,9 +199,12 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
 });
 
 describe('作り物の条件: 教国・マナの薄さの説明の出し分け', () => {
-  /** bravo 1000 年の、首都の信仰が泉・魔導系でない教国（地形モデル 2 の世界: 泉の信仰がある歴史） */
+  /**
+   * charlie 1000 年の、首都の信仰が泉・魔導系でない教国（地形モデル 2 の世界: 泉の信仰がある歴史）。
+   * 次の作業 8 周目に首都の適合度で歴史が変わり、bravo（版 2）の歴史に泉の信仰が現れなくなったので charlie（版 2）に移した（試すのは表示の関数）
+   */
   const pick = () => {
-    const h = hist2('bravo');
+    const h = hist2('charlie');
     const s = snapshotAt(h, 1000);
     const x = politiesAt(h, 1000).find((y) => h.polities[y.id].kind === 'theocracy' && !isSpiritualFaith(capRelKind(h, s, y.id)))!;
     return { h, id: x.id };

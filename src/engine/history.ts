@@ -16,6 +16,7 @@ import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
+import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 
@@ -416,6 +417,11 @@ export interface HistEvent {
    * 計算済みの歴史として表示する前に、題をこの記録と出来事の種類・役割から作り直して照合する（claimAudit.ts expectedTitle）
    */
   about?: { religion?: number; culture?: number; fromCulture?: number; variant?: 'stateFaith' | 'capitalConverts' | 'militant' };
+  /**
+   * 遷都の理由（次の作業 8 周目）: lost = 首都を失った国が残る州へ移した / chosen = 首都の適合度の天秤（慣性つき）で自ら移した。
+   * 版 21 以前の遷都の記録にはない（すべて lost）
+   */
+  relocation?: 'lost' | 'chosen';
   year: number;
   kind: EventKind;
   title: string;
@@ -895,8 +901,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 21（次の作業 7 周目）: 地形モデル 3 の地史（advanceDeepTime）で衝突の造山を足さないようにした（収束帯の山の二重計上をやめた。world.ts DEEP_TIME）。
  *   地史を進めた版 3 の大陸図（保存の ops に deep を含むもの）の地形・気候・マナ・魔物が変わり、そこからの歴史の結果も変わる。
  *   生成直後の世界（地史を進めていない大陸図）と、地形モデル 1・2 の世界（地史を進めたものを含む）は版 20 と同じ。歴史エンジンの判定・乱数の引き方は版 20 と同じ
+ * 22（次の作業 8 周目）: 首都の適合度（citySuitability.ts）で首都を選ぶようにした。首都を失った国・中央崩壊で残った元の国は、残る州で
+ *   人口最大ではなく適合度の最も高い州へ移す。独立の核は、候補の州のうち人口が最大の州の半分以上の州から適合度の最も高い州にする。
+ *   50 年ごとに、慣性つきの遷都の天秤（据え置きの上乗せ・保有年数の割引・遷都の費用・今の首都を保った年数）で自ら遷都する（遷都の記録 relocation = chosen）。
+ *   乱数は新たに引かない（乱数の引き方の版は 3 のまま）が、首都が変わるので国の文化・宗教・統治の距離を通じて歴史の結果が変わる（地形モデル 1・2 の世界でも変わる）
  */
-export const HISTORY_ENGINE_VERSION = 21;
+export const HISTORY_ENGINE_VERSION = 22;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1172,6 +1182,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const myRegions: { label: string; province: number }[] = [];
   const regionName = (i: number) => { const label = regionLabel(P[i], irrigated[i], lat[i]); pendingRegions = myRegions; myRegions.push({ label, province: i }); return label; };
 
+  // ---- 都市適合度の候補（次の作業 8 周目）: 静的な要素（水源・灌漑・気候・地形・港・マナ・魔石）は世界だけで決まるので、歴史の初めに一度計算して持つ。
+  // 首都の選択では、国ごとに動的な要素（国内の人口の比・交易の通行量・国土の中心への近さ）と政体の重みを足す（citySuitability.ts）
+  staticSuitability(world, map);
   // ---- 状態
   const owner = new Int16Array(n).fill(-1);
   const pop = new Float32Array(n);
@@ -1189,6 +1202,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 州 → 力で奪われた年（征服地。なければ −∞） */
   const conqueredAt = new Float32Array(n).fill(-1e9);
   const famineUntil = new Float32Array(n);
+  /** 州 → ターンの終わりの記録での持ち主と、その持ち主になった記録の年（保有年数。記録から同じ値を作り直せるように、ターンの終わりで更新する） */
+  const heldOwner = new Int16Array(n).fill(-1);
+  const heldSince = new Float32Array(n);
+  /** 国 → ターンの終わりの記録での首都と、その州が首都になった記録の年 */
+  const capSnap: number[] = [];
+  const capSince: number[] = [];
   /** 州 → 魔導産業の稼働度（前のターンの値で人口の目標を決める） */
   const magi = new Float32Array(n);
   /** 州 → このターンの年間採掘量 [マナ/年] */
@@ -1577,6 +1596,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     for (let i = 0; i < n; i++) if (owner[i] === id) out.push(i);
     return out;
   };
+  /** 国内の州の首都の適合度（国の政体の重み・この時点の人口と交易の通行量。citySuitability.ts） */
+  const suitOf = (id: number, realm: number[]) => realmSuitability(world, map, polities[id].kind, realm, pop, traffic);
 
   /** 出来事を記録する。連鎖の段の型（Step）は生成した箇所で決め、表示用の文と型つきの主張に分けて持つ */
   type EventInput = Omit<HistEvent, 'chain' | 'claims' | 'id'> & { chain: readonly Step[] };
@@ -3196,7 +3217,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
                 outcome: { winner: a, loser: b, gained: [], how: 'fall' } });
         } else {
           diag.capitalLost++;
-          const newCap = rest.reduce((m, i) => (pop[i] > pop[m] ? i : m), rest[0]);
+          // 次の作業 8 周目: 残る州で首都の適合度の最も高い州へ移す（版 21 までは人口の最も多い州）
+          const newBest = bestOf(suitOf(b, rest))!;
+          const newCap = newBest.province;
           // 大国が首都を失うと、中央の権威が崩れて地方の有力者がそれぞれ自立することがある（群雄割拠）
           const db = distFrom(b);
           const over = overextOf(b, db, year);
@@ -3241,18 +3264,58 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             const fRestR = withMeta(fact('首都陥落後に残った州', rest.length, undefined, undefined, '州'), { target: OLD, members: rest.map(provinceRef) });
             const fPColR = pCollapse > 0 ? withMeta(fact('中央崩壊の確率', pCollapse, '0.2 + 0.4 × 広げすぎ + 0.3 × 征服地 (+0.3 危機)、上限 0.9'), { target: OLD }) : null;
             const fRollColR = pCollapse > 0 ? withMeta(fact('中央崩壊の乱数（丸めない値）', rollCol, `≥ ${pCollapse.toFixed(3)} で崩壊しない`, true), { target: OLD }) : null;
-            const fNewCap = withMeta(fact('遷都先の州の人口（首都陥落後に残った州で最大）', pop[newCap], undefined, undefined, '人'), { target: `${OLD},${provinceRef(newCap)}` });
+            const fNewCap = withMeta(fact('遷都先の州の首都適合度（首都陥落後に残った州で最大）', newBest.total), { target: `${OLD},${provinceRef(newCap)}` });
+            const fNewPop = withMeta(fact('遷都先の州の人口', pop[newCap], undefined, undefined, '人'), { target: `${OLD},${provinceRef(newCap)}` });
             capital[b] = newCap;
-            record({ year, kind: 'relocate', title: `${polities[b].name}の遷都（${regionName(newCap)}へ）`, polities: [b, a], province: newCap, chain: [
+            record({ year, kind: 'relocate', relocation: 'lost', title: `${polities[b].name}の遷都（${regionName(newCap)}へ）`, polities: [b, a], province: newCap, chain: [
               cE(qt`${polities[b].name}の首都が${polities[a].name}に落ちる（残る州 ${q(fRestR, 'int')}）`, fCapLost),
               ...(fPColR && fRollColR
                 ? [cE(qt`→ 中央崩壊の確率 ${q(fPColR)} の判定で崩壊しなかった`, fRollColR)]
                 : [mE('→ モデルの規則: 中央崩壊は首都を失い 6 州以上が残った国でだけ判定する（残る州が少ないので判定しない。仮置き）')]),
-              mE('→ モデルの規則: 首都を失って崩壊しなかった国は、残る州のうち人口の最も多い州へ首都を移す（仮置き）'),
+              mE(`→ モデルの規則: 首都を失って崩壊しなかった国は、残る州のうち首都の適合度（水源・気候・港・地形・マナ・魔石・人口・交易・中心への近さの重み付き和。乾燥気候で水源の根拠がなければ ×${ARID_NO_WATER}。重みは政体で変わる。仮置き）の最も高い州へ首都を移す`),
               cE(`→ ${regionName(newCap)}に遷都する`, fNewCap),
-            ], facts: [fCapLost, fRestR, ...(fPColR && fRollColR ? [fPColR, fRollColR] : []), fNewCap] });
+            ], facts: [fCapLost, fRestR, ...(fPColR && fRollColR ? [fPColR, fRollColR] : []), fNewCap, fNewPop] });
           }
         }
+      }
+    }
+
+    // ---- 5b. 慣性つきの遷都（次の作業 8 周目）: RELOCATE_EVERY 年ごとに、国内で最も値の高い州（適合度 × 保有年数の割引 − 遷都の費用）が
+    // 今の首都の据え置きの値（適合度 × (1 + STAY_BONUS)）を上回り、今の首都を STAY_MIN_YEARS 年以上保っていれば遷都する。乱数は使わない
+    if (year % RELOCATE_EVERY === 0) {
+      for (const id of alive) {
+        if (polities[id].fell !== null || capital[id] < 0) continue;
+        const cap = capital[id];
+        // このターンに首都が動いた（記録の首都と違う）・首都を失った国は判定しない
+        if (owner[cap] !== id || capSnap[id] !== cap) continue;
+        const mine = ownedBy(id);
+        if (mine.length < 2) continue;
+        const held = (i: number) => (heldOwner[i] === id ? year - heldSince[i] : 0);
+        const bal = relocationBalance(suitOf(id, mine), cap, held, (i) => kmBetween(cap, i), year - capSince[id]);
+        if (!bal || !bal.move || !bal.candidate) continue;
+        const c = bal.candidate;
+        const dest = c.score.province;
+        const OLD = polityRef(id), CUR = `${OLD},${provinceRef(cap)}`, DST = `${OLD},${provinceRef(dest)}`;
+        const fCur = withMeta(fact('今の首都の首都適合度', bal.current.total), { target: CUR });
+        const fStay = withMeta(fact(`据え置きの値（今の首都の適合度 × ${1 + STAY_BONUS}）`, bal.stay), { target: CUR });
+        const fDest = withMeta(fact('遷都先の州の首都適合度（国内で遷都の値が最大の州）', c.score.total), { target: DST, members: mine.map(provinceRef) });
+        const fHeld = withMeta(fact('遷都先の州を保有した年数（ターンの終わりの記録）', c.held, undefined, undefined, '年'), { target: DST });
+        const fHold = withMeta(fact('保有年数の割引', c.hold, `${HOLD_MIN} + ${1 - HOLD_MIN} × min(1, 保有年数 / ${HOLD_FULL_YEARS})`), { target: DST });
+        const fKm = withMeta(fact('旧首都から遷都先までの距離', c.km, undefined, undefined, 'km'), { target: `${OLD},${provinceRef(cap)},${provinceRef(dest)}` });
+        const fCost = withMeta(fact('遷都の費用', c.cost, `${MOVE_COST_BASE} + ${MOVE_COST_KM} × min(1, 距離 / 2000 km)`), { target: `${OLD},${provinceRef(cap)},${provinceRef(dest)}` });
+        const fValue = withMeta(fact('遷都先の値（適合度 × 保有年数の割引 − 遷都の費用）', c.value, `> ${bal.stay.toFixed(3)}（据え置きの値）`, true), { target: DST, threshold: bal.stay });
+        const fCapYears = withMeta(fact('今の首都を首都にしてからの年数（ターンの終わりの記録）', bal.capitalYears, `≥ ${STAY_MIN_YEARS}`, true, '年'), { target: CUR, threshold: STAY_MIN_YEARS });
+        const pn = polities[id].name;
+        record({ year, kind: 'relocate', relocation: 'chosen', title: `${pn}の遷都（${regionName(dest)}へ）`, polities: [id], province: dest, chain: [
+          cE(qt`${pn}の首都${regionName(cap)}の首都適合度 ${q(fCur, 'fixed', 3)}、据え置きの値 ${q(fStay, 'fixed', 3)}`, fCur, fStay),
+          cE(qt`→ ${regionName(dest)}の首都適合度 ${q(fDest, 'fixed', 3)}・保有 ${q(fHeld, 'int')} 年の割引 ×${q(fHold, 'fixed', 2)}・遷都の費用 ${q(fCost, 'fixed', 3)}（旧首都から約 ${q(fKm, 'int', -1)} km）`, fKm),
+          cE(qt`→ 遷都先の値 ${q(fValue, 'fixed', 3)} が据え置きの値 ${q(fValue, 'fixed', 3, { role: 'threshold' })} を上回る`),
+          cE(qt`→ 今の首都を首都にしてから ${q(fCapYears, 'int')} 年（遷都の判定は ${q(fCapYears, 'int', 0, { role: 'threshold' })} 年以上で行う）`),
+          mE(`→ モデルの規則: ${RELOCATE_EVERY} 年ごとに、国内で最も値の高い州（首都の適合度 × 保有年数の割引 − 遷都の費用）が、今の首都の据え置きの値（適合度 × ${1 + STAY_BONUS}）を上回り、今の首都を ${STAY_MIN_YEARS} 年以上保っていれば遷都する（係数は仮置き）`),
+          cE(`→ ${regionName(dest)}に遷都する`, fValue),
+          '→ 水源・人口・交易の集まる土地へ都を移し、統治と物資の集まりを良くしようとしたと考えられる（遷都の経過・宮廷の議論は計算していない: 解釈）',
+        ], facts: [fCur, fStay, fDest, fHeld, fHold, fKm, fCost, fValue, fCapYears] });
+        capital[id] = dest;
       }
     }
 
@@ -3279,7 +3342,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (revolt.length) diag.revolt++;
         const pSec = secessionP(revolt.length > 0, crisisUntil[id] >= year);
         const rollSec = trng.next();
-        const core = far.reduce((m, i) => (pop[i] > pop[m] ? i : m), far[0]);
+        // 次の作業 8 周目: 独立の核（新国の首都）は、候補の州のうち人口が最大の州の NUCLEUS_POP 倍以上の州（人口の核の近傍）から、
+        // 首都の適合度（分離元の政体の重み）の最も高い州にする（版 21 までは人口の最も多い州）
+        const farMaxPop = far.reduce((m, i) => Math.max(m, pop[i]), 0);
+        const nucleus = far.filter((i) => pop[i] >= farMaxPop * NUCLEUS_POP);
+        const core = bestOf(suitOf(id, nucleus))!.province;
         const rebel = revolt.includes(core);
         const d = dist.get(core);
         const ethnic = alien(core);
@@ -3460,6 +3527,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     checkMagiDecline(year);
 
+    // 保有年数・首都の年数（ターンの終わりの記録と同じ状態で更新する。表示は記録から同じ値を作り直す）
+    for (let i = 0; i < n; i++) if (owner[i] !== heldOwner[i]) { heldOwner[i] = owner[i]; heldSince[i] = year; }
+    for (let id = 0; id < polities.length; id++) {
+      const c = polities[id].fell === null ? capital[id] : -1;
+      if (capSnap[id] !== c) { capSnap[id] = c; capSince[id] = year; }
+    }
     snapshots.push({
       year,
       owner: owner.slice(),

@@ -3,7 +3,8 @@
 //  - 各段の真の極移動の近似は試したが入れていない（docs/fix-report.md 7 周目）
 import { describe, expect, it } from 'vitest';
 import { advanceDeepTime, DEEP_TIME, generateWorld } from '../world';
-import type { World } from '../../types/world';
+import { Koppen, type World } from '../../types/world';
+import { getGrid } from '../sphere';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION } from '../history';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 
@@ -30,8 +31,9 @@ const deep = (seed: string, terrainVersion?: 1 | 2 | 3): World[] => {
 };
 
 describe('版', () => {
-  it('歴史エンジン版 21・乱数版 3（地史を進めた版 3 の大陸図が変わるので歴史の結果が変わる。判定・乱数の引き方は変えない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(21);
+  it('歴史エンジン版 21 以上・乱数版 3（地史を進めた版 3 の大陸図が変わるので歴史の結果が変わる。判定・乱数の引き方は変えない）', () => {
+    // 次の作業 8 周目で 22（首都の適合度）。今の版の固定は capitalSuitability.test.ts に移した
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(21);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 
@@ -94,4 +96,56 @@ describe('地史の版 3 の扱い（DEEP_TIME）', () => {
     expect(fp(a.elevation)).toBe(fp(deep('terra-42')[2].elevation));
     expect(fp(a.plateId)).toBe(fp(deep('terra-42')[2].plateId));
   }, 300_000);
+});
+
+/**
+ * 次の作業 8 周目（Codex P1）: 地史後の世界の地球型の範囲の外れを既知の問題として管理する（悪化検知の歯止め）。
+ * 基準（乾燥気候 BW+BS ≥ 8%・陸の割合 0.28〜0.32・低地 ≥ 0.25）は生成時の世界の基準と同じで、広げない・緩めない。
+ * 表にあるシードと段（+50 / +100 Myr）だけ、今の値から KNOWN_TOL を引いた値を下限にする（今の値はそのまま通り、悪化すれば落ちる）。
+ * 表にないテストのシードと段は基準そのものを検査する（新しい外れが出れば落ちる）。直って基準に入ったら表から外すこと（外さなくても落ちないが、fix-report に書く）。
+ * 原因の見立てと次に要るもの（docs/fix-report.md「次の作業 8 周目」の 2.）: 乾燥は地史で雨陰の高地が減ったこと（7 周目の衝突の造山の二重計上の解消）、
+ * 陸の割合は地史モードの海面（海水の体積を保つ）で浅い海の島・大陸縁が沈むこと、12345 の低地は地史の段ごとの高地の積み上がり。
+ * どれも真の極移動の近似を「回した後に基盤の高さを地殻率から作り直す」形で入れる見直し（次周以降）で扱う
+ */
+const KNOWN_TOL = 0.003;
+const KNOWN_PALEO: Record<'arid' | 'landLow' | 'lowland', Record<string, number>> = {
+  // 乾燥気候 BW+BS の陸に占める割合（基準 ≥ 0.08）。測定 2026-12-18（版 3・エンジン版 22。地形は 7 周目と同じ）
+  arid: { 'isekai|50': 0.0611, 'isekai|100': 0.0648, 'terra-42|100': 0.0715, 'zephyr|100': 0.0644 },
+  // 陸の割合（基準 0.28〜0.32。外れはすべて下側）
+  landLow: { 'alpha|50': 0.273, 'alpha|100': 0.253, '12345|100': 0.277, 'nova|100': 0.263 },
+  // 低地の割合（基準 ≥ 0.25。12345 は 7 周目から地史の低地の検査の対象外だったものを、ここで悪化検知に入れる）
+  lowland: { '12345|50': 0.236, '12345|100': 0.241 },
+};
+
+describe('地史後の地球型の範囲: 既知の外れの悪化検知（次の作業 8 周目）', () => {
+  const aridOf = (w: World) => {
+    const g = getGrid();
+    let land = 0, arid = 0;
+    for (let i = 0; i < g.N; i++) {
+      if (w.elevation[i] < 0) continue;
+      land += g.area[i];
+      const k = w.climate.koppen[i];
+      if (k === Koppen.BW || k === Koppen.BS) arid += g.area[i];
+    }
+    return arid / land;
+  };
+  it('テストのシード（7 つ）の +50・+100 Myr: 表にない組は基準そのもの、表にある組は今の値 − 許容差を下回らない', () => {
+    for (const seed of ['isekai', 'alpha', 'terra-42', '12345', 'nova', 'zephyr', 'bravo']) {
+      const [, w1, w2] = deep(seed);
+      for (const [step, w] of [[50, w1], [100, w2]] as const) {
+        const key = `${seed}|${step}`;
+        const a = aridOf(w);
+        if (key in KNOWN_PALEO.arid) expect(a, `${key} 乾燥（既知 ${KNOWN_PALEO.arid[key]}）`).toBeGreaterThanOrEqual(KNOWN_PALEO.arid[key] - KNOWN_TOL);
+        else expect(a, `${key} 乾燥`).toBeGreaterThanOrEqual(0.08);
+        expect(a, `${key} 乾燥の上限`).toBeLessThanOrEqual(0.5);
+        const land = w.stats.landFraction;
+        if (key in KNOWN_PALEO.landLow) expect(land, `${key} 陸（既知 ${KNOWN_PALEO.landLow[key]}）`).toBeGreaterThanOrEqual(KNOWN_PALEO.landLow[key] - KNOWN_TOL);
+        else expect(land, `${key} 陸`).toBeGreaterThanOrEqual(0.28);
+        expect(land, `${key} 陸の上限`).toBeLessThanOrEqual(0.32);
+        const low = w.stats.lowland;
+        if (key in KNOWN_PALEO.lowland) expect(low, `${key} 低地（既知 ${KNOWN_PALEO.lowland[key]}）`).toBeGreaterThanOrEqual(KNOWN_PALEO.lowland[key] - KNOWN_TOL);
+        else expect(low, `${key} 低地`).toBeGreaterThanOrEqual(0.25);
+      }
+    }
+  }, 900_000);
 });

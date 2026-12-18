@@ -50,7 +50,10 @@ describe('C14 遷都の記録（relocate）', () => {
 
   it('首都を失って崩壊も滅亡もしなかった回数だけ遷都の記録があり、題・段・分岐の結果がすべて照合される', () => {
     const h = hist('isekai');
-    const rel = h.events.map((e, k) => ({ e, k })).filter((x) => x.e.kind === 'relocate');
+    // 次の作業 8 周目: 首都の適合度の天秤による遷都（relocation = chosen）も同じ種類「遷都」で記録する。首都を失った遷都（lost）の数は従来どおり
+    const all = h.events.map((e, k) => ({ e, k })).filter((x) => x.e.kind === 'relocate');
+    const rel = all.filter((x) => x.e.relocation !== 'chosen');
+    expect(rel.every((x) => x.e.relocation === 'lost')).toBe(true);
     expect(rel.length).toBe(h.diag.capitalLost - h.diag.collapse);
     expect(rel.length).toBeGreaterThan(5);
     let ended = 0;
@@ -76,7 +79,8 @@ describe('C14 遷都の記録（relocate）', () => {
       expect(v.unverified, e.title).toEqual([]);
       expect(v.computed.some((t) => t.endsWith('に遷都する'))).toBe(true);
       // 首都の選び方・崩壊の判定はモデルの規則の段（計算済みの歴史として断定しない）
-      expect(v.interpretive.some((x) => x.text.includes('人口の最も多い州へ首都を移す'))).toBe(true);
+      // 次の作業 8 周目: 遷都先は首都の適合度の最も高い州（版 21 までは人口の最も多い州）
+      expect(v.interpretive.some((x) => x.text.includes('首都の適合度') && x.text.includes('最も高い州へ首都を移す'))).toBe(true);
       const br = branchIssues(e, byIdOf(e), (p) => h.polities[p]?.name ?? '', h)!;
       expect(br.checked).toBe(true);
       expect(br.problems).toEqual([]);
@@ -86,9 +90,10 @@ describe('C14 遷都の記録（relocate）', () => {
     expect(ended).toBeLessThanOrEqual(3);
   });
 
-  it('定型文の一覧と意味の対応に、遷都の 3 つの段がある（すべて record で主張ごとの検査つき）', () => {
+  it('定型文の一覧と意味の対応に、遷都の 7 つの段がある（すべて record で主張ごとの検査つき）', () => {
+    // 首都を失った遷都の 3 つ（「→ {州}に遷都する」は天秤による遷都と共通）と、次の作業 8 周目の天秤による遷都の 4 つ
     expect([...(CLAIM_TEMPLATES.relocate ?? [])].sort()).toEqual(Object.keys(TEMPLATE_SUPPORT.relocate ?? {}).sort());
-    expect(CLAIM_TEMPLATES.relocate?.length).toBe(3);
+    expect(CLAIM_TEMPLATES.relocate?.length).toBe(7);
     for (const s of Object.values(TEMPLATE_SUPPORT.relocate ?? {})) {
       expect(s.verdict).toBe('record');
       expect(s.claims?.some((c) => c.check === 'branch')).toBe(true);
@@ -97,7 +102,7 @@ describe('C14 遷都の記録（relocate）', () => {
 
   it('反例: 遷都先・崩壊の判定・占領した国を書き換えると、分岐の結果の照合で問題になる', () => {
     const h = hist('isekai');
-    const k = h.events.findIndex((e) => e.kind === 'relocate');
+    const k = h.events.findIndex((e) => e.kind === 'relocate' && e.relocation === 'lost');
     const e = h.events[k];
     const name = (p: number) => h.polities[p]?.name ?? '';
     // 遷都先の州を別の州に
@@ -140,7 +145,8 @@ describe('C14 遷都の記録（relocate）', () => {
 // 分類・政体の判定は変えず、成立時の根拠と現状の区別・魔導産業の富の出どころを書く
 describe('C01/C26・C03 の表示説明', () => {
   // 次の作業 6 周目: 地形モデル 3 の調整後の delta には該当する国がなくなった（空振りさせないため、該当のある iota に替えた）
-  it.each(['charlie', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 8 周目: 首都の適合度で歴史が変わり、charlie に該当の国がなくなったので bravo に替えた（該当は bravo・iota・gamma に各 1 件）
+  it.each(['bravo', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {

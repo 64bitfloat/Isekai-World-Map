@@ -14,6 +14,7 @@ import type { Claim, ClaimSlot } from '../claims';
 
 const world = generateWorld({ seed: 'isekai' });
 const h = simulateHistory(world);
+const H0 = h;
 const withEvent = (k: number, e: HistEvent, hh: History = h): History => ({ ...hh, events: hh.events.map((x, i) => (i === k ? e : x)) });
 const allFacts = (e: HistEvent) => [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
 const byIdOf = (e: HistEvent) => new Map(allFacts(e).filter((f) => f.id).map((f) => [f.id!, f]));
@@ -42,13 +43,13 @@ function swapConsistently(e: HistEvent, s: number, x: ClaimSlot, label: string, 
   return mapFact(e1, x.factId, (f) => ({ ...f, members: [ref], label: f.label }));
 }
 /** 歴史の枠に入った段 s の、差し込み値の種類 kind のもの */
-function findSlotStep(kind: string, pred: (e: HistEvent, c: Claim) => boolean = () => true): { k: number; s: number; x: ClaimSlot } {
-  for (let k = 0; k < h.events.length; k++) {
-    const e = h.events[k];
+function findSlotStep(kind: string, pred: (e: HistEvent, c: Claim) => boolean = () => true, hh: History = h): { k: number; s: number; x: ClaimSlot } {
+  for (let k = 0; k < hh.events.length; k++) {
+    const e = hh.events[k];
     const cs = e.claims ?? [];
     for (let s = 0; s < cs.length; s++) {
       const x = (cs[s].slots ?? []).find((y) => y.ref.startsWith(`${kind}:`));
-      if (x && pred(e, cs[s]) && verifyEventRecord(h, k).computed.includes(cs[s].text)) return { k, s, x };
+      if (x && pred(e, cs[s]) && verifyEventRecord(hh, k).computed.includes(cs[s].text)) return { k, s, x };
     }
   }
   throw new Error(`no ${kind} slot`);
@@ -136,24 +137,29 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
   });
 
   it('反例: 同じ年の宗教（戦争の相手の国教）を、世界に存在する別の宗教にそろえた段は、この年の記録と照合して外れる', () => {
-    // 同じターンに首都が動かなかった国の国教（首都が動いた場合は照合できない側に倒れるので、記録との食い違いを見るため首都が同じ例を選ぶ）
-    const rs = findSlotStep('religion', (e, c) => {
+    // 同じターンに首都が動かなかった国の国教（首都が動いた場合は照合できない側に倒れるので、記録との食い違いを見るため首都が同じ例を選ぶ）。
+    // 次の作業 8 周目: 首都の適合度で歴史が変わり、isekai の年代記にこの例（国教が異なる動機の段が歴史の枠に入るもの）がなくなったので、
+    // 見つからなければ alpha の歴史で探す（試すのは照合の関数で、世界には依らない）
+    const pred = (hx: History) => (e: HistEvent, c: Claim) => {
       if (e.kind !== 'war' || !c.text.includes('を奉じる（国教が異なる）')) return false;
       const xs = (c.slots ?? []).filter((y) => y.ref.startsWith('religion:'));
       return xs.length > 0 && xs.every((x) => {
         if (!x.about.startsWith('polity:') || x.year !== e.year) return false;
         const p = Number(x.about.slice(7));
-        const b = snapshotAt(h, e.year - HISTORY_STEP).capital[p], a = snapshotAt(h, e.year).capital[p];
+        const b = snapshotAt(hx, e.year - HISTORY_STEP).capital[p], a = snapshotAt(hx, e.year).capital[p];
         return b !== undefined && b >= 0 && b === a;
       });
-    });
+    };
+    let h = H0;
+    let rs: { k: number; s: number; x: ClaimSlot };
+    try { rs = findSlotStep('religion', pred(h)); } catch { h = simulateHistory(generateWorld({ seed: 'alpha' })); rs = findSlotStep('religion', pred(h), h); }
     const e = h.events[rs.k];
     const x = rs.x;
     expect(x.year).toBe(e.year); // 同じ年の値（前回は前の年だけを記録と照合していた）
     const other = h.religions.find((r) => `religion:${r.id}` !== x.ref && !e.claims![rs.s].text.includes(r.name))!;
     const bad = swapConsistently(e, rs.s, x, other.name, `religion:${other.id}`);
     const c = bad.claims![rs.s];
-    const r = verifyEventRecord(withEvent(rs.k, bad), rs.k);
+    const r = verifyEventRecord(withEvent(rs.k, bad, h), rs.k);
     expect(r.computed).not.toContain(c.text);
     expect(r.unverified.find((u) => u.text === c.text)?.reason).toMatch(new RegExp(`${e.year} 年の記録`));
   });
@@ -189,7 +195,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
         if (sk.includes('{州')) expect(v.claims!.some((c) => c.check === 'region'), sk).toBe(true);
       }
     }
-    expect(rec).toBe(113); // 次の作業 6 周目で国境の干ばつ（集めた歴史に現れなくなった）を外し、聖都（再び現れた。検査は c71ed1d の前と同じ）を戻した（差し引き 0）。次の作業 5 周目で遷都（relocate）の 3 種を追加。 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した。次の作業 4 周目で地形モデル 3 の世界に現れた国境の干ばつを戻した（検査は 5d5ef99 の時と同じ）
+    expect(rec).toBe(118); // 次の作業 8 周目で首都の適合度による遷都（relocate・chosen）の 4 種を追加し、歴史が変わって再び現れた国境の干ばつを戻した（検査は 4 周目〜bf74e18 と同じ）。次の作業 6 周目で国境の干ばつ（集めた歴史に現れなくなった）を外し、聖都（再び現れた。検査は c71ed1d の前と同じ）を戻した（差し引き 0）。次の作業 5 周目で遷都（relocate）の 3 種を追加。 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した。次の作業 4 周目で地形モデル 3 の世界に現れた国境の干ばつを戻した（検査は 5d5ef99 の時と同じ）
     // 「met:」の主張: 依存の条件の計算値の成否を消すと、その段は「検査が働かなかった」で外れる
     const k = h.events.findIndex((e) => e.kind === 'war' && (e.claims ?? []).some((c) => c.text.includes('は海に面する') && verifyEventRecord(h, h.events.indexOf(e)).computed.includes(c.text)));
     const e = h.events[k];

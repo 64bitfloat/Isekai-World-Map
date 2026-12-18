@@ -2,7 +2,7 @@
 // 年代記の生成コードが作った計算値の段の骨組み（claimAudit.ts の claimSkeleton: 構造化記録の差し込み口 {国}・{国列}・{州}・{州列}・{数} と、生成時に ID と根拠の計算値に結んだ
 // 差し込み値 {宗}・{民}・{資源}・{教義}・{政体}・{成立理由}・{動機}・{地形}（ループ 11）以外の文字はそのまま）。出来事の種類ごと。意味の対応は claimTemplateSupport.ts（手書き）。
 // 一覧にない骨組みの段は、計算済みの歴史の枠に入れない（ループ 10 の P1-1）。集めた歴史に現れなかった生成側の文は一覧になく、照合できない段に分かれる。
-export const CLAIM_TEMPLATE_SOURCE = {"generated":"2026-12-18","engine":21,"histories":["seed isekai（既定の地形 版 3・選択なし・全期間）","seed alpha（既定の地形 版 3・選択なし・全期間）","seed beta（既定の地形 版 3・選択なし・全期間）","seed gamma（既定の地形 版 3・選択なし・全期間）","seed delta（既定の地形 版 3・選択なし・全期間）","seed epsilon（既定の地形 版 3・選択なし・全期間）","seed isekai（既定の地形 版 3・選択あり: first・全分岐点を提示・全期間）","seed isekai（既定の地形 版 3・選択あり: last・全分岐点を提示・全期間）","seed isekai（既定の地形 版 3・選択あり: alternate・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: first・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: last・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: alternate・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択なし・全期間）","seed alpha（地形 版 2・選択なし・全期間）","seed beta（地形 版 2・選択なし・全期間）","seed gamma（地形 版 2・選択なし・全期間）","seed delta（地形 版 2・選択なし・全期間）","seed epsilon（地形 版 2・選択なし・全期間）","seed isekai（地形 版 2・選択あり: first・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択あり: last・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択あり: alternate・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: first・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: last・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: alternate・全分岐点を提示・全期間）"]} as const;
+export const CLAIM_TEMPLATE_SOURCE = {"generated":"2026-12-18","engine":22,"histories":["seed isekai（既定の地形 版 3・選択なし・全期間）","seed alpha（既定の地形 版 3・選択なし・全期間）","seed beta（既定の地形 版 3・選択なし・全期間）","seed gamma（既定の地形 版 3・選択なし・全期間）","seed delta（既定の地形 版 3・選択なし・全期間）","seed epsilon（既定の地形 版 3・選択なし・全期間）","seed isekai（既定の地形 版 3・選択あり: first・全分岐点を提示・全期間）","seed isekai（既定の地形 版 3・選択あり: last・全分岐点を提示・全期間）","seed isekai（既定の地形 版 3・選択あり: alternate・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: first・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: last・全分岐点を提示・全期間）","seed alpha（既定の地形 版 3・選択あり: alternate・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択なし・全期間）","seed alpha（地形 版 2・選択なし・全期間）","seed beta（地形 版 2・選択なし・全期間）","seed gamma（地形 版 2・選択なし・全期間）","seed delta（地形 版 2・選択なし・全期間）","seed epsilon（地形 版 2・選択なし・全期間）","seed isekai（地形 版 2・選択あり: first・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択あり: last・全分岐点を提示・全期間）","seed isekai（地形 版 2・選択あり: alternate・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: first・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: last・全分岐点を提示・全期間）","seed alpha（地形 版 2・選択あり: alternate・全分岐点を提示・全期間）"]} as const;
 export const CLAIM_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
   "agriculture": [
     "大河が流れ、灌漑に使える水がある",
@@ -86,9 +86,13 @@ export const CLAIM_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     "（教義は重みに比例して選んだ: 豊穣の神々（多神教） {数}・天空神の一神教 {数}・武神と守護聖人の信仰 {数}・魔導の学派 {数}。魔物の脅威 {数}）",
   ],
   "relocate": [
+    "{国}の首都{州}の首都適合度 {数}、据え置きの値 {数}",
     "{国}の首都が{国}に落ちる（残る州 {数}）",
     "→ {州}に遷都する",
+    "→ {州}の首都適合度 {数}・保有 {数} 年の割引 ×{数}・遷都の費用 {数}（旧首都から約 {数} km）",
     "→ 中央崩壊の確率 {数} の判定で崩壊しなかった",
+    "→ 今の首都を首都にしてから {数} 年（遷都の判定は {数} 年以上で行う）",
+    "→ 遷都先の値 {数} が据え置きの値 {数} を上回る",
   ],
   "secession": [
     "{国}の首都から {数} 日: 遠すぎる州の基準 {数} 日を超えた（統治の到達範囲は約 {数} 日。基準は丸める前の到達範囲から計算）",
@@ -148,6 +152,7 @@ export const CLAIM_TEMPLATES: Readonly<Record<string, readonly string[]>> = {
     "→ 隣の{州}には魔石の鉱床があり、在庫は初期の {数}（掘り尽くされていない）",
     "勢力均衡: {国}が{国}に加勢",
     "勢力均衡: {国列}が{国}に加勢",
+    "国境の{州}の干ばつ度 {数}（> {数}）。隣の{州}は農耕地",
     "機会: {国}は王位継承の危機にある（防衛力の係数はモ{国}の規則の段）",
     "機会: {国}は王位継承の危機にある（防衛力の係数はモデルの規則の段）",
     "能力: {州}付近の局地的な兵力比は{国}の約 {数} 倍（攻撃側 / 防衛側。加勢はない。双方の兵力は人口 × 尚武の気風 × 富 × 魔石 × 魔族の魔法 × 勢いで、首都からの距離による兵站の減衰、国境の障壁「{地形}」・砦・政体の防衛係数を考慮。国全体の動員力の比ではない）",

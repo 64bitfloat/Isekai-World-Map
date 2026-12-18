@@ -7,6 +7,7 @@
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
 import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
+import { STAY_BONUS, STAY_MIN_YEARS, holdFactor, moveCost } from './citySuitability';
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
 import { CHECK_NAME, TEMPLATE_SUPPORT, type CheckSpec, type TemplateClaim, type TemplateSupport } from './claimTemplateSupport';
@@ -788,6 +789,63 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     if (!e.split || !e.split.parties.length) prob(roll, '中央崩壊の出来事に分立した国（split.parties）がない');
     else if (e.split.from !== e.polities[0]) prob(roll, `分立の元の国（split.from = polity:${e.split.from}）が出来事の主体（polity:${e.polities[0]}）と違う`);
     else splitCheck(roll, e.split, '中央崩壊');
+    return { checked: true, problems, unverifiableSteps };
+  }
+  // 次の作業 8 周目: 首都の適合度の天秤による遷都（relocation = chosen）。天秤の式・保有年数・首都の年数・遷都先を、計算値と前後の記録で照合する
+  if (e.kind === 'relocate' && e.relocation === 'chosen') {
+    const cur = find('今の首都の首都適合度');
+    const stay = find('据え置きの値');
+    const dest = find('遷都先の州の首都適合度');
+    const held = find('遷都先の州を保有した年数');
+    const hold = find('保有年数の割引');
+    const cost = find('遷都の費用');
+    const km = find('旧首都から遷都先までの距離');
+    const val = find('遷都先の値');
+    const yrs = find('今の首都を首都にしてからの年数');
+    if (!cur || !stay || !dest || !held || !hold || !cost || !km || !val || !yrs) return { checked: false, problems };
+    const b = e.polities[0];
+    const near = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y));
+    if (!near(stay.value, cur.value * (1 + STAY_BONUS))) prob(stay, `据え置きの値（${stay.value}）が、今の首都の適合度 × ${1 + STAY_BONUS}（${cur.value * (1 + STAY_BONUS)}）と合わない`);
+    if (!near(hold.value, holdFactor(held.value))) prob(hold, `保有年数の割引（${hold.value}）が、保有 ${held.value} 年からの式の値（${holdFactor(held.value)}）と合わない`);
+    if (!near(cost.value, moveCost(km.value))) prob(cost, `遷都の費用（${cost.value}）が、距離 ${km.value} km からの式の値（${moveCost(km.value)}）と合わない`);
+    if (!near(val.value, dest.value * hold.value - cost.value)) prob(val, `遷都先の値（${val.value}）が、適合度 × 割引 − 費用（${dest.value * hold.value - cost.value}）と合わない`);
+    if (val.met !== true || !(val.value > stay.value) || val.threshold === undefined || !near(val.threshold, stay.value)) prob(val, `遷都先の値（${val.value}）が据え置きの値（${stay.value}）を上回る判定と合わない`);
+    if (yrs.met !== true || !(yrs.value >= STAY_MIN_YEARS)) prob(yrs, `今の首都の年数（${yrs.value}）が遷都の判定の条件（${STAY_MIN_YEARS} 年以上）と合わない`);
+    const destRef = `province:${e.province}`;
+    if (!(dest.target ?? '').split(',').includes(destRef) || !(dest.members ?? []).includes(destRef) || !(val.target ?? '').split(',').includes(destRef)) prob(dest, `遷都先（${destRef}）が、遷都先の計算値の対象・国内の州の一覧と合わない`);
+    const capProv = (cur.target ?? '').split(',').find((x) => x.startsWith('province:'));
+    const oldCap = capProv ? Number(capProv.slice(9)) : -1;
+    if (!h) { unv(dest, '遷都: 歴史の記録が渡されていない'); return { checked: true, problems, unverifiableSteps }; }
+    // 前のターンの記録: 旧首都が首都で、今の首都の年数・保有年数が記録から作り直した値と合う
+    const before = snapshotAt(h, e.year - HISTORY_STEP);
+    if (before.year !== e.year - HISTORY_STEP) unv(yrs, '遷都: 前のターンの記録がない');
+    else {
+      if (before.capital[b] !== oldCap) prob(cur, `旧首都 province:${oldCap} が、前のターンの記録の首都（province:${before.capital[b]}）と違う`);
+      const since = (pred: (s: ReturnType<typeof snapshotAt>) => boolean) => {
+        let y = before.year;
+        if (!pred(before)) return null;
+        for (let k = Math.round(before.year / HISTORY_STEP) - 1; k >= 0; k--) { const s = h.snapshots[k]; if (!s || s.year !== k * HISTORY_STEP || !pred(s)) break; y = s.year; }
+        return y;
+      };
+      const capFrom = since((s) => s.capital[b] === oldCap);
+      if (capFrom === null || capFrom === 0 || e.year - capFrom !== yrs.value) {
+        if (capFrom === 0) unv(yrs, '遷都: 記録の最初から首都なので、首都になった年を記録から確かめられない');
+        else prob(yrs, `今の首都の年数（${yrs.value}）が、記録から作り直した年数（${capFrom === null ? '首都でない' : e.year - capFrom}）と合わない`);
+      }
+      const heldFrom = since((s) => s.owner[e.province] === b);
+      const heldYears = heldFrom === null ? 0 : e.year - heldFrom;
+      if (heldFrom === 0) unv(held, '遷都: 記録の最初から保有しているので、保有の年数を記録から確かめられない');
+      else if (heldYears !== held.value) prob(held, `遷都先の保有年数（${held.value}）が、記録から作り直した年数（${heldYears}）と合わない`);
+    }
+    // 遷都先がこの年の記録の首都（同じターンの後の出来事でまた動いた場合は記録では照合できない）
+    const after = snapshotAt(h, e.year);
+    const idx = h.events.findIndex((x) => x === e || (e.id !== undefined && x.id === e.id));
+    const later = h.events.some((x, k) => k > idx && x.year === e.year && x.polities.includes(b) && (x.kind === 'relocate' || x.kind === 'collapse' || x.kind === 'fall' || x.kind === 'annex' || x.kind === 'war'));
+    if (after.year !== e.year) unv(dest, '遷都: この年の記録がない');
+    else if (after.capital[b] !== e.province) {
+      if (later) unv(dest, '遷都: 同じターンの後の出来事で首都・領土が動き、この年の記録の首都では遷都先を確かめられない');
+      else prob(dest, `遷都先 ${destRef} が、この年の記録の首都（province:${after.capital[b]}）と違う`);
+    }
     return { checked: true, problems, unverifiableSteps };
   }
   // 次の作業 5 周目: 遷都（首都を失って中央崩壊しなかった国）。占領・崩壊しなかった判定・遷都先を、計算値と同じターンの移転・この年の記録で照合する
