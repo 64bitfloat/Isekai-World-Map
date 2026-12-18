@@ -261,7 +261,8 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
     notes.push({
       kind: 'spiritualMana',
       nature: 'computed',
-      body: `国教の${rel.name}は${SPIRITUAL_CORE[rel.kind]}だが、今の領内のマナは薄い。${where}。マナの濃い土地で生まれた信仰が、マナの薄い土地に広まり根づいたと考えられる（解釈）`,
+      // 発祥州のマナ指数で文を分ける（濃くない発祥地まで「マナの濃い土地で生まれた」と書かない。Codexレビュー8/10の指摘）
+      body: `国教の${rel.name}は${SPIRITUAL_CORE[rel.kind]}だが、今の領内のマナは薄い。${where}。${originMana >= LOW_MANA_INDEX ? 'マナの濃い土地で生まれた信仰が、マナの薄い土地に広まり根づいたと考えられる（解釈）' : '信仰が生まれた州のマナも濃くはなく、マナの薄い土地でこの信仰が保たれた理由は個別には辿れない'}`,
       meta: [manaMeta, '宗教の伝播は計算しているが、この国に広まった経路と、マナの薄い土地で信仰が保たれた理由は個別には計算していない'],
       facts: [
         fMana,

@@ -248,7 +248,8 @@ describe('作り物の条件: 教国・マナの薄さの説明の出し分け',
     const n = thin.find((y) => y.kind === 'spiritualMana')!;
     expect(n.body).toContain(`国教の${h.religions[r].name}はマナの泉を崇める信仰だが、今の領内のマナは薄い`);
     expect(n.body).toMatch(/生まれた州は(今も領内にある|今は領外にあり)/);
-    expect(n.body).toContain('（解釈）');
+    // 発祥州のマナ指数で文が分かれる（濃くない発祥地を「マナの濃い土地で生まれた」と書かない）
+    expect(n.body).toMatch(/(マナの濃い土地で生まれた信仰が.*（解釈）|信仰が生まれた州のマナも濃くはなく.*辿れない)/);
     expect(n.meta.join('')).toContain('仮置き');
     expect(kinds(withMana(base, 2), id, 1000)).not.toContain('spiritualMana');
     // 教国に戻すと、国教の説明ではなく教国のマナの説明に出る（重ねて出さない）
