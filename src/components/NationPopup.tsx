@@ -7,7 +7,7 @@ import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
 import { nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, Composition, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
+import { Chain, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
@@ -15,6 +15,7 @@ import { InfoTip, KeepScroll, SectionTitle, TabBar } from './ui';
 import { CapitalSection, PersonsSection, RuinSection } from './LoreSections';
 import { polityNameOf, polityTitleOf } from './names';
 import { RenamePanel, type RenameTarget } from './RenamePanel';
+import { faithNotes } from '../engine/faithNotes';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
 const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
@@ -140,6 +141,8 @@ export function NationPopup() {
   const wars = events.filter((e) => e.kind === 'war');
   const parent = p.parent >= 0 ? p.parent : null;
   const traits = cur ? nationTraits(history, polity, year) : null;
+  // 教国の成立理由と現在のずれ・代理表示（国教・言語）と多数派のずれの説明（表示だけ。faithNotes）
+  const notes = cur ? faithNotes(history, polity, year) : [];
 
   return (
     <div
@@ -233,6 +236,7 @@ export function NationPopup() {
                         </InfoTip>
                         : {lineageOf(history, snap.culture[snap.capital[polity]]).map((c) => languageName(history, c)).join(' → ')}
                       </div>
+                      <FaithNoteLines notes={notes} kinds={['languageProxy']} />
                     </dd>
                   </>
                 )}
@@ -272,6 +276,7 @@ export function NationPopup() {
             建国の経緯
           </SectionTitle>
           <Chain chain={p.origin} />
+          <FaithNoteLines notes={notes} kinds={['theocracyOrigin', 'theocracyFaith', 'theocracyMana']} />
         </div>
         {cur && <CapitalSection h={history} polity={polity} year={year} onRename={session ? (province, orig) => setRename({ kind: 'capital', polity, province, orig }) : undefined} />}
         <Composition h={history} snap={snap} id={polity} />

@@ -9,6 +9,7 @@ import { claim, type Claim, type ClaimNature, type ClaimSubject } from './claims
 import { specialtiesOf, type NationSpecialties } from './specialties';
 import { explainWealth } from './wealth';
 import { KOPPEN_INFO } from './climate';
+import { theocracyWhy } from './faithNotes';
 
 export interface TraitMaterial<K extends string> {
   kind: K;
@@ -280,7 +281,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
 
   // ---- 魔物との関係
   const spiritual = relKind === 'spring' || relKind === 'arcane' || kind === 'arcane' || kind === 'theocracy';
-  const spiritualWhy = relKind === 'spring' || relKind === 'arcane' ? `国教が${RELIGION_KIND[relKind]}` : kind === 'arcane' ? '魔導国（マナを研究する国）' : kind === 'theocracy' ? '教国（マナの泉の聖地から生まれた国）' : '';
+  const spiritualWhy = relKind === 'spring' || relKind === 'arcane' ? `国教が${RELIGION_KIND[relKind]}` : kind === 'arcane' ? '魔導国（マナを研究する国）' : kind === 'theocracy' ? theocracyWhy(basis) : '';
   const monsterKind: MonsterRelation = marchMonsters || T >= 0.3 ? 'conflict' : T < 0.1 ? 'indifferent' : spiritual ? 'coexist' : 'wary';
   const monsters: NationTraits['monsters'] = {
     kind: monsterKind,

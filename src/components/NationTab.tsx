@@ -64,6 +64,7 @@ import { polityNameOf, polityTitleOf } from './names';
 import { personsOf } from '../engine/persons';
 import { DRINKABLE_NOTE, nationWaterText } from '../engine/water';
 import { modelSummary } from '../engine/languageModels';
+import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithNotes';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -260,6 +261,31 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
   );
 }
 
+/**
+ * 教国の成立理由と現在のずれ・代理表示と多数派のずれ・泉や魔導系の国教とマナの薄さの説明（faithNotes）。
+ * 本文は文だけ、主張の性質・注記（閾値の仮置きなど）・計算値は文をタップしたときの小窓に出す
+ */
+export function FaithNoteLines({ notes, kinds }: { notes: FaithNote[]; kinds: FaithNoteKind[] }) {
+  const shown = notes.filter((n) => kinds.includes(n.kind));
+  if (!shown.length) return null;
+  return (
+    <div className="space-y-0.5">
+      {shown.map((n) => (
+        <p key={n.kind} className={`rounded px-2 py-1 text-[11px] leading-relaxed ${n.kind === 'theocracyOrigin' ? 'text-slate-300' : 'bg-amber-950/40 text-amber-100'}`}>
+          <InfoTip label={n.body}>
+            <p>
+              <span className={`mr-1 rounded px-0.5 text-[9px] ${NATURE_STYLE[n.nature]}`}>{NATURE_LABEL[n.nature]}</span>
+              <span className="text-slate-400">{NATURE_DESC[n.nature]}。文中の「解釈」の部分は計算していない</span>
+            </p>
+            {n.meta.length > 0 && <ul className="mt-0.5 list-disc pl-4 text-slate-300">{n.meta.map((m, k) => <li key={k}>{m}</li>)}</ul>}
+            {n.facts.length > 0 && <Facts facts={n.facts} />}
+          </InfoTip>
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** 国の民族・信仰の構成 */
 export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: number }) {
   const mine: number[] = [];
@@ -279,6 +305,7 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
   const rName = (k: number) => (k < 0 ? '祖霊・精霊信仰' : h.religions[k].name);
   const minority = cul.filter((c) => c.k !== sc).reduce((a, c) => a + c.share, 0);
   const heresy = rel.filter((c) => c.k !== sr).reduce((a, c) => a + c.share, 0);
+  const notes = faithNotes(h, id, snap.year);
   return (
     <div className="space-y-2">
       <h4 className="text-xs font-semibold text-slate-300">民族と信仰</h4>
@@ -291,12 +318,14 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
         : <span className="text-violet-300">{rName(sr)}</span>
         {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
       </div>
+      <FaithNoteLines notes={notes} kinds={['spiritualMana']} />
       <div className="text-[11px] text-slate-400">
         人口の構成: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
       </div>
       <div className="text-[11px] text-slate-400">
         信仰の構成: {rel.slice(0, 4).map((c) => `${rName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
       </div>
+      <FaithNoteLines notes={notes} kinds={['religionProxy']} />
       {(minority > 0.3 || heresy > 0.3) && (
         <p className="rounded bg-rose-950/40 px-2 py-1 text-[11px] leading-relaxed text-rose-200">
           {minority > 0.3 && `人口の ${Math.round(minority * 100)}% が支配層と違う民族`}
