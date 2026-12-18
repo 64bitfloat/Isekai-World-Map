@@ -17,7 +17,9 @@ export interface CapitalMove {
   to: number;
   /**
    * 記録の前後から推定した遷都の理由（10 年ごとの記録の比較で、その間の経過は記録していない）:
-   * lost = 記録の年に旧首都が他国の領土か無主だった（旧首都を失ったと推定）/ reseat = 旧首都は国内に残る（分割・分立で拠点が変わったと推定）
+   * lost = 記録の年に旧首都が他国の領土か無主だった（旧首都を失ったと推定）/ reseat = 旧首都は国内に残る（分割・分立で拠点が変わったと推定）。
+   * 次の作業 5 周目から、遷都・中央崩壊の出来事の記録（版 19 以降）があれば、推定ではなくその記録を理由の根拠にする。
+   * 成立の年の記録で首都が起源の州でなければ、成立の年に起源の州 → 記録の首都の移動を 1 件として出す
    */
   cause: 'lost' | 'reseat';
   takenBy: number | null;
@@ -101,10 +103,52 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
   let prev = -1;
   let since = h.polities[polity]?.founded ?? 0;
   const last = Math.min(year, h.snapshots[h.snapshots.length - 1]?.year ?? 0);
-  for (let y = Math.max(0, Math.floor((h.polities[polity]?.founded ?? 0) / HISTORY_STEP) * HISTORY_STEP); y <= last; y += HISTORY_STEP) {
+  const pol = h.polities[polity];
+  /**
+   * 次の作業 5 周目: 首都が動いた年代記の記録（遷都・中央崩壊。国が首都を失い、残る州へ首都を移した記録）。
+   * (from, to] の年にあって、最後の記録の首都が to の州なら、その記録を遷都の根拠にする（記録の前後からの推定にしない）
+   */
+  const recorded = (from: number, to: number, cap: number) => {
+    let hit: { e: History['events'][number]; k: number } | null = null;
+    h.events.forEach((e, k) => {
+      if (e.year <= from || e.year > to || e.polities[0] !== polity) return;
+      if (e.kind === 'relocate' || (e.kind === 'collapse' && e.split?.from === polity)) hit = { e, k };
+    });
+    const r = hit as { e: History['events'][number]; k: number } | null;
+    return r && r.e.province === cap ? r : null;
+  };
+  const recordedClaim = (r: { e: History['events'][number]; k: number }, ref: { id: string; target: string; year: number }) => {
+    const deps = (r.e.facts ?? []).filter((f) => f.label.startsWith('首都（') || f.label.startsWith('遷都先の州')).flatMap((f) => (f.id ? [f.id] : []));
+    return { ...claim('computed', 'earth', `${r.e.year} 年の出来事「${r.e.title}」（年代記 #${r.k}）: 首都を失い、${r.e.kind === 'collapse' ? '中央崩壊で残った地域の拠点' : '残る州で人口の最も多い州'}へ首都を移した`, ref), ...(deps.length ? { deps } : {}) };
+  };
+  let first = true;
+  for (let y = Math.max(0, Math.floor((pol?.founded ?? 0) / HISTORY_STEP) * HISTORY_STEP); y <= last; y += HISTORY_STEP) {
     const s = snapshotAt(h, y);
     const c = polity < s.capital.length ? s.capital[polity] : -1;
     if (c < 0) { prev = -1; continue; }
+    // 次の作業 5 周目: 成立の年の記録で、首都がすでに起源の州（成立した州）でない（成立と同じターンに起源の州を失った）。
+    // 以前は最初の記録の首都から変遷を始めたので、起源の州からの遷都が表示に出なかった
+    if (first && pol && y === pol.founded && pol.originProvince >= 0 && c !== pol.originProvince) {
+      const o = pol.originProvince;
+      const owner = s.owner[o];
+      const lost = owner !== polity;
+      const ref = { id: `capital:${polity}@${y}/founding-move`, target: `polity:${polity},province:${o},province:${c}`, year: y };
+      const oN = provinceName(h, o).name, cN = provinceName(h, c).name;
+      const r = recorded(y - 1, y, c);
+      const reasons: Claim[] = [
+        claim('computed', 'earth', `${y} 年に${oN}を拠点に成立（国の記録の起源の州）。同じ ${y} 年の記録の首都は${cN}`, ref),
+        claim('computed', 'earth', `${y} 年の記録で、起源の州${oN}は${lost ? (owner >= 0 ? `${h.polities[owner].name}の領土` : 'どの国の領土でもない（無主）') : '国内に残る'}`, ref),
+        ...(r
+          ? [recordedClaim(r, ref)]
+          : [claim('inference', 'earth', `→ 記録の前後から、成立と同じターンに起源の州から首都が移ったと推定する（同じ年の首都の移転の出来事の記録はない）`)]),
+        claim('model', 'earth', lost
+          ? 'モデルの規則: 首都を奪われた国は、残る州で人口の最も多い州へ首都を移す。成立と同じターンの戦争でも同じ'
+          : 'モデルの規則: 国が地域ごとに割れた（中央崩壊）とき、元の国は残る地域の拠点を首都にする'),
+      ];
+      moves.push({ year: y, from: o, to: c, cause: lost ? 'lost' : 'reseat', takenBy: lost && owner >= 0 ? owner : null, reasons });
+      since = y;
+    }
+    first = false;
     if (prev >= 0 && c !== prev) {
       const owner = s.owner[prev];
       const lost = owner !== polity;
@@ -114,13 +158,17 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
       for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === polity) rest.push(i);
       const popRank = 1 + rest.filter((i) => s.population[i] > s.population[c]).length;
       const prevY = y - HISTORY_STEP;
+      const r = lost ? recorded(prevY, y, c) : null;
       const reasons: Claim[] = [
         claim('computed', 'earth', `${prevY} 年の記録の首都は${oldN}、${y} 年の記録の首都は${newN}`, ref),
         ...(lost
           ? [
               claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は${owner >= 0 ? `${h.polities[owner].name}の領土` : 'どの国の領土でもない（無主）'}`, ref),
               claim('computed', 'earth', `新しい首都${newN}は、${y} 年の記録の国内 ${rest.length} 州のうち人口 ${popRank} 位`, ref),
-              claim('inference', 'earth', `→ 記録の前後から、旧首都を失ったための遷都と推定する（${prevY}〜${y} 年の間の経過は記録していないので、失った経緯・時期は特定できない）`),
+              // 次の作業 5 周目: 遷都・中央崩壊の出来事の記録があれば、それを根拠にする（版 19 より前の保存・記録のない移り方は従来どおり推定）
+              r
+                ? recordedClaim(r, ref)
+                : claim('inference', 'earth', `→ 記録の前後から、旧首都を失ったための遷都と推定する（${prevY}〜${y} 年の間の経過は記録していないので、失った経緯・時期は特定できない）`),
               claim('model', 'earth', 'モデルの規則: 首都を奪われた国は、残る州で人口の最も多い州へ首都を移す（遷都の時点の人口で選ぶ。この表示は 10 年ごとの記録なので、順位がずれることがある）'),
             ]
           : [

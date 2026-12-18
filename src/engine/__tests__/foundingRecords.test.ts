@@ -1,0 +1,163 @@
+// 次の作業 5 周目: 設定整合性 優先度 3（建国経緯と出来事記録、監査 C13・C14）
+// C13: すべての国に、成立の年の成立の出来事（建国・独立・内戦・中央崩壊）があること。監査の 126 件はすべて中央崩壊で立った国で、
+//      監査条件の種類（found/secession/civilwar）に collapse が入っていなかった（記録の欠落ではない）。
+// C14: 成立の年の記録で首都が起源の州でない国は、成立と同じターンに首都を失った国。崩壊しなかった国の遷都は記録がなかったので、
+//      出来事の種類「遷都」（relocate）を記録の追加だけで足した（歴史エンジン版 19。乱数・州の所有・首都は版 18 と同じ）
+import { describe, expect, it } from 'vitest';
+import { generateWorld } from '../world';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, simulateHistory, snapshotAt, type HistEvent, type History } from '../history';
+import { branchIssues, expectedTitle, verifyEventRecord } from '../claimAudit';
+import { CLAIM_TEMPLATES } from '../claimTemplates';
+import { TEMPLATE_SUPPORT } from '../claimTemplateSupport';
+import { capitalMoves } from '../capitals';
+import { arcaneFoundingNote, nationTraits } from '../nationTraits';
+
+const histories = new Map<string, History>();
+const hist = (seed: string) => {
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  return histories.get(seed)!;
+};
+/** 成立の年の、その国が成立した出来事（建国・独立は主体、内戦・中央崩壊は分立した国の一覧） */
+const foundingEvents = (h: History, id: number) => h.events.filter((e) => e.year === h.polities[id].founded && (
+  ((e.kind === 'found' || e.kind === 'secession') && e.polities[0] === id)
+  || ((e.kind === 'civilwar' || e.kind === 'collapse') && (e.split?.parties.includes(id) ?? false))));
+const byIdOf = (e: HistEvent) => new Map((e.facts ?? []).map((f) => [f.id ?? '', f]));
+
+describe('C13 成立の出来事の記録', () => {
+  it.each(['isekai', 'alpha'])('%s: すべての国に、成立の年の成立の出来事（建国・独立・内戦・中央崩壊）がちょうど 1 つある', (seed) => {
+    const h = hist(seed);
+    let collapseBorn = 0;
+    for (const p of h.polities) {
+      const evs = foundingEvents(h, p.id);
+      expect(evs.length, `${p.name}（polity:${p.id}・成立 ${p.founded} 年）`).toBe(1);
+      // 建国は親なし、独立・分立は親（分離元）が出来事の元の国
+      const e = evs[0];
+      if (e.kind === 'found') expect(p.parent).toBe(-1);
+      else if (e.kind === 'secession') expect(p.parent).toBe(e.polities[1]);
+      else { expect(p.parent).toBe(e.split!.from); if (e.kind === 'collapse') collapseBorn++; }
+    }
+    // 監査 C13 の該当（中央崩壊で立った国）が実際にあること（空振りしない）
+    expect(collapseBorn).toBeGreaterThan(0);
+  });
+});
+
+describe('C14 遷都の記録（relocate）', () => {
+  it('歴史エンジン版 19・乱数版 3（記録の追加だけ。乱数の引き方は変えない）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBe(19);
+    expect(HISTORY_RNG_VERSION).toBe(3);
+  });
+
+  it('首都を失って崩壊も滅亡もしなかった回数だけ遷都の記録があり、題・段・分岐の結果がすべて照合される', () => {
+    const h = hist('isekai');
+    const rel = h.events.map((e, k) => ({ e, k })).filter((x) => x.e.kind === 'relocate');
+    expect(rel.length).toBe(h.diag.capitalLost - h.diag.collapse);
+    expect(rel.length).toBeGreaterThan(5);
+    for (const { e, k } of rel) {
+      expect(expectedTitle(h, e)).toBe(e.title);
+      const v = verifyEventRecord(h, k);
+      expect(v.titleProblem, e.title).toBeNull();
+      expect(v.unverified, e.title).toEqual([]);
+      expect(v.computed.some((t) => t.endsWith('に遷都する'))).toBe(true);
+      // 首都の選び方・崩壊の判定はモデルの規則の段（計算済みの歴史として断定しない）
+      expect(v.interpretive.some((x) => x.text.includes('人口の最も多い州へ首都を移す'))).toBe(true);
+      const br = branchIssues(e, byIdOf(e), (p) => h.polities[p]?.name ?? '', h)!;
+      expect(br.checked).toBe(true);
+      expect(br.problems).toEqual([]);
+      // 遷都先は、残った州の一覧にあり、この年の記録の首都（同じターンの後でまた動いた場合を除く）
+      expect(snapshotAt(h, e.year).capital[e.polities[0]]).toBe(e.province);
+    }
+  });
+
+  it('定型文の一覧と意味の対応に、遷都の 3 つの段がある（すべて record で主張ごとの検査つき）', () => {
+    expect([...(CLAIM_TEMPLATES.relocate ?? [])].sort()).toEqual(Object.keys(TEMPLATE_SUPPORT.relocate ?? {}).sort());
+    expect(CLAIM_TEMPLATES.relocate?.length).toBe(3);
+    for (const s of Object.values(TEMPLATE_SUPPORT.relocate ?? {})) {
+      expect(s.verdict).toBe('record');
+      expect(s.claims?.some((c) => c.check === 'branch')).toBe(true);
+    }
+  });
+
+  it('反例: 遷都先・崩壊の判定・占領した国を書き換えると、分岐の結果の照合で問題になる', () => {
+    const h = hist('isekai');
+    const k = h.events.findIndex((e) => e.kind === 'relocate');
+    const e = h.events[k];
+    const name = (p: number) => h.polities[p]?.name ?? '';
+    // 遷都先の州を別の州に
+    const other = h.map.provinces.findIndex((_, i) => i !== e.province);
+    const moved = { ...e, province: other };
+    expect(branchIssues(moved, byIdOf(moved), name, h)!.problems.length).toBeGreaterThan(0);
+    // 占領した国を別の国に
+    const third = h.polities.findIndex((p) => !e.polities.includes(p.id));
+    const swapped = { ...e, polities: [e.polities[0], third] };
+    expect(branchIssues(swapped, byIdOf(swapped), name, h)!.problems.length).toBeGreaterThan(0);
+    // 中央崩壊の判定のある遷都で、乱数を崩壊する側に
+    const kr = h.events.findIndex((x) => x.kind === 'relocate' && (x.facts ?? []).some((f) => f.label.startsWith('中央崩壊の乱数')));
+    if (kr >= 0) {
+      const x = h.events[kr];
+      const facts = (x.facts ?? []).map((f) => (f.label.startsWith('中央崩壊の乱数') ? { ...f, value: 0 } : f));
+      const bad = { ...x, facts };
+      expect(branchIssues(bad, byIdOf(bad), name, h)!.problems.some((p) => p.problem.includes('崩壊しない判定'))).toBe(true);
+    }
+  });
+
+  it.each(['alpha', 'delta'])('%s: 成立の年の記録で首都が起源の州でない国は、首都の変遷に起源の州からの移動が出て、遷都・中央崩壊の記録を根拠にする', (seed) => {
+    const h = hist(seed);
+    let n = 0;
+    for (const p of h.polities) {
+      const s = snapshotAt(h, p.founded);
+      if (s.year !== p.founded || !(s.capital[p.id] >= 0) || s.capital[p.id] === p.originProvince) continue;
+      n++;
+      const m = capitalMoves(h, p.id, p.founded).moves[0];
+      expect(m, p.name).toBeDefined();
+      expect([m.year, m.from, m.to]).toEqual([p.founded, p.originProvince, s.capital[p.id]]);
+      // 監査の 12 件はすべて成立と同じターンの戦争で起源の州を失い、遷都か中央崩壊の記録がある
+      expect(m.reasons.some((c) => c.nature === 'computed' && /年の出来事「.+の(遷都|中央崩壊)/.test(c.text)), p.name).toBe(true);
+      expect(m.reasons.some((c) => c.nature === 'inference')).toBe(false);
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+});
+
+// 次の作業 5 周目の残り（4 周目の持ち越し）: 監査 C01/C26（魔導国なのに魔法をほとんど使わない）と C03（特化が魔導産業なのに魔石の配分が 5% 未満）の表示説明。
+// 分類・政体の判定は変えず、成立時の根拠と現状の区別・魔導産業の富の出どころを書く
+describe('C01/C26・C03 の表示説明', () => {
+  it.each(['charlie', 'delta'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+    const h = hist(seed);
+    let n = 0;
+    for (const year of [1000, 2000, 3000]) {
+      const s = snapshotAt(h, year);
+      for (let id = 0; id < s.capital.length; id++) {
+        if (s.capital[id] < 0) continue;
+        const p = h.polities[id];
+        const tr = nationTraits(h, id, year);
+        if (!tr) continue;
+        const note = arcaneFoundingNote(h, id, year, tr.magic.facts[0].value);
+        if (p.kind !== 'arcane') { expect(note).toBeNull(); continue; }
+        if (tr.magic.kind !== 'little') { expect(tr.magic.chain.some((t) => t.includes('魔導国の名は'))).toBe(false); continue; }
+        n++;
+        expect(tr.magic.chain.some((t) => t.includes(`${p.founded} 年の成立時に起源の州（州 #${p.originProvince}）`))).toBe(true);
+        // 政体を変えないことはモデルの規則の段（計算済みと断定しない）
+        expect(note!.find((c) => c.text.includes('政体は成立の時に決め'))?.nature).toBe('model');
+        const owned = s.owner[p.originProvince] === id;
+        expect(note!.some((c) => c.text.includes(owned ? '起源の州は領内にあり' : '領内にない'))).toBe(true);
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
+  it('echo: 特化が魔導産業で魔石の配分が 5% 未満の国は、魔導産業の富に魔族の魔法が入ることを書く', () => {
+    const h = hist('echo');
+    let n = 0;
+    for (const year of [1000, 2000, 3000]) {
+      const s = snapshotAt(h, year);
+      for (let id = 0; id < s.capital.length; id++) {
+        if (s.capital[id] < 0) continue;
+        const tr = nationTraits(h, id, year);
+        if (!tr || tr.industry.category !== 'magi' || s.crystalUse[id] >= 0.05) continue;
+        n++;
+        expect(tr.claims.flat().map((c) => c.text).join('')).toContain('魔導産業の富には魔族の魔法');
+      }
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+});

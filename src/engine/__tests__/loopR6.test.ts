@@ -337,12 +337,13 @@ describe('R6 P1-7 首都: 順位・評価基準・実際の選び方・遷都理
     expect(trivial).toBeGreaterThan(0);
   });
 
-  it('遷都の理由は記録の前後から推定した解釈で、無主の旧首都を「国の領土」と書かない', () => {
+  it('遷都の理由は記録の前後から推定した解釈か遷都・中央崩壊の出来事の記録で、無主の旧首都を「国の領土」と書かない', () => {
     let n = 0;
     for (let id = 0; id < h.polities.length; id++) {
       for (const m of capitalMoves(h, id, Y).moves) {
         n++;
-        expect(m.reasons.some((c) => c.nature === 'inference' && c.text.includes('推定'))).toBe(true);
+        // 次の作業 5 周目: 遷都・中央崩壊の出来事の記録（歴史エンジン版 19）があれば、推定ではなくその記録（計算値）を根拠にする。どちらもなければ推定
+        expect(m.reasons.some((c) => (c.nature === 'inference' && c.text.includes('推定')) || (c.nature === 'computed' && /年の出来事「.+の(遷都|中央崩壊)/.test(c.text)))).toBe(true);
         for (const c of m.reasons) expect(c.text).not.toContain('国の領土になっていた');
         if (m.cause === 'lost' && snapshotAt(h, m.year).owner[m.from] < 0) expect(m.reasons.some((c) => c.text.includes('無主'))).toBe(true);
       }

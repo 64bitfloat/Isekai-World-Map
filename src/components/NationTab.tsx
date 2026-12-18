@@ -1,6 +1,6 @@
 // 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
 import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
-import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown } from 'lucide-react';
+import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown, Castle } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
 import { eraName, LoadSaveButton } from './Timeline';
@@ -68,7 +68,7 @@ import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithN
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
-const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown, civilwar: Split, collapse: Flame } as const;
+const ICON = { war: Swords, found: Crown, fall: Flame, famine: Wheat, agriculture: Wheat, secession: Split, annex: Crown, religion: Sparkles, convert: BookOpen, culture: Languages, deplete: Gem, decline: TrendingDown, civilwar: Split, collapse: Flame, relocate: Castle } as const;
 
 /** 国の陸の面積 [km²] */
 export function areaOf(h: History, owner: ArrayLike<number>, id: number): number {

@@ -10,6 +10,7 @@ import { specialtiesOf, type NationSpecialties } from './specialties';
 import { explainWealth } from './wealth';
 import { KOPPEN_INFO } from './climate';
 import { theocracyWhy } from './faithNotes';
+import { demonOrigin } from './demons';
 
 export interface TraitMaterial<K extends string> {
   kind: K;
@@ -125,6 +126,34 @@ export function magicKindOf(crystalUse: number, crystalMilUse: number, demonShar
 }
 export const OUTLOOK_LABEL: Record<Outlook, string> = { innovative: '革新的', middle: '中間', conservative: '保守的' };
 export const TONE_LABEL: Record<NeighborTone, string> = { hostile: '敵対', tense: '緊張', friendly: '友好', distant: '疎遠' };
+
+/**
+ * 魔導国なのに今は魔法をほとんど使わない国の説明（次の作業 5 周目、監査 C01/C26）。政体名は成立の年の起源の州が満たした根拠
+ * （人の魔導国 = 魔導適性と近くの魔石の産地、魔族の魔導国 = 起源の州の魔族の魔法）で付き、成立後に政体は変えない（モデルの規則）。
+ * 魔法の分類は今の国全体（人の魔石の配分の充足率・住民 1 人あたりの魔族の魔法）で決まるので、両者がずれる理由を
+ * 起源の州が今も領内にあるか・起源の州の今の魔族の魔法と国全体の平均の差から書く。魔導国でないか、分類が「ほとんど使わない」でなければ null
+ */
+export function arcaneFoundingNote(h: History, id: number, year: number, nationDemonMagic: number): Claim[] | null {
+  const pol = h.polities[id];
+  if (!pol || pol.kind !== 'arcane') return null;
+  const s = snapshotAt(h, year);
+  const o = pol.originProvince;
+  const basis = pol.basis ?? [];
+  const why = basis.length ? basis.map((b) => (b === 'arcane' ? '魔導適性と近くの魔石の産地' : b === 'demonMagic' ? '魔族の魔法' : b)).join('・') : '魔術';
+  const ref = { id: `nation:${id}@${year}/arcaneFounding`, target: `polity:${id},province:${o}`, year };
+  const out: Claim[] = [
+    claim('computed', 'fictional', `→ 魔導国の名は、${pol.founded} 年の成立時に起源の州（州 #${o}）が満たした根拠（${why}）による`, ref),
+    claim('model', 'fictional', '→ モデルの規則: 政体は成立の時に決め、後の領土・魔石・魔族の変化では変えない。魔法の分類は今の国全体で決める'),
+  ];
+  if (o < 0 || s.owner[o] !== id) {
+    out.push(claim('computed', 'fictional', `→ 起源の州は ${year} 年の記録で領内にない（${o >= 0 && s.owner[o] >= 0 ? `${h.polities[s.owner[o]].name}の領土` : '無主か不明'}）。成立時の根拠の土地を失っている`, ref));
+  } else {
+    const om = demonOrigin(h.world, h.map.provinces, o).magic;
+    out.push(claim('computed', 'fictional', `→ 起源の州は領内にあり、その州の魔族の魔法は ${om.toFixed(2)}（国全体の住民 1 人あたりは ${nationDemonMagic.toFixed(2)}${om >= DEMON_MAGIC_MIN && nationDemonMagic < DEMON_MAGIC_MIN ? '。国が広がって、魔族の多い起源の州の比重が薄まった' : ''}）`, ref));
+    if (basis.includes('arcane')) out.push(claim('computed', 'fictional', `→ 人の魔導の根拠だった魔石は、${year} 年には産業・軍事とも需要の 5% 未満しか配分されていない（産地の枯渇・喪失か、配分の不足。どちらかは計算から区別していない）`, ref));
+  }
+  return out;
+}
 
 export function nationTraits(h: History, id: number, year: number): NationTraits | null {
   const s = snapshotAt(h, year);
@@ -342,6 +371,10 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
   };
 
+  // 次の作業 5 周目（監査 C01/C26）: 魔導国なのに今は魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く
+  const arcaneNote = kind === 'arcane' && magicKind === 'little' ? arcaneFoundingNote(h, id, year, w.demonMagic) : null;
+  if (arcaneNote) magic.chain.push(...arcaneNote.map((c) => c.text));
+
   // ---- 保守的か革新的か: 同時代の諸国と比べる（上位 4 分の 1 を革新的、下位 4 分の 1 を保守的）
   const oc = me.outlook;
   const score = oc.total;
@@ -482,7 +515,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       ? [C('computed', 'earth', `特化係数はどの部門も ${LQ_SPECIAL} 未満（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')} ${fm(topLq.v, [LQ_SPECIAL])}）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL}`), C('model', 'earth', `。分類の規則で「特に偏った産業はない」国とし、主要産業は食の基盤（${FOOD_LABEL[foodKind]}。上の段の人口収容力の割合による）で示す。働き手の就業割合は計算していない`)]
       : [
           C('computed', 'earth', `${INDUSTRY_LABEL[industryKind]}の特化係数は ${fm(topLq.v, [LQ_SPECIAL])}（${LQ_SPECIAL} 以上で最大の部門を特化部門に分類。世界平均と比べた偏りで、国内で最大の部門という意味ではない）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL} かつ最大`),
-          ...(industryKind === 'magi' ? [C('computed', 'fictional', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`)] : []),
+          ...(industryKind === 'magi' ? [C('computed', 'fictional', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`), ...(w.crystalUse < 0.05 && w.demonMagic > 0 ? [C('computed', 'fictional', `。人の魔石の配分は需要の 5% 未満で、魔導産業の富には魔族の魔法（住民 1 人あたり ${f2(w.demonMagic)}${w.demonMagic < DEMON_MAGIC_MIN ? `。魔法の分類「${MAGIC_LABEL.demonic}」の基準 ${DEMON_MAGIC_MIN} には届かない` : ''}）が入る（魔導産業の稼働度 = 人の割合 × 魔導適性 × 魔石の充足率 + 魔族の魔法）`)] : [])] : []),
           ...(industryKind === 'trade' ? [C('computed', 'earth', `。100 万人あたりの交易の富は ${tradePerCap.toFixed(2)}、人口の ${pct(geo.coastalShare)} が沿岸に住む`)] : []),
           ...(industryKind === 'mining' && topSp ? [C('model', 'earth', `。生産代理指数で特化している鉱物は${topSp.name}（${topSp.reasons[0]?.text ?? ''}）`)] : []),
         ],
@@ -494,7 +527,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     magicKind === 'demonic'
       ? [C('computed', 'fictional', `魔族（住民の ${pct(w.demonShare)}）が体内のマナで魔法を使い、住民 1 人あたりの魔族の魔法は ${f2(w.demonMagic)}（人の魔石による側は ${f2(humanMagic)}）。分類は「${MAGIC_LABEL.demonic}」`), C('model', 'fictional', '（魔族の数と魔法の上限は仮置きの係数）')]
       : magicKind === 'little'
-      ? [C('computed', 'fictional', `魔法をほとんど使っていない（人の魔石の配分は産業・軍事とも需要の 5% 未満、魔族の魔法も ${DEMON_MAGIC_MIN} 未満）`)]
+      ? [C('computed', 'fictional', `魔法をほとんど使っていない（人の魔石の配分は産業・軍事とも需要の 5% 未満、魔族の魔法も ${DEMON_MAGIC_MIN} 未満）`), ...(arcaneNote ?? []).map((c) => ({ ...c, text: `。${c.text.replace(/^→ /, '')}` }))]
       : [C('computed', 'fictional', `${demonAlso ? `魔族（住民の ${pct(w.demonShare)}）も体内のマナで魔法を使う（住民 1 人あたり ${f2(w.demonMagic)}）。` : ''}魔石の実際の充足率は軍事 ${pct(w.crystalMilUse)}・産業 ${pct(w.crystalUse)}（どちらかが 10 ポイントを超えて上回ればその側が上、その間は「ほぼ同じ」に分類）。分類は「${MAGIC_LABEL[magicKind]}」${sacred ? `。国教の${RELIGION_KIND[relKind!]}は、マナを信仰や研究の対象にする` : ''}`)],
     [
       C('computed', 'earth', `気風の合計点 ${fm(score, [ws.outlookHi, ws.outlookLo])} は同時代の${outlookKind === 'innovative' ? '上位' : outlookKind === 'conservative' ? '下位' : '中ほどの'}${outlookKind === 'middle' ? '' : ' 25%'}で、気風は「${OUTLOOK_LABEL[outlookKind]}」`),

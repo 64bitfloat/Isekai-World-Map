@@ -275,7 +275,8 @@ describe('作り物の条件: 教国・マナの薄さの説明の出し分け',
 
 describe('表示層のみ', () => {
   it('エンジン版は据え置き（歴史の計算は変えていない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(18);
+    // この周（次の作業 2 周目）では 18 のまま上げなかった。次の作業 5 周目で遷都の記録を足して 19 にした（版の固定は foundingRecords.test.ts）
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(18);
   });
   it('教国の成り立ちの句（魔物との関係の説明）は成立理由に合わせる。聖都だけの教国をマナの泉の聖地から生まれたと書かない', () => {
     expect(theocracyWhy(['sanctuary'])).toContain('マナの泉の聖地');

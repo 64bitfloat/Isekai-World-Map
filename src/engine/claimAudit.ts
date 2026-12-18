@@ -790,6 +790,40 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     else splitCheck(roll, e.split, '中央崩壊');
     return { checked: true, problems, unverifiableSteps };
   }
+  // 次の作業 5 周目: 遷都（首都を失って中央崩壊しなかった国）。占領・崩壊しなかった判定・遷都先を、計算値と同じターンの移転・この年の記録で照合する
+  if (e.kind === 'relocate') {
+    const cap = find('首都（');
+    const rest = find('首都陥落後に残った州');
+    const dest = find('遷都先の州');
+    if (!cap || !rest || !dest) return { checked: false, problems };
+    const [b, a] = e.polities;
+    const capProv = (cap.target ?? '').split(',').find((x) => x.startsWith('province:'));
+    if (cap.met !== true || !capProv || !(cap.target ?? '').startsWith(`polity:${b},polity:${a},`)) prob(cap, `首都の占領の計算値（対象 ${cap.target}・成否 ${cap.met}）が、出来事の遷都した国・占領した国（polity:${b},polity:${a}）の占領と合わない`);
+    const roll = find('中央崩壊の乱数');
+    const pc = find('中央崩壊の確率');
+    if (roll) {
+      if (roll.met !== true || !pc || !(roll.value >= pc.value)) prob(roll, `中央崩壊の乱数（${roll.value}・成否 ${roll.met}）が、崩壊しない判定（乱数 ≥ 確率 ${pc?.value}）と合わない`);
+      if (!(rest.value >= 6)) prob(rest, `中央崩壊を判定したのに、残った州（${rest.value}）が 6 州未満`);
+    } else if (!(rest.value < 6)) prob(rest, `残った州が ${rest.value} 州（6 州以上）なのに、中央崩壊の判定の計算値がない`);
+    const destRef = `province:${e.province}`;
+    if (!(rest.members ?? []).includes(destRef) || !(dest.target ?? '').split(',').includes(destRef)) prob(dest, `遷都先（${destRef}）が、残った州の一覧・遷都先の計算値の対象と合わない`);
+    if (!h) { unv(dest, '遷都: 歴史の記録が渡されていない'); return { checked: true, problems, unverifiableSteps }; }
+    // 旧首都が同じターンに遷都した国から占領した国へ移った（出来事ごとの移転の記録）
+    const tm = turnMoves(h, e.year);
+    const oldCap = capProv ? Number(capProv.slice(9)) : -1;
+    if (!tm) unv(cap, '遷都: 同じターンの移転の記録（expansions）のない古い保存で、旧首都の占領を確かめられない');
+    else if (!tm.some((m) => m.p === oldCap && m.from === b && m.to === a)) prob(cap, `旧首都 province:${oldCap} が、同じターンの移転の記録で polity:${b} から polity:${a} へ移っていない`);
+    // 遷都先がこの年の記録の首都（同じターンの後の出来事で、また首都を失った・割れた・滅んだ場合は記録では照合できない）
+    const after = snapshotAt(h, e.year);
+    const idx = h.events.findIndex((x) => x === e || (e.id !== undefined && x.id === e.id));
+    const later = h.events.some((x, k) => k > idx && x.year === e.year && x.polities.includes(b) && (x.kind === 'relocate' || x.kind === 'collapse' || x.kind === 'fall' || x.kind === 'annex'));
+    if (after.year !== e.year) unv(dest, '遷都: この年の記録がない');
+    else if (after.capital[b] !== e.province) {
+      if (later) unv(dest, '遷都: 同じターンの後の出来事でまた首都が動き、この年の記録の首都では遷都先を確かめられない');
+      else prob(dest, `遷都先 ${destRef} が、この年の記録の首都（province:${after.capital[b]}）と違う`);
+    }
+    return { checked: true, problems, unverifiableSteps };
+  }
   if (e.kind === 'fall' && e.outcome?.how === 'fall') {
     const cap = find('首都を占領した国');
     const left = find('首都を失った後の残りの領土');
@@ -933,6 +967,7 @@ export function expectedTitle(h: History, e: HistEvent, nameOf: (p: number) => s
     case 'civilwar': return e.split && h.polities[e.split.from] ? `${nameOf(e.split.from)}の内戦（${join(e.split.parties)}の分立）` : null;
     case 'collapse': return e.split && h.polities[e.split.from] ? `${nameOf(e.split.from)}の中央崩壊（${join(e.split.parties)}の分立）` : null;
     case 'secession': return P(0) && P(1) ? `${P(0)}が${P(1)}から独立` : null;
+    case 'relocate': return P(0) && region(e.province) ? `${P(0)}の遷都（${region(e.province)}へ）` : null;
     case 'war': return e.roles && e.motives?.length && MOTIVE_INFO[e.motives[0]] ? `${nameOf(e.roles.attacker)}・${nameOf(e.roles.defender)}戦争（${MOTIVE_INFO[e.motives[0]].name}）` : null;
     case 'annex': {
       const o = e.outcome;

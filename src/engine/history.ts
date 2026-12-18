@@ -398,7 +398,7 @@ export const kindText = (c: KindCandidate) => `${KIND_NAME[c.kind === 'irrigatio
 /** 遊牧民との境の辺境伯領が、境の州で砦と常備の騎兵を防衛に使える強さ（魔物の辺境伯領の尚武に相当。仮置き） */
 export const FRONTIER_FORT = 0.5;
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate';
 
 export interface HistEvent {
   /**
@@ -887,8 +887,10 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   戦力に魔族の魔法の上乗せを掛け、魔導国の成立条件に魔石の産地と魔族の魔法を入れた。乱数の引き方は版 16 と同じだが、歴史の結果は変わる
  * 18（次の作業 1 周目）: マナの高山項・高山の放出を地殻の活動性で重み付けした（活動していない古い山地はマナを漏らさない）。
  *   世界のマナ分布が変わるので、魔族人口・魔石・魔導国などを通じて歴史の結果も変わる。水の飲用可否は表示だけで歴史の入力にしない。乱数の引き方は版 17 と同じ
+ * 19（次の作業 5 周目）: 首都を失って中央崩壊しなかった国の遷都を、出来事の種類「遷都」（relocate）として年代記に記録した。
+ *   年代記の記録だけ変更（出来事が増えるので、後の出来事の安定 ID の番号はずれる）。乱数の引き方・首都の選び方・州の所有・人口などの歴史の結果は版 18 と同じ
  */
-export const HISTORY_ENGINE_VERSION = 18;
+export const HISTORY_ENGINE_VERSION = 19;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -3225,7 +3227,24 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               withMeta(fact('分立した新しい国', nids.length, undefined, undefined, 'か国'), { target: OLD, members: nids.map(polityRef) }),
             ] });
           } else {
+            // 次の作業 5 周目: 崩壊しなかった国の遷都を年代記に記録する（記録の追加だけ。乱数・首都の選び方・州の所有は変えない）。
+            // 以前は記録がなく、成立と同じターンに首都を失った国では「成立後最初の記録で首都が起源の州でない」経緯が追えなかった
+            const OLD = polityRef(b);
+            const oldCap = capital[b];
+            const fCapLost = withMeta(fact(`首都（${regionName(oldCap)}）を${polities[a].name}が占領`, 1, '= 1', true), { target: `${OLD},${polityRef(a)},${provinceRef(oldCap)}` });
+            const fRestR = withMeta(fact('首都陥落後に残った州', rest.length, undefined, undefined, '州'), { target: OLD, members: rest.map(provinceRef) });
+            const fPColR = pCollapse > 0 ? withMeta(fact('中央崩壊の確率', pCollapse, '0.2 + 0.4 × 広げすぎ + 0.3 × 征服地 (+0.3 危機)、上限 0.9'), { target: OLD }) : null;
+            const fRollColR = pCollapse > 0 ? withMeta(fact('中央崩壊の乱数（丸めない値）', rollCol, `≥ ${pCollapse.toFixed(3)} で崩壊しない`, true), { target: OLD }) : null;
+            const fNewCap = withMeta(fact('遷都先の州の人口（首都陥落後に残った州で最大）', pop[newCap], undefined, undefined, '人'), { target: `${OLD},${provinceRef(newCap)}` });
             capital[b] = newCap;
+            record({ year, kind: 'relocate', title: `${polities[b].name}の遷都（${regionName(newCap)}へ）`, polities: [b, a], province: newCap, chain: [
+              cE(qt`${polities[b].name}の首都が${polities[a].name}に落ちる（残る州 ${q(fRestR, 'int')}）`, fCapLost),
+              ...(fPColR && fRollColR
+                ? [cE(qt`→ 中央崩壊の確率 ${q(fPColR)} の判定で崩壊しなかった`, fRollColR)]
+                : [mE('→ モデルの規則: 中央崩壊は首都を失い 6 州以上が残った国でだけ判定する（残る州が少ないので判定しない。仮置き）')]),
+              mE('→ モデルの規則: 首都を失って崩壊しなかった国は、残る州のうち人口の最も多い州へ首都を移す（仮置き）'),
+              cE(`→ ${regionName(newCap)}に遷都する`, fNewCap),
+            ], facts: [fCapLost, fRestR, ...(fPColR && fRollColR ? [fPColR, fRollColR] : []), fNewCap] });
           }
         }
       }
