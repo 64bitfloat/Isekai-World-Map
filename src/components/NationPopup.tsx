@@ -6,8 +6,8 @@ import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
-import { nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
+import { merchantFoundingNote, nationTraits, TONE_NAME } from '../engine/nationTraits';
+import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
@@ -143,6 +143,8 @@ export function NationPopup() {
   const traits = cur ? nationTraits(history, polity, year) : null;
   // 教国の成立理由と現在のずれ・代理表示（国教・言語）と多数派のずれの説明（表示だけ。faithNotes）
   const notes = cur ? faithNotes(history, polity, year) : [];
+  // 次の作業 9 周目（監査 C08）: 水辺・灌漑の州を持たない商業共和国の、成立時の根拠と現状の区別（表示だけ）
+  const merchantNote = cur ? merchantFoundingNote(history, polity, year) : null;
 
   return (
     <div
@@ -277,6 +279,12 @@ export function NationPopup() {
           </SectionTitle>
           <Chain chain={p.origin} />
           <FaithNoteLines notes={notes} kinds={['theocracyOrigin', 'theocracyFaith', 'theocracyMana']} />
+          {merchantNote && (
+            <div className="mt-1 rounded bg-slate-950/50 px-2 py-1" data-testid="merchant-founding-note">
+              <div className="text-[10px] text-sky-300">商業共和国の成立時の根拠と今の領土（水辺・灌漑の州がない）</div>
+              <ClaimLine claims={merchantNote} />
+            </div>
+          )}
         </div>
         {cur && <CapitalSection h={history} polity={polity} year={year} onRename={session ? (province, orig) => setRename({ kind: 'capital', polity, province, orig }) : undefined} />}
         <Composition h={history} snap={snap} id={polity} />

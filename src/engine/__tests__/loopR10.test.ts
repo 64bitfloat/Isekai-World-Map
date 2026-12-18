@@ -321,7 +321,11 @@ describe('R10 P1-2 条件監査と表示: 州対象のない段・受け身の�
     const reasons = a.unverifiable.map((x) => x.reason);
     // ループ 11 の P1-2: 出来事ごとの移転の記録（moves）と記録しない移転（expansions）で照合できるようになり、isekai では照合できなかった分岐の結果は 0 件（loopR11.test.ts）
     // 次の作業 6 周目: 遷都した国が同じターンの後の出来事（併合・滅亡）でなくなった遷都（前提は照合済み、loopR11・foundingRecords）だけは残る
-    expect(reasons.filter((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの') && !r.includes('遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり'))).toEqual([]);
+    // 次の作業 9 周目: 版 23 の isekai では、同じターンに首都を 3 回失った国（ヴェラムナードゥ 820 年）の前の 2 回の遷都先が、この年の記録の首都では
+    // 確かめられない理由も残る（前提 = 同じ年・同じ国の後の遷都があり、記録の首都が最後の遷都先であることは foundingRecords.test.ts で照合）
+    expect(reasons.filter((r) => r.startsWith('分岐の結果のうち前後の記録と照合できなかったもの')
+      && !r.includes('遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり')
+      && !r.includes('遷都: 同じターンの後の出来事でまた首都が動き'))).toEqual([]);
     expect(reasons.some((r) => r.includes('同じ名前の別の国'))).toBe(true);
     expect(CONDITION_AUDIT_SCOPE_NOTE).toMatch(/各州が前の記録で旧支配国の州/);
   });

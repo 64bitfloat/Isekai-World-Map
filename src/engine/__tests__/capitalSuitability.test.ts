@@ -20,8 +20,8 @@ const byIdOf = (e: HistEvent) => new Map(allFacts(e).filter((f) => f.id).map((f)
 const realmOf = (h: History, id: number, year: number) => { const s = snapshotAt(h, year); const r: number[] = []; for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === id) r.push(i); return r; };
 
 describe('版', () => {
-  it('歴史エンジン版 22・乱数版 3（首都の選び方が変わり歴史の結果が変わる。乱数は新たに引かない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(22);
+  it('歴史エンジン版 22 以上・乱数版 3（首都の選び方が変わり歴史の結果が変わる。乱数は新たに引かない。次の作業 9 周目で独立の首都の選び方を変え版 23: nextP9.test.ts）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(22);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 });
@@ -117,7 +117,7 @@ describe('歴史の首都の選び方', () => {
   it.each(['alpha', 'bravo', 'charlie'])('%s: 乾燥気候で水源の根拠がない首都は、領内に水源の根拠のある州も乾燥気候でない州もない国だけ（監査 C38 の残り）', (seed) => {
     const h = hist(seed);
     const st = staticSuitability(h.world, h.map);
-    let dry = 0;
+    let dry = 0, youngSplit = 0;
     for (const year of [1000, 2000, 3000]) {
       const s = snapshotAt(h, year);
       for (let id = 0; id < s.capital.length; id++) {
@@ -125,11 +125,21 @@ describe('歴史の首都の選び方', () => {
         if (cap < 0 || !(st[cap].arid && !st[cap].water.any)) continue;
         dry++;
         const realm = realmOf(h, id, year);
-        expect(realm.every((i) => st[i].arid && !st[i].water.any), `${seed} ${year} ${h.polities[id].name}`).toBe(true);
+        // 次の作業 9 周目（版 23 の alpha 3000 年のアル）: 内戦で分立した地方政権の首都は拠点の州（人口と距離で選ぶ。版 22 から変えていない規則）で、
+        // 成立から STAY_MIN_YEARS 年未満は任意の遷都の判定に入らないので、乾燥で水源のない拠点が首都のまま残る。前提（内戦の分立で成立・首都が
+        // 起源の州のまま・首都の年数が基準未満）を確かめたものだけを分けて数え、それ以外は従来どおり領内のすべてが乾燥で水源なしであること。
+        // 分立の拠点の選び方に適合度を使うかは次周の論点（docs/fix-report.md 次の作業 9 周目）
+        const p = h.polities[id];
+        const splitSeat = cap === p.originProvince && year - p.founded < STAY_MIN_YEARS
+          && h.events.some((e) => e.year === p.founded && e.kind === 'civilwar' && (e.split?.parties.includes(id) ?? false));
+        if (splitSeat) { youngSplit++; continue; }
+        expect(realm.every((i) => st[i].arid && !st[i].water.any), `${seed} ${year} ${p.name}`).toBe(true);
       }
     }
     // 該当の件数は監査の写しで alpha 2・bravo 1・charlie 1（docs/fix-report.md 次の作業 8 周目）。0 件になってもよい
-    expect(dry).toBeLessThanOrEqual(3);
+    // 次の作業 9 周目: 版 23 の alpha は全州乾燥・水源なしの国 3（1000/2000/3000 年の延べ）＋若い分立の拠点 1。上限は従来の区分（全州乾燥）に掛け、分立の拠点は別に 1 件まで
+    expect(dry - youngSplit).toBeLessThanOrEqual(3);
+    expect(youngSplit).toBeLessThanOrEqual(1);
   });
 
   it('決定論: 同じ世界から同じ首都の列・遷都の記録になる（保存・再開の再生と同じ）', () => {

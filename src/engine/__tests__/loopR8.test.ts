@@ -198,8 +198,12 @@ describe('R8 P1-2 計算済みの歴史: 段と題を fact・対象・時点に�
     // 次の作業 6 周目: 遷都した国が同じターンの後の出来事（併合・滅亡）でなくなり、この年の記録に首都がない遷都先の段（claimAudit.ts branchIssues の relocate）。
     // 前提（遷都先が国の州だったことと滅亡の年）は照合したうえで照合できない段に分ける（isekai の地形モデル 3 の調整後の歴史で 2 件。foundingRecords.test.ts で前提を確かめる）
     const endedSameTurn = bad.filter((x) => !sameName.includes(x) && !ungrounded.includes(x) && x.includes('遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり'));
-    expect(bad.filter((x) => !sameName.includes(x) && !ungrounded.includes(x) && !endedSameTurn.includes(x))).toEqual([]);
+    // 次の作業 9 周目: 同じターンに首都を何度も失った国の、前の遷都の遷都先の段（この年の記録の首都では確かめられない。版 23 の isekai でヴェラムナードゥ 820 年の 2 件。
+    // 前提 = 同じ年・同じ国の後の遷都があり、記録の首都が最後の遷都先であることは foundingRecords.test.ts で確かめる）
+    const movedAgainSameTurn = bad.filter((x) => !sameName.includes(x) && !ungrounded.includes(x) && !endedSameTurn.includes(x) && x.includes('遷都: 同じターンの後の出来事でまた首都が動き'));
+    expect(bad.filter((x) => !sameName.includes(x) && !ungrounded.includes(x) && !endedSameTurn.includes(x) && !movedAgainSameTurn.includes(x))).toEqual([]);
     expect(endedSameTurn.length).toBeLessThanOrEqual(3);
+    expect(movedAgainSameTurn.length).toBeLessThanOrEqual(3);
     expect(sameName.length).toBeLessThanOrEqual(5);
     expect(ungrounded.length).toBeLessThanOrEqual(10);
     expect(computed).toBeGreaterThan(1000);

@@ -5,7 +5,7 @@
 //      出来事の種類「遷都」（relocate）を記録の追加だけで足した（歴史エンジン版 19。乱数・州の所有・首都は版 18 と同じ）
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, simulateHistory, snapshotAt, type HistEvent, type History } from '../history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, foundingCapital, simulateHistory, snapshotAt, type HistEvent, type History } from '../history';
 import { branchIssues, expectedTitle, verifyEventRecord } from '../claimAudit';
 import { CLAIM_TEMPLATES } from '../claimTemplates';
 import { TEMPLATE_SUPPORT } from '../claimTemplateSupport';
@@ -56,7 +56,7 @@ describe('C14 遷都の記録（relocate）', () => {
     expect(rel.every((x) => x.e.relocation === 'lost')).toBe(true);
     expect(rel.length).toBe(h.diag.capitalLost - h.diag.collapse);
     expect(rel.length).toBeGreaterThan(5);
-    let ended = 0;
+    let ended = 0, movedAgain = 0;
     for (const { e, k } of rel) {
       expect(expectedTitle(h, e)).toBe(e.title);
       const v = verifyEventRecord(h, k);
@@ -76,6 +76,20 @@ describe('C14 遷都の記録（relocate）', () => {
         expect(br.unverifiable!.some((x) => x.includes('同じターンの後の出来事（併合・滅亡）で国がなくなり'))).toBe(true);
         continue;
       }
+      // 次の作業 9 周目: 同じターンに首都を何度も失い、遷都を重ねた国（版 23 の isekai: ヴェラムナードゥが 820 年に 3 回）は、前の遷都の遷都先を
+      // この年の記録の首都では確かめられない。前提（同じ年・同じ国の後の遷都があり、この年の記録の首都がその後の遷都先で、この遷都先とは違う）を確かめ、
+      // 照合できない理由はこの場合の理由と巻き添えだけ。分岐の結果の問題は 0 のまま
+      const laterMove = h.events.find((x, j) => j > k && x.year === e.year && x.kind === 'relocate' && x.polities[0] === b);
+      if (laterMove && snapshotAt(h, e.year).capital[b] !== e.province) {
+        movedAgain++;
+        const lastMove = h.events.filter((x, j) => j > k && x.year === e.year && x.kind === 'relocate' && x.polities[0] === b).at(-1)!;
+        expect(snapshotAt(h, e.year).capital[b], e.title).toBe(lastMove.province);
+        expect(v.unverified.some((u) => u.text.endsWith('に遷都する')), e.title).toBe(true);
+        for (const u of v.unverified) expect(u.reason, e.title).toMatch(/分岐の結果をすべて照合できなかった|同じターンの後の出来事でまた首都が動き/);
+        const br = branchIssues(e, byIdOf(e), (p) => h.polities[p]?.name ?? '', h)!;
+        expect(br.problems).toEqual([]);
+        continue;
+      }
       expect(v.unverified, e.title).toEqual([]);
       expect(v.computed.some((t) => t.endsWith('に遷都する'))).toBe(true);
       // 首都の選び方・崩壊の判定はモデルの規則の段（計算済みの歴史として断定しない）
@@ -88,6 +102,7 @@ describe('C14 遷都の記録（relocate）', () => {
       expect(snapshotAt(h, e.year).capital[e.polities[0]]).toBe(e.province);
     }
     expect(ended).toBeLessThanOrEqual(3);
+    expect(movedAgain).toBeLessThanOrEqual(3);
   });
 
   it('定型文の一覧と意味の対応に、遷都の 7 つの段がある（すべて record で主張ごとの検査つき）', () => {
@@ -125,14 +140,22 @@ describe('C14 遷都の記録（relocate）', () => {
 
   it.each(['alpha', 'delta'])('%s: 成立の年の記録で首都が起源の州でない国は、首都の変遷に起源の州からの移動が出て、遷都・中央崩壊の記録を根拠にする', (seed) => {
     const h = hist(seed);
+    // 次の作業 9 周目（版 23）: 独立した国の成立時の首都は、独立した州の最適合地（独立の出来事の capital）で、独立の核（起源の州）と違うことがある。
+    // それは移動ではないので、移動の起点は成立時の首都（foundingCapital。建国・分立・首都 = 核の独立は起源の州のまま）にする。
+    // 核と首都が違うだけの国は、首都の変遷に移動を出さないことを別に確かめる
     let n = 0;
     for (const p of h.polities) {
       const s = snapshotAt(h, p.founded);
-      if (s.year !== p.founded || !(s.capital[p.id] >= 0) || s.capital[p.id] === p.originProvince) continue;
+      const seat = foundingCapital(h, p.id);
+      if (s.year !== p.founded || !(s.capital[p.id] >= 0)) continue;
+      if (s.capital[p.id] === seat) {
+        if (seat !== p.originProvince) expect(capitalMoves(h, p.id, p.founded).moves.some((m) => m.year === p.founded), p.name).toBe(false);
+        continue;
+      }
       n++;
       const m = capitalMoves(h, p.id, p.founded).moves[0];
       expect(m, p.name).toBeDefined();
-      expect([m.year, m.from, m.to]).toEqual([p.founded, p.originProvince, s.capital[p.id]]);
+      expect([m.year, m.from, m.to]).toEqual([p.founded, seat, s.capital[p.id]]);
       // 監査の 12 件はすべて成立と同じターンの戦争で起源の州を失い、遷都か中央崩壊の記録がある
       expect(m.reasons.some((c) => c.nature === 'computed' && /年の出来事「.+の(遷都|中央崩壊)/.test(c.text)), p.name).toBe(true);
       expect(m.reasons.some((c) => c.nature === 'inference')).toBe(false);
@@ -146,7 +169,8 @@ describe('C14 遷都の記録（relocate）', () => {
 describe('C01/C26・C03 の表示説明', () => {
   // 次の作業 6 周目: 地形モデル 3 の調整後の delta には該当する国がなくなった（空振りさせないため、該当のある iota に替えた）
   // 次の作業 8 周目: 首都の適合度で歴史が変わり、charlie に該当の国がなくなったので bravo に替えた（該当は bravo・iota・gamma に各 1 件）
-  it.each(['bravo', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 9 周目: 独立の首都の選び方（版 23）で歴史が変わり、bravo に該当の国がなくなったので gamma に替えた（gamma・golf・hotel に各 1 件。条件・検査は同じ）
+  it.each(['gamma', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {

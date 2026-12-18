@@ -5,9 +5,9 @@
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
-import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
+import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
-import { STAY_BONUS, STAY_MIN_YEARS, holdFactor, moveCost } from './citySuitability';
+import { STAY_BONUS, STAY_MIN_YEARS, bestOf, holdFactor, moveCost, realmSuitability } from './citySuitability';
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
 import { CHECK_NAME, TEMPLATE_SUPPORT, type CheckSpec, type TemplateClaim, type TemplateSupport } from './claimTemplateSupport';
@@ -526,7 +526,8 @@ export function conditionAudit(h: History, nameOf: (polity: number) => string = 
       if (br.checked) checked.branches++;
       else if (br.unverifiableSteps?.length) un.branchesPartial++;
       else un.branches++;
-      for (const r of br.unverifiable ?? []) branchUn[r] = (branchUn[r] ?? 0) + 1;
+      // 理由ごとの件数の単位は出来事（次の作業 9 周目: 同じ理由が複数の段に結ばれても 1 件と数える）
+      for (const r of new Set(br.unverifiable ?? [])) branchUn[r] = (branchUn[r] ?? 0) + 1;
       for (const p of br.problems) issues.push({ event: index, kind: e.kind, year: e.year, step: p.step, factId: p.fact.id ?? '', label: p.fact.label, text: p.step >= 0 ? e.claims[p.step].text : e.title, problem: p.problem });
     }
     for (const f of all) {
@@ -623,7 +624,14 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
   const claims = e.claims ?? [];
   const stepOf = (f: Fact) => claims.findIndex((c) => (c.deps ?? []).includes(f.id ?? ''));
   /** ループ 12 の P1-2: 計算値に依存するすべての段（なければ [-1] = 段に結ばれていない結果） */
-  const stepsOf = (f: Fact) => { const ks = claims.flatMap((c, k) => ((c.deps ?? []).includes(f.id ?? '') ? [k] : [])); return ks.length ? ks : [-1]; };
+  // 次の作業 9 周目: 出来事の結果の一覧の計算値（独立した州・分立した国・服属した国・移転）は、段に結ばれていても（独立後の首都の段が
+  // 独立した州の数を書く）、段に結ばれていない結果（-1）としても扱う。照合できない・問題のときに、その段だけでなく出来事の結果を主張する段
+  // （乱数の判定の段など）をすべて歴史の枠から外す（段に結ばれる前と同じ扱いを保つ。deny-by-default）
+  const OUTCOME_LIST = /^(独立した州|分立した|服属した国|移転)/;
+  const stepsOf = (f: Fact) => {
+    const ks = claims.flatMap((c, k) => ((c.deps ?? []).includes(f.id ?? '') ? [k] : []));
+    return ks.length ? (OUTCOME_LIST.test(f.label) ? [...ks, -1] : ks) : [-1];
+  };
   const find = (prefix: string) => [...byId.values()].find((f) => f.label.startsWith(prefix));
   const problems: { step: number; fact: Fact; problem: string }[] = [];
   const unverifiableSteps: { step: number; reason: string }[] = [];
@@ -780,6 +788,43 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     // ループ 10: 一覧の各州が実際に旧支配国から新国へ移ったか、新国の記録（分離元・成立年）が出来事と合うか
     movedCheck(moved, old, [nid], '独立した州');
     newPolityCheck(moved, nid, old, '独立した国');
+    // 次の作業 9 周目: 独立後の首都（版 23 以降の記録）。独立した州の全体を新国の政体の重みで評価し直した最適合地か、
+    // この年の記録の人口・交易の通行量から計算し直して照合する（独立の後に人口は動かず、交易はターンの初めに更新済みなので、判定の時点の値と同じ）
+    const capF = find('独立後の首都の州の首都適合度');
+    const coreF = find('独立の核の州の首都適合度');
+    if (e.capital !== undefined || capF || coreF) {
+      if (!capF || !coreF || e.capital === undefined) prob(capF ?? coreF ?? moved, '独立後の首都の記録（capital）と、首都・核の州の適合度の計算値がそろっていない');
+      else {
+        const near = (x: number, y: number) => Math.abs(x - y) <= 1e-6 * Math.max(1, Math.abs(y));
+        const capRef = `province:${e.capital}`, coreRef = `province:${e.province}`;
+        const ms = [...(moved.members ?? [])].sort();
+        if (!(capF.target ?? '').split(',').includes(capRef) || !(capF.target ?? '').split(',').includes(`polity:${nid}`)) prob(capF, `首都の適合度の計算値の対象（${capF.target}）が、新国 polity:${nid} と独立後の首都 ${capRef} と合わない`);
+        if ([...(capF.members ?? [])].sort().join(',') !== ms.join(',') || !ms.includes(capRef)) prob(capF, '首都の候補の州の一覧が、独立した州の一覧と合わないか、首都を含まない');
+        if (!(coreF.target ?? '').split(',').includes(coreRef)) prob(coreF, `核の州の適合度の計算値の対象（${coreF.target}）が、独立の核の州 ${coreRef} と合わない`);
+        if (coreF.value > capF.value + 1e-9) prob(capF, `核の州の適合度（${coreF.value}）が、首都の適合度（${capF.value}）を上回る`);
+        if (e.capital === e.province && !near(coreF.value, capF.value)) prob(coreF, '首都が核の州なのに、首都と核の州の適合度が違う');
+        if (!h) unv(capF, '独立後の首都: 歴史の記録が渡されていない');
+        else {
+          const snap = snapshotAt(h, e.year);
+          const tr = h.trade.length ? tradeAt(h, e.year) : null;
+          if (snap.year !== e.year || !tr || !h.polities[nid]) unv(capF, '独立後の首都: この年の記録か交易の記録がなく、適合度を計算し直せない');
+          else {
+            const realm = ms.map((m) => Number(m.slice(9)));
+            const sc = realmSuitability(h.world, h.map, h.polities[nid].kind, realm, snap.population, tr.traffic);
+            const best = bestOf(sc);
+            const cs = sc.find((x) => x.province === e.province);
+            if (!best || best.province !== e.capital || !near(best.total, capF.value)) prob(capF, `記録から計算し直した最適合地（province:${best?.province}・${best?.total}）が、独立後の首都（${capRef}・${capF.value}）と合わない`);
+            if (!cs || !near(cs.total, coreF.value)) prob(coreF, `記録から計算し直した核の州の適合度（${cs?.total}）が、計算値（${coreF.value}）と合わない`);
+            if (snap.capital[nid] !== e.capital) {
+              const idx = h.events.findIndex((x) => x === e || (e.id !== undefined && x.id === e.id));
+              const later = h.events.some((x, k) => k > idx && x.year === e.year && x.polities.includes(nid));
+              if (later) unv(capF, '独立後の首都: 同じターンの後の出来事で首都・領土が動き、この年の記録の首都では確かめられない');
+              else prob(capF, `独立後の首都 ${capRef} が、この年の記録の首都（province:${snap.capital[nid]}）と違う`);
+            }
+          }
+        }
+      }
+    }
     return { checked: true, problems, unverifiableSteps };
   }
   if (e.kind === 'collapse') {

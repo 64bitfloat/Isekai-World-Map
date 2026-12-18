@@ -446,6 +446,11 @@ export interface HistEvent {
   decision?: { id: string; key: string; mode: DecisionReply['mode'] };
   /** 独立: 核の州が実際に通った分岐と閾値（連鎖の距離の段はここから作る） */
   secession?: SecessionBasis;
+  /**
+   * 独立: 独立後の首都の州（次の作業 9 周目、版 23 以降）。独立した州の全体を新国の政体の重みで評価し、首都の適合度の最も高い州。
+   * 出来事の州（province）は独立の核の州で、首都と違うことがある。版 22 以前の記録にはない（首都 = 核の州）
+   */
+  capital?: number;
   /** 戦争: 攻撃側・防衛側・争う州・加勢した国（polities の並びに頼らず、個別の対象として持つ） */
   roles?: { attacker: number; defender: number; province: number; allies: number[] };
   /**
@@ -706,6 +711,11 @@ export const SALT_SHORT = 0.25;
 
 export interface History {
   world: World;
+  /**
+   * この歴史を計算した歴史エンジンの版（次の作業 9 周目、版 23 から記録）。ない歴史は版 22 以前の計算（版は記録から推定するしかない）。
+   * 表示の規則文（首都の選び方など）を、実際の計算の版に合わせて書き分けるのに使う
+   */
+  engineVersion?: number;
   /** 実際に使った歴史用シード（指定がなければ世界のシード。effectiveHistorySeed） */
   historySeed: string;
   trade: TradeEpoch[];
@@ -905,8 +915,13 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   人口最大ではなく適合度の最も高い州へ移す。独立の核は、候補の州のうち人口が最大の州の半分以上の州から適合度の最も高い州にする。
  *   50 年ごとに、慣性つきの遷都の天秤（据え置きの上乗せ・保有年数の割引・遷都の費用・今の首都を保った年数）で自ら遷都する（遷都の記録 relocation = chosen）。
  *   乱数は新たに引かない（乱数の引き方の版は 3 のまま）が、首都が変わるので国の文化・宗教・統治の距離を通じて歴史の結果が変わる（地形モデル 1・2 の世界でも変わる）
+ * 23（次の作業 9 周目）: 独立した国の首都を、独立が成立し領土（移った州）と新国の政体が決まった後に、独立した州の全体を新国の政体の重みで
+ *   評価し直して首都の適合度の最も高い州に置くようにした（版 22 は独立の核 = 首都で、核は人口の核の近傍から分離元の政体の重みで選んだ）。
+ *   独立の核（独立と政体の判定の対象の州）の選び方は版 22 と同じ。独立の出来事に首都（capital）と首都・核の適合度の計算値、連鎖に首都の段を足した。
+ *   歴史に版の番号（History.engineVersion）を持たせた。乱数は新たに引かない（乱数の引き方の版は 3 のまま）が、首都が変わるので統治の距離などを通じて
+ *   歴史の結果が変わる（地形モデル 1・2 の世界でも変わる）
  */
-export const HISTORY_ENGINE_VERSION = 22;
+export const HISTORY_ENGINE_VERSION = 23;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1731,7 +1746,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -3306,7 +3321,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const fValue = withMeta(fact('遷都先の値（適合度 × 保有年数の割引 − 遷都の費用）', c.value, `> ${bal.stay.toFixed(3)}（据え置きの値）`, true), { target: DST, threshold: bal.stay });
         const fCapYears = withMeta(fact('今の首都を首都にしてからの年数（ターンの終わりの記録）', bal.capitalYears, `≥ ${STAY_MIN_YEARS}`, true, '年'), { target: CUR, threshold: STAY_MIN_YEARS });
         const pn = polities[id].name;
-        record({ year, kind: 'relocate', relocation: 'chosen', title: `${pn}の遷都（${regionName(dest)}へ）`, polities: [id], province: dest, chain: [
+        // 題の呼び名は段の州 ID の結び付けに積まない（次の作業 9 周目: 旧首都と遷都先の呼び名が同じとき、題で積んだ遷都先の ID が
+        // 最初の段の旧首都の呼び名と重なり一意に結べなくなっていた。文は変わらない）
+        const destLabel = regionLabel(P[dest], irrigated[dest], lat[dest]);
+        record({ year, kind: 'relocate', relocation: 'chosen', title: `${pn}の遷都（${destLabel}へ）`, polities: [id], province: dest, chain: [
           cE(qt`${pn}の首都${regionName(cap)}の首都適合度 ${q(fCur, 'fixed', 3)}、据え置きの値 ${q(fStay, 'fixed', 3)}`, fCur, fStay),
           cE(qt`→ ${regionName(dest)}の首都適合度 ${q(fDest, 'fixed', 3)}・保有 ${q(fHeld, 'int')} 年の割引 ×${q(fHold, 'fixed', 2)}・遷都の費用 ${q(fCost, 'fixed', 3)}（旧首都から約 ${q(fKm, 'int', -1)} km）`, fKm),
           cE(qt`→ 遷都先の値 ${q(fValue, 'fixed', 3)} が据え置きの値 ${q(fValue, 'fixed', 3, { role: 'threshold' })} を上回る`),
@@ -3399,7 +3417,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             views: secessionViews(id, core, far, ethnic, d, rp),
             options: [
               { key: `sec:${secFactor.cause}`, title: `${regionName(core)}が独立する`, factor: secFactor, also: [], cause: secFactor.cause, p: pSec, facts: secFacts,
-                chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国は分離元の政体を継承する'] },
+                chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国の政体は、地理の条件・近隣の制度・分離元の制度の継承の重みで選ぶ', '首都は独立した州のうち、新国の政体の重みで首都の適合度が最も高い州に置く（独立の核の州と違うことがある）'] },
               { key: 'none', title: '統治が保たれる', factor: null, also: [], cause: null, p: 1 - pSec, facts: [], chain: [`${polities[id].name}は地方を引き留める`], ripple: ['50 年後にまた独立の判定がある'] },
             ],
           },
@@ -3480,7 +3498,30 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) moveTo(secMoves, i, nid);
         for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) moveTo(secMoves, l.to, nid);
         const moved = mine.filter((i) => owner[i] === nid);
-        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core, moves: secMoves,
+        // 次の作業 9 周目（Codex P1）: 首都は、独立が成立し領土（移った州）と新国の政体が決まった後に、その領内の全州を新国の政体の重みで評価し、
+        // 首都の適合度の最も高い州に置く（版 22 までは独立の核 = 首都で、核は分離元の政体の重みで選んでいた）。核の州は独立と政体の判定の対象のまま。
+        // 乱数は引かない。人口・交易の通行量はこのターンの値（ターンの終わりの記録と同じ: 独立の後に人口は動かず、交易はターンの初めに更新済み）
+        const NEW = polityRef(nid);
+        const capScores = suitOf(nid, moved);
+        const capBest = bestOf(capScores)!;
+        const newCap = capBest.province;
+        const coreScore = capScores.find((x) => x.province === core)!;
+        capital[nid] = newCap;
+        const fMoved = withMeta(fact('独立した州（旧支配国から新国に移った州）', moved.length, undefined, undefined, '州'), { target: `${NEW},${OLD}`, members: moved.map(provinceRef) });
+        const fCapSuit = withMeta(fact('独立後の首都の州の首都適合度（新国の政体の重み・独立した州で最大）', capBest.total), { target: `${NEW},${provinceRef(newCap)}`, members: moved.map(provinceRef) });
+        const fCoreSuit = withMeta(fact('独立の核の州の首都適合度（新国の政体の重み）', coreScore.total), { target: `${NEW},${CORE}` });
+        // 首都と核の州の呼び名が同じ（緯度の丸めが同じ別の州）なら、呼び名を州 ID に一意に結べないので、核の州は呼び名を書かず値だけ書く
+        const sameLabel = newCap !== core && regionLabel(P[newCap], irrigated[newCap], lat[newCap]) === regionLabel(P[core], irrigated[core], lat[core]);
+        origin.push(
+          newCap === core
+            ? cE(qt`→ 首都は核の州${regionName(core)}（独立した ${q(fMoved, 'int')} 州のうち、新国の政体の重みで首都の適合度 ${q(fCapSuit, 'fixed', 3)} が最も高い）`, fCapSuit, fCoreSuit)
+            : sameLabel
+              ? cE(qt`→ 首都は${regionName(newCap)}（独立した ${q(fMoved, 'int')} 州のうち、新国の政体の重みで首都の適合度 ${q(fCapSuit, 'fixed', 3)} が最も高い。核の州は同じ呼び名の別の州で ${q(fCoreSuit, 'fixed', 3)}）`, fCapSuit, fCoreSuit)
+              : cE(qt`→ 首都は${regionName(newCap)}（独立した ${q(fMoved, 'int')} 州のうち、新国の政体の重みで首都の適合度 ${q(fCapSuit, 'fixed', 3)} が最も高い。核の州${regionName(core)}は ${q(fCoreSuit, 'fixed', 3)}）`, fCapSuit, fCoreSuit),
+          mE(`→ モデルの規則: 独立の核（独立と政体の判定の対象の州）は、候補の州のうち人口が最大の州の ${NUCLEUS_POP} 倍以上の州から、分離元の政体の重みで首都の適合度の最も高い州。首都は独立した州の全体を新国の政体の重みで評価し直し、最も適合度の高い州に置く（核と違う州になりうる。重み・係数は仮置き）`),
+        );
+        polities[nid].origin = stepTexts(origin);
+        record({ year, kind: 'secession', title: `${polities[nid].name}が${polities[id].name}から独立`, chain: origin, polities: [nid, id], province: core, capital: newCap, moves: secMoves,
           ...(secReply ? { decision: { id: `sec:${year}:${id}`, key: secReply.key, mode: secReply.mode } } : {}), secession: basis, facts: [
           ...coreFacts,
           fStates,
@@ -3488,7 +3529,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           ...(fRoll ? [fRoll] : []),
           fKindP, fKindRoll, ...slotFacts,
           // 新国と、旧支配国から新国に移った州
-          withMeta(fact('独立した州（旧支配国から新国に移った州）', moved.length, undefined, undefined, '州'), { target: `${polityRef(nid)},${OLD}`, members: moved.map(provinceRef) }),
+          fMoved,
+          // 独立後の首都の選択（次の作業 9 周目）
+          fCapSuit, fCoreSuit,
         ] });
       }
     }
@@ -3556,6 +3599,17 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   }
 
   return history;
+}
+
+/**
+ * 国の成立時の首都（次の作業 9 周目）: 版 23 以降の独立は、独立の出来事の首都（capital。独立した州で新国の政体の重みの最適合地）で、
+ * 独立の核（originProvince）と違うことがある。それ以外（建国・分立・版 22 以前の独立）は起源の州
+ */
+export function foundingCapital(h: History, id: number): number {
+  const pol = h.polities[id];
+  if (!pol) return -1;
+  const ev = h.events.find((e) => e.kind === 'secession' && e.year === pol.founded && e.polities[0] === id);
+  return ev?.capital ?? pol.originProvince;
 }
 
 /** ある年に存在する国の一覧（領土の大きい順） */

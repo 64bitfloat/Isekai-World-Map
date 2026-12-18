@@ -223,16 +223,26 @@ describe('R11 P1-2 分岐の結果の照合不能を段に対応づけ、歴史�
     }
     // 全出来事で、分岐の結果を照合できなかった件数は 0（isekai）。
     // 次の作業 6 周目: ただし、遷都した国が同じターンの後の出来事（併合・滅亡）でなくなり、この年の記録に首都がない遷都は除く（前提を照合したうえで照合できない側。2 件）
-    let unv = 0, ended = 0;
-    h.events.forEach((x) => {
+    // 次の作業 9 周目: 同じターンに首都を何度も失った国の前の遷都（版 23 の isekai で 2 件）も除く。前提（同じ年・同じ国の後の遷都があり、
+    // この年の記録の首都が遷都先と違う）を確かめる
+    let unv = 0, ended = 0, again = 0;
+    h.events.forEach((x, k) => {
       const r = branchIssues(x, byIdOf(x), (p) => h.polities[p].name, h);
       const steps = r?.unverifiableSteps ?? [];
       const e = steps.filter((s) => s.reason.startsWith('遷都: 同じターンの後の出来事（併合・滅亡）で国がなくなり'));
       if (e.length) { ended++; expect(x.kind).toBe('relocate'); expect(h.polities[x.polities[0]].fell).toBe(x.year); }
-      unv += steps.length - e.length;
+      const a = steps.filter((s) => s.reason.startsWith('遷都: 同じターンの後の出来事でまた首都が動き'));
+      if (a.length) {
+        again++;
+        expect(x.kind).toBe('relocate');
+        expect(h.events.some((y, j) => j > k && y.year === x.year && y.kind === 'relocate' && y.polities[0] === x.polities[0])).toBe(true);
+        expect(snapshotAt(h, x.year).capital[x.polities[0]]).not.toBe(x.province);
+      }
+      unv += steps.length - e.length - a.length;
     });
     expect(unv).toBe(0);
     expect(ended).toBeLessThanOrEqual(3);
+    expect(again).toBeLessThanOrEqual(3);
   });
 
   it('反例: 照合できない分岐の結果（前の記録で無主の州）は、その結果を主張する段を歴史の枠から外し、件数と理由を残す', () => {

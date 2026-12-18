@@ -155,6 +155,93 @@ export function arcaneFoundingNote(h: History, id: number, year: number, nationD
   return out;
 }
 
+/** 商業共和国の成立理由の表示名（政体の成立理由 basis） */
+const MERCHANT_BASIS_TEXT: Record<string, string> = { riverMouth: '大河の河口の港', port: '交易量の多い港', inlandHub: '内陸の水運の結節点' };
+/** 州の移転を記録する出来事の種類の表示名（商業共和国の起源の州の行方の説明に使う） */
+const MOVE_EVENT_KIND: Partial<Record<History['events'][number]['kind'], string>> = {
+  war: '戦争', annex: '併合・服属', secession: '独立', civilwar: '内戦', collapse: '中央崩壊', fall: '滅亡', relocate: '遷都',
+};
+/**
+ * 州が水辺・灌漑の州か（海に面する・河口・湖に面する・灌漑できるセルのいずれか）。
+ * 監査 C08（商業共和国なのに沿岸・河口・湖・灌漑可能セルの州が領内にない）と同じ条件
+ */
+export function merchantWaterProvince(h: History, i: number): boolean {
+  const p = h.map.provinces[i];
+  return p.coastal || p.riverMouth || p.lakeCells.length > 0 || p.cells.some((c) => h.world.ecology.irrigable[c] === 1);
+}
+
+/**
+ * 商業共和国なのに、領内に水辺・灌漑の州（海に面する・河口・湖・灌漑できるセル）が 1 つもない国の説明（次の作業 9 周目、監査 C08）。
+ * 形は arcaneFoundingNote に倣う: (a) 成立時の根拠（政体の成立理由・起源の州・成立年）、(b) 表示年の現状（水辺・灌漑の州 0）、
+ * (c) 起源の州が自国の領土でなくなった経緯（出来事の州の移転の記録 moves で起源の州が自国から出た最後の記録。辿れなければ「辿れない」と書き、
+ * 戦争で失った等の因果を断定しない）、(d) 政体は成立時に決め後の領土の変化で変えないモデルの規則。
+ * 表示層だけ（歴史の計算・政体判定は変えない）。商業共和国でないか、領内に水辺・灌漑の州があるか、その年に国がなければ null
+ */
+export function merchantFoundingNote(h: History, id: number, year: number): Claim[] | null {
+  const pol = h.polities[id];
+  if (!pol || pol.kind !== 'merchant') return null;
+  const s = snapshotAt(h, year);
+  if (!(id < s.capital.length && s.capital[id] >= 0)) return null;
+  const mine: number[] = [];
+  for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === id) mine.push(i);
+  if (!mine.length || mine.some((i) => merchantWaterProvince(h, i))) return null;
+  const P = h.map.provinces;
+  const o = pol.originProvince;
+  const basis = pol.basis ?? [];
+  const why = basis.length ? basis.map((b) => MERCHANT_BASIS_TEXT[b] ?? b).join('・') : '港・水運の結節点（成立理由の記録なし）';
+  const ref = { id: `nation:${id}@${year}/merchantFounding`, target: `polity:${id},province:${o}`, year };
+  const nowRef = { id: `nation:${id}@${year}/merchantNow`, target: `polity:${id}`, year };
+  const pname = (x: number) => (x >= 0 && h.polities[x] ? h.polities[x].name : '無主');
+  const out: Claim[] = [];
+  // (a) 成立時の根拠（政体の成立理由と、起源の州の水辺・灌漑の性質。どちらも記録・地図の値）
+  if (o >= 0 && o < P.length) {
+    const p = P[o];
+    const traits = [p.coastal ? '海に面する' : '', p.riverMouth ? '大河の河口' : '', p.lakeCells.length ? '湖に面する' : '', p.cells.some((c) => h.world.ecology.irrigable[c] === 1) ? '灌漑できるセル（大河の流れる平野）' : ''].filter(Boolean);
+    out.push(claim('computed', 'earth', `→ 成立時の根拠: 商業共和国の名は、${pol.founded} 年の成立時に起源の州（州 #${o}）が満たした成立理由（${why}）による。起源の州の水辺・灌漑の性質: ${traits.length ? traits.join('・') : 'なし'}`, ref));
+  } else {
+    out.push(claim('computed', 'earth', `→ 成立時の根拠: 商業共和国の名は、${pol.founded} 年の成立時の成立理由（${why}）による（起源の州の記録はない）`, ref));
+  }
+  // (d) モデルの規則（arcaneFoundingNote と同じ形）
+  out.push(claim('model', 'earth', '→ モデルの規則: 政体は成立の時に決め、後の領土の変化では変えない。商業共和国の交易の上乗せは、今の領内の港・河口の州（内陸の水運で成立した国は大河・湖の州も）にだけ掛かる'));
+  // (b) 現状（表示年の記録）
+  out.push(claim('computed', 'earth', `→ 現状: ${s.year} 年の記録で、領内の ${mine.length} 州は${mine.length > 1 ? 'どれも' : ''}海・河口・湖に面さず、灌漑できるセルもない（水辺・灌漑の州 0。交易の上乗せの掛かる州もない）`, nowRef));
+  // (c) 起源の州の行方
+  if (o < 0 || o >= P.length) {
+    out.push(claim('computed', 'earth', '→ 起源の州の記録がないので、成立時の根拠の土地を失った経緯は記録から辿れない', ref));
+  } else if (s.owner[o] === id) {
+    out.push(claim('computed', 'earth', `→ 起源の州（州 #${o}）は ${s.year} 年の記録でも領内にあるが、水辺・灌漑の条件（海・河口・湖・灌漑できるセル）を満たさない`, ref));
+  } else {
+    // 起源の州が関わる移転の記録（出来事の moves。年・順番の順）。自国が関わる最後の移転が「自国から出た」なら、それを失った記録とする
+    const rows: { e: History['events'][number]; k: number; from: number; to: number; seq: number }[] = [];
+    h.events.forEach((e, k) => {
+      if (e.year > s.year) return;
+      for (const m of e.moves ?? []) if (m.p === o && (m.from === id || m.to === id)) rows.push({ e, k, from: m.from, to: m.to, seq: m.seq });
+    });
+    rows.sort((a, b) => a.e.year - b.e.year || a.seq - b.seq);
+    const last = rows[rows.length - 1];
+    const losses = rows.filter((r) => r.from === id);
+    const cur = s.owner[o];
+    if (last && last.from === id) {
+      const kindName = MOVE_EVENT_KIND[last.e.kind] ?? last.e.kind;
+      const lossRef = { id: `nation:${id}@${year}/merchantOriginLost`, target: `polity:${id},polity:${last.to},province:${o}`, year: last.e.year };
+      out.push(claim('computed', 'earth', `→ 起源の州の行方: ${last.e.year} 年の出来事「${last.e.title}」（${kindName}・年代記 #${last.k}）の州の移転の記録で、起源の州（州 #${o}）は自国から${pname(last.to)}へ移った${losses.length > 1 ? `（成立後に起源の州が自国から出た移転の記録は ${losses.length} 件。これが最後）` : ''}`, lossRef));
+      out.push(claim('computed', 'earth', `→ ${s.year} 年の記録で、起源の州は${cur === last.to ? `${pname(cur)}の領土のまま` : `${pname(cur)}${cur >= 0 ? 'の領土' : '（どの国の領土でもない）'}（${pname(last.to)}へ移った後の持ち主の変化は自国の移転の記録の外）`}`, ref));
+    } else {
+      // 移転の記録から辿れない: 記録（10 年ごと）の所有の変化だけを示し、失った因果は断定しない
+      let inY: number | null = null, outY: number | null = null;
+      for (const sn of h.snapshots) {
+        if (sn.year < pol.founded || sn.year > s.year) continue;
+        if (sn.owner[o] === id) { inY = sn.year; outY = null; } else if (inY !== null && outY === null) outY = sn.year;
+      }
+      out.push(claim('computed', 'earth', `→ 起源の州の行方: 起源の州（州 #${o}）が自国の領土でなくなった経緯は、出来事の州の移転の記録から辿れない${inY !== null && outY !== null ? `（記録では ${inY} 年に領内、${outY} 年に${pname(sn(h, outY).owner[o])}${sn(h, outY).owner[o] >= 0 ? 'の領土' : '（無主）'}。その間の経過は記録していない）` : ''}。${s.year} 年の記録の持ち主は${pname(cur)}`, ref));
+      out.push(claim('model', 'earth', '→ 戦争・独立・分立のどれで失ったかは記録から決められないので、断定しない'));
+    }
+  }
+  out.push(claim('inference', 'earth', '→ 港・水運の拠点を失って内陸の州だけが残っても、成立時の制度の名が残っている（商人の自治・交易の制度が今どう続いているかは計算していない: 解釈）'));
+  return out;
+}
+const sn = (h: History, y: number) => snapshotAt(h, y);
+
 export function nationTraits(h: History, id: number, year: number): NationTraits | null {
   const s = snapshotAt(h, year);
   if (s.capital[id] === undefined || s.capital[id] < 0) return null;
@@ -372,6 +459,9 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   };
 
   // 次の作業 5 周目（監査 C01/C26）: 魔導国なのに今は魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く
+  // 次の作業 9 周目（監査 C08）: 水辺・灌漑の州を持たない商業共和国の、成立時の根拠と現状の区別（特化部門の説明に足す。表示だけ）
+  const merchantNote = merchantFoundingNote(h, id, year);
+  if (merchantNote) industry.chain.push(...merchantNote.map((c) => c.text));
   const arcaneNote = kind === 'arcane' && magicKind === 'little' ? arcaneFoundingNote(h, id, year, w.demonMagic) : null;
   if (arcaneNote) magic.chain.push(...arcaneNote.map((c) => c.text));
 

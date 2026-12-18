@@ -7,7 +7,7 @@
 // - 本文（body）は世界の中の言葉で書き、計算の用語・数値・閾値はメタ（meta・facts）に置く
 // - 記録から辿れること（建国の成立理由・首都の改宗の出来事・建国の地や信仰の生まれた州の位置）だけを計算値として書き、
 //   辿れない因果（いつ・なぜ信仰が変わったか、どの経路で広まったか）は「辿れない」「解釈」と書く
-import { KIND_NAME, NO_RELIGION_NAMES, RELIGION_KIND, fact, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
+import { KIND_NAME, NO_RELIGION_NAMES, RELIGION_KIND, fact, foundingCapital, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
 import type { ClaimNature } from './claims';
 
 /**
@@ -173,11 +173,17 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
 
     // 建国の地が今も領内か・首都が建国の州から動いたか（記録から辿れる事実）
     const originHeld = snap.owner[p.originProvince] === id;
+    // 次の作業 9 周目: 版 23 以降の独立は、成立時の首都（独立した州の最適合地）が独立の核（建国の州）と違うことがある。
+    // そのときは「移った」ではなく「成立時から別の州」と書く
+    const seat = foundingCapital(h, id);
     const capMoved = cap !== p.originProvince;
-    const placeText = capMoved ? (originHeld ? '首都は建国の地から移っている' : '建国の地は今は領外で、首都も移っている') : '';
+    const seatApart = capMoved && cap === seat && seat !== p.originProvince;
+    const placeText = seatApart
+      ? (originHeld ? '首都は成立の時から建国の地（独立の核）とは別の州に置かれている' : '建国の地（独立の核）は今は領外で、首都は成立の時から別の州に置かれている')
+      : capMoved ? (originHeld ? '首都は建国の地から移っている' : '建国の地は今は領外で、首都も移っている') : '';
     const placeFacts = [
       fact('建国の州が今も領内にある', originHeld ? 1 : 0, '= 1'),
-      fact('首都が建国の州から移っている', capMoved ? 1 : 0, '= 1'),
+      fact(seatApart ? '首都が建国の州（独立の核）と違う（成立時の首都のまま）' : '首都が建国の州から移っている', capMoved ? 1 : 0, '= 1'),
     ];
 
     // ---- 首都の信仰が泉・魔導系でない（C07）
