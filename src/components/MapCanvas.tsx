@@ -33,9 +33,10 @@ import { snapshotAt, tradeAt, type History } from '../engine/history';
 import { demonLanguages } from '../engine/demonLanguage';
 import { drawnEdges, saltFlows } from '../engine/goodsFlow';
 import { distributionCanvas, politicalCanvas, polityLabels, polityOutlineCanvas, provinceOutline, provincePixel } from '../renderer/politicalRenderer';
-import { polityTitleOf } from './names';
+import { cityNameOf, polityTitleOf } from './names';
 import { visiblePolities } from '../engine/mapStatus';
-import { polityTiers } from '../engine/mapStatus';
+import { capitalLabelShown, placeCapitalLabel, polityTiers } from '../engine/mapStatus';
+import { provinceName } from '../engine/capitals';
 import { ControlBar } from './Timeline';
 import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
@@ -697,6 +698,18 @@ export function MapCanvas() {
           ctx.beginPath();
           ctx.arc(sx, sy, rr * 0.38, 0, Math.PI * 2);
           ctx.fill();
+          // 首都名: 拡大したときだけ丸印の傍に古書体の小さな字で（国名を先に置き、重なるなら首都名を省く）
+          if (!capitalLabelShown({ mode, zoom: cam.zoom, scale: k, tier: tiers?.get(id), selected: selCap })) continue;
+          const name = cityNameOf(cap, provinceName(hist, cap).name);
+          const size = Math.min(13, 9 + 1.2 * k);
+          ctx.font = `italic 500 ${size.toFixed(1)}px ${FONT_OLDBOOK}`;
+          const spacing = size * 0.06;
+          const cw = spacedWidth(ctx, name, spacing);
+          const at = placeCapitalLabel(sx, sy, rr, cw, size, placed);
+          if (!at) continue;
+          placed.push(at.box);
+          ctx.fillStyle = selCap ? '#8a1c12' : INK_MINOR;
+          spacedText(ctx, name, at.x + cw / 2, at.y, spacing);
         }
       });
       ctx.textAlign = 'start';

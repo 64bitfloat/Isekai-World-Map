@@ -239,7 +239,9 @@ describe('R9 P1-3 条件監査: 役割の向き・州 ID・独立などの分岐
     const s = h.events[findK((x) => x.kind === 'secession' && x.polities.length >= 2)];
     expect(roleDirection(s, `${nm(s.polities[0])}が${nm(s.polities[1])}から独立`, nm).problems).toEqual([]);
     expect(roleDirection(s, `${nm(s.polities[1])}が${nm(s.polities[0])}から独立`, nm).problems.length).toBe(1);
-    const f = h.events[findK((x) => x.kind === 'famine' && x.polities.length >= 1)];
+    // 役割の記録がない出来事（飢饉。次の作業 1 周目で isekai の歴史に飢饉が現れなくなったので、なければ魔石の枯渇）
+    const fk = findK((x) => x.kind === 'famine' && x.polities.length >= 1);
+    const f = h.events[fk >= 0 ? fk : findK((x) => x.kind === 'deplete' && x.polities.length >= 1 && !x.roles && !x.outcome && !x.split)];
     const other = h.polities.find((p) => p.id !== f.polities[0])!.id;
     expect(roleDirection({ ...f, polities: [f.polities[0], other] }, `${nm(f.polities[0])}が${nm(other)}を攻めた`, nm)).toMatchObject({ checked: 0, unstructured: 1 });
   });

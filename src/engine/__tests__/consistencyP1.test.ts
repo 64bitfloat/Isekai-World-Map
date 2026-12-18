@@ -231,8 +231,8 @@ describe('1c 政体判定: 魔導国の成立条件に魔石の産地と魔族�
     expect(text).not.toContain('州か隣の州に掘れる魔石の鉱床がある');
   });
 
-  it('版: 魔法の二系統で歴史の結果が変わるので歴史エンジンの版は 17、乱数の引き方は変えないので乱数の版は 3 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(17);
+  it('版: 魔法の二系統で歴史の結果が変わるので歴史エンジンの版は 17 以上（次の作業 1 周目で 18。mana.test で確かめる）、乱数の引き方は変えないので乱数の版は 3 のまま', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(17);
     expect(HISTORY_RNG_VERSION).toBe(3);
   });
 

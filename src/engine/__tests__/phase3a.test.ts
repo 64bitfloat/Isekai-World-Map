@@ -123,14 +123,14 @@ describe('天然資源の成因', () => {
 });
 
 describe('説明チェーン', () => {
-  it.each(SEEDS)('seed=%s: 陸は 10 項目、海は地形・気温・マナ。結論は計算値と一致', (seed) => {
+  it.each(SEEDS)('seed=%s: 陸は 11 項目（水を含む）、海は地形・気温・マナ。結論は計算値と一致', (seed) => {
     const w = world(seed);
     let landSeen = 0, seaSeen = 0;
     for (let i = 0; i < g.N; i += 97) {
       const ex = explainCell(w, i);
       if (w.elevation[i] >= 0) {
         landSeen++;
-        expect(ex.map((x) => x.topic)).toEqual(['地形', '気温', 'マナ', '降水', '気候区分', '土壌', '人口収容力', '天然資源', '魔物と生態', '地域性']);
+        expect(ex.map((x) => x.topic)).toEqual(['地形', '気温', 'マナ', '水', '降水', '気候区分', '土壌', '人口収容力', '天然資源', '魔物と生態', '地域性']);
         expect(ex[1].result).toContain(w.climate.temperature[i].toFixed(1));
         for (const x of ex) for (const r of x.reasons) expect(r.cause.length + r.effect.length).toBeGreaterThan(2);
       } else {

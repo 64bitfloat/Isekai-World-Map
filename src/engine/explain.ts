@@ -6,7 +6,8 @@ import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailing
 import { IRRIGATION_RATIO, LIMIT_INFO, Limit, SOIL_INFO, Soil } from './ecology';
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
-import { manaLevel, manaSourceParts } from './mana';
+import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts } from './mana';
+import { waterKind } from './water';
 import { MONSTER_CAPACITY_COST } from './monsters';
 import { regionalTraits } from './character';
 
@@ -175,6 +176,8 @@ export function explainCell(world: World, i: number): Explanation[] {
   }
 
   out.push(explainMana(world, i));
+  const water = explainWater(world, i);
+  if (water) out.push(water);
   if (!land) return out;
 
   // ---------------- 降水
@@ -380,7 +383,15 @@ function explainMana(world: World, i: number): Explanation {
   if (parts.rift > 0.2) reasons.push({ cause: '発散境界・リフトの近く', effect: 'マントルの上昇流とともにマナが湧き上がる', sign: 'up' });
   if (parts.arc > 0.15) reasons.push({ cause: '沈み込み帯の火山弧', effect: '沈み込むプレートから絞り出されたマナがマグマとともに上昇する', sign: 'up' });
   if (parts.collision > 0.1) reasons.push({ cause: '大陸どうしの衝突帯', effect: '押し合う地殻の圧力でマナが絞り出される（火山弧とは別の発生源）', sign: 'up' });
-  if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(world.elevation[i])} m の高山`, effect: '厚い山根が深部の地脈に届き、断層からマナが漏れ出す', sign: 'up' });
+  // 高山の項は地殻が活動している山だけ（mana.ts の tectonicActivity）。活動していない高い山は「漏れていない」と説明する
+  if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(world.elevation[i])} m の活動中の山地（地殻の活動性 ${fmt(parts.activity * 100)}%）`, effect: '造山・火山の活動が続き、厚い山根が深部の地脈に届いて、断層からマナが漏れ出す', sign: 'up' });
+  else if (world.elevation[i] >= 1500 && parts.activity < 0.2) {
+    reasons.push({
+      cause: `標高 ${fmt(world.elevation[i])} m の山地（プレート境界から ${fmt(world.boundary.distanceKm[i])} km、活動中の境界・ホットスポットから遠い。活動性 ${fmt(parts.activity * 100)}%）`,
+      effect: '活動していない古い山地と見なす（成因の判定は未実装）。断層が閉じていて、マナは漏れていない',
+      sign: 'down',
+    });
+  }
   if (parts.hotspot > 0.2) reasons.push({ cause: 'ホットスポット（マントルプルーム）', effect: '地球深部から直接マナが噴き上がる', sign: 'up' });
   if (m.ley[i] > 0.5) reasons.push({ cause: `地脈 ${fmt(m.ley[i] * 100)}%`, effect: 'プレート境界の破砕帯がマナの通り道（レイライン）になっている', sign: 'up' });
   const local = 0.6 * m.emission[i];
@@ -401,4 +412,42 @@ function explainMana(world: World, i: number): Explanation {
   }
   if (!reasons.length) reasons.push({ cause: '湧出源から遠い', effect: '安定した地塊で、マナはわずかに漂う程度', sign: 'down' });
   return { topic: 'マナ', result: `${lvl.name}（指数 ${fmt(m.index[i], 1)}）`, reasons };
+}
+
+/** 水: この地点の水にどれだけマナが溶けているか（水中マナ濃度指数 waterMana。大気のマナとは別） */
+export function explainWater(world: World, i: number): Explanation | null {
+  const kind = waterKind(world, i);
+  if (kind === 'sea') return null;
+  const m = world.mana;
+  const h = world.hydrology;
+  const wm = m.waterMana[i];
+  const ok = isDrinkable(wm);
+  const reasons: Reason[] = [];
+  if (kind === 'lake') {
+    const out = h.flowTo[i] < 0 ? 0 : m.outFrac[i];
+    reasons.push({
+      cause: h.flowTo[i] < 0 ? '流れ出る川のない湖（内陸湖・塩原の終点）' : `湖（入る水のうち流れ出るのは ${fmt(out * 100)}%）`,
+      effect: '川が運んだマナが湖にとどまり、蒸発で濃くなる。濃い分は湖底で結晶化する',
+      sign: out < 0.5 ? 'up' : 'neutral',
+    });
+  } else if (kind === 'river') {
+    reasons.push({
+      cause: `流量 ${fmt(h.flux[i])} m³/s の川`,
+      effect: ok ? '上流で雨に落ちたマナを運ぶが、水量が多く、岸の土や生物に吸われて薄まっている' : '上流で雨に落ちたマナが溶けたまま運ばれてきている',
+      sign: ok ? 'down' : 'up',
+    });
+  } else {
+    reasons.push({
+      cause: `大気のマナ（指数 ${fmt(m.index[i], 1)}）と年 ${fmt(world.climate.precipitation[i])} mm の雨`,
+      effect: ok ? '近くにマナの湧出地がなく、雨が洗い落とすマナは薄い。雨が斜面を流れるだけの小川・湧き水はきれい' : '近くの湧出地のマナが雨に溶け、小川・湧き水にもマナが混じる',
+      sign: ok ? 'down' : 'up',
+    });
+  }
+  reasons.push({
+    cause: `水中マナ濃度指数 ${fmt(wm, 2)}`,
+    effect: `飲める上限 ${DRINKABLE_WATER_MANA_MAX}（仮置き）${ok ? '以下' : 'を超える'}。マナは硫黄に似て、薄ければ平気だが濃い水を飲み続けると人は体調を崩す`,
+    sign: ok ? 'neutral' : 'up',
+  });
+  const what = kind === 'lake' ? '湖' : kind === 'river' ? '川' : '小川・湧き水';
+  return { topic: '水', result: ok ? `飲める${what}の水` : `マナの溶けた${what}の水（人には飲めない）`, reasons };
 }

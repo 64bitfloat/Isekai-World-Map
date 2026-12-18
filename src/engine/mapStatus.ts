@@ -126,3 +126,37 @@ export function visiblePolities(h: History, year: number, filter: MapFilter, ext
   }
   return conflictPolities(h, year, extra);
 }
+
+// ------------------------------------------------------------------ 首都名の拡大時表示（次の作業 1 周目）
+/**
+ * 首都名を地図に書く拡大の下限（地図の縮尺 k = 描画幅 / RENDER_W）。国名の表示ランクと同じ流儀で、
+ * 小国の国名（k ≥ 1.3）より一段拡大してから出す。全体図（カメラの zoom ≤ 1）では出さない。
+ * - 主要国・中規模の国の首都: k ≥ 1.8
+ * - 小国の首都: k ≥ 2.4（小国の国名が出てからさらに拡大したとき）
+ * - 選んでいる国の首都: k ≥ 1.3（小国の国名と同じ段）
+ */
+export const CAPITAL_LABEL_SCALE = { normal: 1.8, minor: 2.4, selected: 1.3 } as const;
+
+/** 首都名を書くか（政治地図の「国」表示のときだけ。zoom はカメラの拡大率、scale は地図の縮尺 k） */
+export function capitalLabelShown(o: { mode: string; zoom: number; scale: number; tier?: PolityTier; selected?: boolean }): boolean {
+  if (o.mode !== 'nation' || o.zoom <= 1) return false;
+  const min = o.selected ? CAPITAL_LABEL_SCALE.selected : o.tier === 'minor' ? CAPITAL_LABEL_SCALE.minor : CAPITAL_LABEL_SCALE.normal;
+  return o.scale >= min;
+}
+
+/** 画面上の矩形 [左, 上, 右, 下] */
+export type LabelBox = [number, number, number, number];
+const overlaps = (a: LabelBox, b: LabelBox) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * 首都名の置き場所: 丸印（中心 sx, sy・半径 r）の右隣、だめなら左隣に、既に置いた文字（国名を先に置く）と重ならない所。
+ * どちらも重なるなら null（国名を優先して首都名は省く）。返す x は文字の左端、y は中心
+ */
+export function placeCapitalLabel(sx: number, sy: number, r: number, width: number, size: number, placed: LabelBox[]): { x: number; y: number; box: LabelBox } | null {
+  const gap = r + 3;
+  for (const x of [sx + gap, sx - gap - width]) {
+    const box: LabelBox = [x, sy - size / 2, x + width, sy + size / 2];
+    if (!placed.some((b) => overlaps(b, box))) return { x, y: sy, box };
+  }
+  return null;
+}

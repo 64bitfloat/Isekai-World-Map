@@ -152,16 +152,20 @@ describe('R11 P1-1 差し込み値を ID・根拠の計算値・主体・時点�
     });
     expect(seenModel).toBeGreaterThan(0);
     // 判定を外した定型文（deny-by-default）: 一致しても歴史の枠に入れない
-    const k = findK((e, kk) => e.kind === 'famine' && verifyEventRecord(h, kk).computed.length > 0);
-    const t = CLAIM_TEMPLATES.famine[0];
-    const saved = TEMPLATE_SUPPORT.famine[t];
-    const table = TEMPLATE_SUPPORT.famine as Record<string, unknown>;
-    delete table[t];
+    // 飢饉の出来事で確かめる（次の作業 1 周目でマナ分布が変わり isekai の歴史に飢饉が現れなくなったので、なければ魔石の枯渇で）。
+    // その種類の判定をすべて外すと、段は歴史の枠に入らない
+    const kindOf = (kd: string) => findK((e, kk) => e.kind === kd && verifyEventRecord(h, kk).computed.length > 0);
+    const kind = kindOf('famine') >= 0 ? 'famine' : 'deplete';
+    const k = kindOf(kind);
+    expect(k).toBeGreaterThanOrEqual(0);
+    const table = TEMPLATE_SUPPORT[kind] as Record<string, unknown>;
+    const saved = { ...table };
+    for (const t of CLAIM_TEMPLATES[kind]) delete table[t];
     try {
       const r = verifyEventRecord(h, k);
       expect(r.computed).toEqual([]);
       expect(r.unverified.some((u) => u.reason.includes('意味の対応') && u.reason.includes('未判定'))).toBe(true);
-    } finally { table[t] = saved; }
+    } finally { Object.assign(table, saved); }
   });
 
   it('実際の年代記（isekai）: 歴史の枠に入れた段の差し込み値はすべて照合を通り、宗教・民族の名前はすべて差し込み値に結ばれている', () => {

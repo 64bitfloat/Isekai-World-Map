@@ -6,7 +6,8 @@ import { LanguageTab, ReligionTab } from './LoreSections';
 import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
-import { KeepScroll, SectionTitle } from './ui';
+import { InfoTip, KeepScroll, SectionTitle } from './ui';
+import { provinceWater, provinceWaterText } from '../engine/water';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
 import { BoundaryType } from '../types/world';
@@ -88,6 +89,7 @@ function PointTab() {
         {src >= 0 && b.otherPlate[src] >= 0 && <Row k="相手プレート" v={`#${b.otherPlate[src]}`} />}
       </div>
       <ClimateSection i={i} />
+      <ProvinceWaterSection i={i} />
       <ExplainSection i={i} />
     </div>
   );
@@ -214,6 +216,28 @@ function ClimateSection({ i }: { i: number }) {
       {!ocean && sysId >= 0 && (
         <Row k="大河川" v={`水系 #${sysId}（本流 ${h.systems[sysId].length} セル）`} />
       )}
+    </div>
+  );
+}
+
+/** 州の水源: この地点を含む州に飲める水があるか（歴史を計算して州があるときだけ）。計算値と仮置きの上限は小窓へ */
+function ProvinceWaterSection({ i }: { i: number }) {
+  const hist = useWorldStore((s) => s.history);
+  if (!hist) return null;
+  const p = hist.map.cellProvince[i];
+  if (p === undefined || p < 0) return null;
+  // 州を作った世界（hist.world）の水で集計する
+  const { body, meta } = provinceWaterText(provinceWater(hist.world, hist.map.provinces[p]));
+  return (
+    <div>
+      <SectionTitle>州の水源</SectionTitle>
+      <p className="text-[11px] leading-snug text-slate-200">
+        <InfoTip label={body}>
+          <ul className="space-y-0.5 text-slate-300">
+            {meta.map((m, k) => <li key={k}>{m}</li>)}
+          </ul>
+        </InfoTip>
+      </p>
     </div>
   );
 }

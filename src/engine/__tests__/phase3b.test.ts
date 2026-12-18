@@ -67,10 +67,15 @@ describe('発生源と輸送', () => {
     expect(hi / hiN).toBeGreaterThan((lo / loN) * 2);
   });
 
-  it.each(SEEDS)('seed=%s: 高山はマナを漏らす（標高 4000m 以上は発生源を持つ）', (seed) => {
+  // 次の作業 1 周目: 高山項は地殻の活動性に比例（活動している高山だけがマナを漏らし、活動していない古い山地は漏らさない）
+  it.each(SEEDS)('seed=%s: 標高 4000m 超の高山は、活動的なら発生源が大きく、活動していなければほぼ 0', (seed) => {
     const w = world(seed);
     for (let i = 0; i < g.N; i++) {
-      if (w.elevation[i] > 4000) expect(manaSourceParts(w, i, w.mana.hotspots).mountain).toBeGreaterThan(0.5);
+      if (w.elevation[i] <= 4000) continue;
+      const p = manaSourceParts(w, i, w.mana.hotspots);
+      if (p.activity > 0.8) expect(p.mountain).toBeGreaterThan(0.5);
+      if (p.activity < 0.02) expect(p.mountain).toBeLessThan(0.02);
+      expect(p.mountain).toBeLessThanOrEqual(0.8 * p.activity + 1e-9);
     }
   });
 

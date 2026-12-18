@@ -3,6 +3,8 @@
 import { getGrid } from './sphere';
 import { CRYSTAL_DEMAND, KIND_NAME, MIL_BONUS, MIL_DEMAND, RELIGION_KIND, STATE_POP, fact, snapshotAt, tradeAt, type Fact, type History, type PolityKind } from './history';
 import { formatValue } from './factFormat';
+import { DRINKABLE_WATER_MANA_MAX } from './mana';
+import { nationWater, type NationWater } from './water';
 import { claim, type Claim, type ClaimNature, type ClaimSubject } from './claims';
 import { specialtiesOf, type NationSpecialties } from './specialties';
 import { explainWealth } from './wealth';
@@ -52,6 +54,8 @@ export interface NationGeography {
   crystalProvinces: number;
   /** 魔石が結晶化した主な場所（湖・内陸の終点・乾燥地の蒸発岩・河口の三角州） */
   crystalCause: string | null;
+  /** 飲める水源とマナ水の州の数（水中マナ濃度指数。飲用の上限は仮置きで、歴史の計算には使わない） */
+  water: NationWater;
   facts: Fact[];
 }
 
@@ -194,6 +198,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     climate: climK >= 0 ? KOPPEN_INFO[climK].name : '不明', climateShare: pw(climP),
     coastalShare: pw(coastalPop), riverMouths, crystalProvinces,
     crystalCause: crystalProvinces > 0 && cause[topCause] > 0 ? causeName[topCause] : null,
+    water: nationWater(world, mine.map((i) => P[i])),
     facts: [],
   };
   geo.facts = [
@@ -205,6 +210,10 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     fact('沿岸の州に住む人口の割合', geo.coastalShare),
     fact('海に注ぐ大河の河口がある州', riverMouths, undefined, undefined, '州'),
     fact(`魔石の鉱床がある州${geo.crystalCause ? `（主な結晶化の場所: ${geo.crystalCause}）` : ''}`, crystalProvinces, undefined, undefined, '州'),
+    // 水中マナ濃度指数（陸の中央値 = 1）が上限以下を飲める水とする。上限は仮置き（表示だけで、歴史の計算には使わない）
+    fact(`飲める水源（川・湖・雨水の小川や湧き水）を持つ州の割合（水中マナ濃度指数 ${DRINKABLE_WATER_MANA_MAX} 以下、上限は仮置き）`, geo.water.provinces ? geo.water.drinkable / geo.water.provinces : 0),
+    fact('マナ水（飲めない）の湖がある州', geo.water.manaLake, undefined, undefined, '州'),
+    fact('マナ水（飲めない）の川がある州', geo.water.manaRiver, undefined, undefined, '州'),
   ];
 
   // ---- 食文化の基盤: 領内の人口収容力の内訳（農耕・牧畜・漁労）

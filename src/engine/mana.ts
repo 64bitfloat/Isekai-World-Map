@@ -68,6 +68,14 @@ export interface ManaField {
   outFrac: Float32Array;
   /** 結晶化の原因別の量（面積あたり）: 湖・内陸の終点・乾燥地の蒸発岩・河口の三角州。合計が crystal */
   crystalBy: { lake: Float32Array; terminal: Float32Array; evaporite: Float32Array; delta: Float32Array };
+  /**
+   * 水中マナ濃度指数（大気の ambient・体感の index とは別。index と同じく陸（湖を除く）の中央値 = 1、manaOutput 倍。海は 0）。
+   * 川・小川の水: セルを流れる水（上流からの流量 + 降水）に溶けているマナ（河川が運ぶ carry ÷ 水量）。
+   * 湖: 流入したマナが、流れ出る水だけに残る形で滞留・蒸発により濃縮される（結晶化 crystalBy.lake の元になる濃さ）。
+   * 河川のない陸セル: 雨水起源（洗い落とされた沈着 ÷ 降水）。上流に発生源がなければ低い＝クリーン。
+   * 世界生成から決定的に再計算できるので保存しない。
+   */
+  waterMana: Float32Array;
   hotspots: Hotspot[];
   budget: ManaBudget;
 }
@@ -101,11 +109,84 @@ export const MANA = {
   deltaCrystal: 0.15,
   /** 乾燥地で蒸発により残ったマナが結晶化する割合（残りは土壌へ） */
   evaporiteCrystal: 0.5,
+  /**
+   * 湖の濃縮の上限: 流れ出る水が入る水のこの割合を下回っても、これ以上は濃くならない（結晶化して沈むため）。
+   * 内陸湖・塩原の終点（流出 0）は 1 / 0.1 = 10 倍まで濃縮。仮置き
+   */
+  lakeMinOutFrac: 0.1,
 };
 
-/** 発生源の内訳（説明用にも使う） */
-export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; collision: number; mountain: number; hotspot: number } {
+/**
+ * 飲用できる水の水中マナ濃度指数の上限（仮置き。waterMana は陸（湖を除く）の中央値 = 1）。
+ * これ以下の水は人間が飲める。超えると硫黄泉の水のように、飲み続けると体調を崩す（薄ければ平気、濃いとまずい）。
+ * 居住適性・人口・歴史の計算には使わない（表示と監査だけ）。
+ */
+export const DRINKABLE_WATER_MANA_MAX = 2;
+
+/** 水中マナ濃度指数が飲用できる範囲か（閾値は仮置き: DRINKABLE_WATER_MANA_MAX） */
+export function isDrinkable(waterMana: number): boolean {
+  return waterMana <= DRINKABLE_WATER_MANA_MAX;
+}
+
+/**
+ * 地殻の活動性の目安（仮置きの係数。docs/fix-report.md「次の作業 1 周目」に一覧）。
+ * 成因タグ（地形モデル 3）はまだないので、既存の境界情報（種別・距離・収束速度・上盤/衝突の役割）と
+ * ホットスポットへの近さだけから決める。活動帯から ACTIVITY_FAR_KM を超えて離れた山は活動性ほぼ 0（古い山地として扱う）。
+ */
+export const ACTIVITY = {
+  /** これより遠い境界の影響は 0 にする [km]（仮置き） */
+  farKm: 700,
+  /** 発散境界・リフト: 活動性 1 とみなす距離 [km]（ここから farKm へ滑らかに 0 へ。仮置き） */
+  riftNearKm: 150,
+  /** 沈み込みの火山弧（上盤側）: 活動性 1 とみなす距離 [km]（仮置き） */
+  arcNearKm: 200,
+  /** 大陸衝突帯: 活動性 1 とみなす距離 [km]（仮置き） */
+  collisionNearKm: 150,
+  /** 衝突帯の収束速度（正規化）がこの範囲で 0 → 1（収束が続いている衝突帯ほど活動的。仮置き） */
+  collisionConv: [0.1, 0.35] as [number, number],
+  /** ホットスポットの活動半径の目安 [km]（exp(-(km/r)²)。仮置き） */
+  hotspotKm: 400,
+};
+
+/** 2 点（単位ベクトルのセル i と緯度経度）の大円距離 [km] */
+function hotspotKm(i: number, h: Hotspot): number {
   const g = getGrid();
+  const la = (h.lat * Math.PI) / 180, lo = (h.lon * Math.PI) / 180;
+  const dot = g.vx[i] * Math.cos(la) * Math.cos(lo) + g.vy[i] * Math.cos(la) * Math.sin(lo) + g.vz[i] * Math.sin(la);
+  return Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
+}
+
+/**
+ * 地殻の活動性 0..1。活動的: 発散境界・リフト近傍、沈み込みの火山弧（上盤側）、収束が続く衝突帯、現役のホットスポット近傍。
+ * 各要素の「確率的な和」1 − Π(1 − a) で合成する。境界からもホットスポットからも遠い所はほぼ 0。
+ */
+export function tectonicActivity(world: World, i: number, hotspots: Hotspot[]): number {
+  const b = world.boundary;
+  const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
+  const bt = b.type[near];
+  const d = b.distanceKm[i];
+  const role = b.role[near];
+  const conv = b.convergence[near];
+  const A = ACTIVITY;
+  const rift = bt === BoundaryType.Divergent ? smoothstep(A.farKm, A.riftNearKm, d) : 0;
+  const arc = bt === BoundaryType.Convergent && conv > 0.1 && role === ConvergentRole.Overriding ? smoothstep(A.farKm, A.arcNearKm, d) : 0;
+  const collision = bt === BoundaryType.Convergent && role === ConvergentRole.Collision
+    ? smoothstep(A.farKm, A.collisionNearKm, d) * smoothstep(A.collisionConv[0], A.collisionConv[1], conv) : 0;
+  let rest = (1 - rift) * (1 - arc) * (1 - collision);
+  for (const h of hotspots) rest *= 1 - Math.exp(-((hotspotKm(i, h) / A.hotspotKm) ** 2));
+  return Math.max(0, Math.min(1, 1 - rest));
+}
+
+/**
+ * 地殻から地表への放出率（1 / 年）。高山の放出も活動している山だけ（古い山地では断層が閉じていて地表へ抜けにくい）。
+ * elev: 標高 [m]、activity: 地殻の活動性 0..1（tectonicActivity）、ley: 地脈 0..1
+ */
+export function manaEmitRate(elev: number, activity: number, ley: number): number {
+  return MANA.emitBase + MANA.emitMountain * smoothstep(1000, 4000, elev) * activity + MANA.emitLey * ley;
+}
+
+/** 発生源の内訳（説明用にも使う）。activity は高山項・高山の放出に掛けた地殻の活動性 */
+export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; collision: number; mountain: number; hotspot: number; activity: number } {
   const b = world.boundary;
   const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
   const bt = b.type[near];
@@ -118,17 +199,14 @@ export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): {
   const arc = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 && role === ConvergentRole.Overriding ? 0.5 * smoothstep(650, 200, d) : 0;
   // 衝突圧: 大陸どうしが押し合う境界では、圧縮された地殻からマナが絞り出される（火山弧とは別の発生項）
   const collision = bt === BoundaryType.Convergent && b.convergence[near] > 0.1 && role === ConvergentRole.Collision ? 0.3 * smoothstep(700, 150, d) : 0;
-  // 高山: 厚い山根が深部の地脈に届き、断層からマナが漏れ出す
-  const mountain = 0.8 * smoothstep(1500, 5000, e);
+  // 高山: 活動している造山帯・火山帯の高山だけ、厚い山根が深部の地脈に届き、断層からマナが漏れ出す。
+  // 活動していない（境界・ホットスポットから遠い）古い山地は標高が高くてもマナを漏らさない
+  const activity = tectonicActivity(world, i, hotspots);
+  const mountain = 0.8 * smoothstep(1500, 5000, e) * activity;
   // ホットスポット: マントルプルーム
   let hotspot = 0;
-  for (const h of hotspots) {
-    const la = (h.lat * Math.PI) / 180, lo = (h.lon * Math.PI) / 180;
-    const dot = g.vx[i] * Math.cos(la) * Math.cos(lo) + g.vy[i] * Math.cos(la) * Math.sin(lo) + g.vz[i] * Math.sin(la);
-    const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
-    hotspot += h.strength * Math.exp(-((km / 350) ** 2));
-  }
-  return { rift, arc, collision, mountain, hotspot };
+  for (const h of hotspots) hotspot += h.strength * Math.exp(-((hotspotKm(i, h) / 350) ** 2));
+  return { rift, arc, collision, mountain, hotspot, activity };
 }
 
 export function generateHotspots(seed: string): Hotspot[] {
@@ -147,7 +225,7 @@ export function emptyMana(N: number): ManaField {
   return {
     source: f(), ley: f(), underground: f(), emission: f(), ambient: f(), deposition: f(), soil: f(), crystal: f(),
     uptake: f(), index: f(), transported: f(), outFrac: f(),
-    crystalBy: { lake: f(), terminal: f(), evaporite: f(), delta: f() }, hotspots: [],
+    crystalBy: { lake: f(), terminal: f(), evaporite: f(), delta: f() }, waterMana: f(), hotspots: [],
     budget: { source: 0, crustDecay: 0, airDecay: 0, uptake: 0, oceanLoss: 0, soil: 0, crystal: 0 },
   };
 }
@@ -175,7 +253,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     const p = manaSourceParts(world, i, hotspots);
     source[i] = out * (p.rift + p.arc + p.collision + p.mountain + p.hotspot);
     ley[i] = Math.exp(-world.boundary.distanceKm[i] / 200);
-    emitRate[i] = M.emitBase + M.emitMountain * smoothstep(1000, 4000, elev[i]) + M.emitLey * ley[i];
+    // 高山の放出も活動している山だけ（古い山地では断層が閉じていて地表へ抜けにくい）
+    emitRate[i] = manaEmitRate(elev[i], p.activity, ley[i]);
   }
 
   // ---------------- 地殻内: 拡散（地脈で高伝導）の定常解（ガウス・ザイデル）
@@ -277,18 +356,26 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     if (j >= 0 && elev[j] >= 0) waterIn[j] += hyd.flux[i];
   }
   const outFrac = new Float32Array(N);
+  /** セルを通る水（上流からの流量 + 降水）[m³/s]。水中マナ濃度の分母 */
+  const waterTot = new Float64Array(N);
   for (const i of hyd.order) {
-    if (hyd.flowTo[i] < 0) continue; // 内陸湖・塩原の終点: 流れ出さない
     // 降水量も水文と同じ面積（g.area は全球に対する割合）で m³/s に換算する
     const rain = (c.precipitation[i] * g.area[i] * planetAreaKm2) / 31536;
+    waterTot[i] = waterIn[i] + rain;
+    if (hyd.flowTo[i] < 0) continue; // 内陸湖・塩原の終点: 流れ出さない
     outFrac[i] = Math.min(1, hyd.flux[i] / Math.max(1e-9, waterIn[i] + rain));
   }
+  /** 水中マナ濃度（正規化前）: 運ばれるマナ ÷ 水量 */
+  const waterRaw = new Float64Array(N);
   // 実際の流向で上流 → 下流の順に処理
   for (const i of hyd.order) {
     let m = carry[i];
     if (m <= 0) continue;
     const isLake = hyd.lake[i] === 1;
     const arid = c.koppen[i] === 3 || c.koppen[i] === 4; // BW / BS
+    const wt = Math.max(1e-9, waterTot[i]);
+    // 湖: 流入したマナが流れ出る水だけに残る（蒸発・滞留で濃縮。流出が少ないほど濃く、上限は lakeMinOutFrac）
+    if (isLake) waterRaw[i] = m / Math.max(hyd.flowTo[i] < 0 ? 0 : hyd.flux[i], M.lakeMinOutFrac * wt);
     if (isLake) {
       const cr = m * (arid ? M.lakeCrystalArid : M.lakeCrystalWet);
       crystal[i] += cr / area[i];
@@ -300,6 +387,8 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     soil[i] += ab / area[i];
     budget.soil += ab;
     m -= ab;
+    // 川・小川・雨水: 岸の吸収の後、セルを通る水に溶けている濃さ（上流のない所は降水に洗い落とされた分だけ）
+    if (!isLake) waterRaw[i] = m / wt;
     // 流れ出る水に溶けた分だけが下流へ。残りは湖なら結晶化、陸なら土壌に貯まる
     const moved = m * outFrac[i];
     const stay = m - moved;
@@ -340,6 +429,14 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
   const index = new Float32Array(N);
   for (let i = 0; i < N; i++) index[i] = raw[i] / (median || 1);
 
+  // ---------------- 水中マナ濃度指数: index と同じ流儀で、陸（湖を除く）の中央値 = 1 に正規化し、その後に倍率 k を掛ける（仮置き）
+  const waterVals: number[] = [];
+  for (let i = 0; i < N; i++) if (elev[i] >= 0 && !hyd.lake[i]) waterVals.push(waterRaw[i]);
+  waterVals.sort((a, b) => a - b);
+  const waterMedian = waterVals.length ? waterVals[Math.floor(waterVals.length / 2)] : 1;
+  const waterMana = new Float32Array(N);
+  for (let i = 0; i < N; i++) waterMana[i] = elev[i] >= 0 ? waterRaw[i] / (waterMedian || 1) : 0;
+
   const scale = (a: Float32Array) => {
     for (let i = 0; i < a.length; i++) a[i] *= k;
     return a;
@@ -351,6 +448,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     transported: scale(Float32Array.from(transported, (v, i) => v / area[i])),
     outFrac,
     crystalBy: { lake: scale(byLake), terminal: scale(byTerminal), evaporite: scale(byEvaporite), delta: scale(byDelta) },
+    waterMana: scale(waterMana),
   };
 }
 
