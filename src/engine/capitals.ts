@@ -425,7 +425,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
     met, notComputed,
   };
   if (verdict === 'fails') {
-    chain.push(claim('inference', 'earth', `首都は評価の基準（人口・交易・位置）のどれも満たさない。${founding ? '建国の地' : '遷都先'}にとどまっているのは、遷都の天秤（据え置きの上乗せ・保有年数の割引・遷都の費用）で据え置かれたためと考えられる（評価の基準と首都の適合度は別の基準: 解釈）`));
+    chain.push(claim('inference', 'earth', `首都は評価の基準（人口・交易・位置）のどれも満たさない。${founding ? '建国の地' : '遷都先'}にとどまっているのは、遷都の天秤（据え置きの上乗せ・保有年数の割引・遷都の費用）で据え置かれた可能性がある（直近の任意遷都の判定で据え置かれたかどうかは記録しておらず、首都になってからの年数が判定の条件に満たない場合もある。評価の基準と首都の適合度は別の基準: 解釈）`));
   }
   const moveNotes = moves.flatMap((m) => m.reasons.filter((c) => c.nature !== 'model'));
   chain.push(...moveNotes);
