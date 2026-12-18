@@ -46,12 +46,12 @@ export const GENESIS_INFO: Record<number, { name: string; short: string; explain
   [Genesis.RiftedMargin]: {
     name: '大陸縁の地塁（古いリフトの肩）', short: '裂けた大陸縁の地塁', active: false,
     explain: '超大陸が裂けたときのリフトの肩が断層で持ち上がり、海が開いた今も大陸縁の高まりとして残っている',
-    mana: '裂け目はもう海の中央へ遠ざかり、活動していない。マナは漏れていない',
+    mana: '裂け目はもう海の中央へ遠ざかり、活動していない。マナはほとんど漏れていない',
   },
   [Genesis.Remnant]: {
     name: '侵食残存山地', short: '古い造山帯の名残', active: false,
     explain: '超大陸ができたときに大陸核どうしがぶつかった古い造山帯（縫合帯・大陸核の縁）が、侵食で削られて残った丸みのある低い山地',
-    mana: '断層が閉じていて、マナは漏れていない。湧き水はきれい',
+    mana: '断層が閉じていて、マナはほとんど漏れていない。湧き水はきれい',
   },
   [Genesis.HotspotActive]: {
     name: 'ホットスポット火山（現役）', short: '現役のホットスポット火山', active: true,
@@ -61,12 +61,12 @@ export const GENESIS_INFO: Record<number, { name: string; short: string; explain
   [Genesis.HotspotExtinct]: {
     name: 'ホットスポット火山列の古い火山', short: '古いホットスポット火山', active: false,
     explain: 'プレートがマントルプルームの上を通り過ぎた軌跡に並ぶ火山。プルームから離れて活動を止め、古いものほど侵食で低い',
-    mana: '活動を止めた火山で、マナは漏れていない',
+    mana: '活動を止めた火山で、マナはほとんど漏れていない',
   },
   [Genesis.Isostatic]: {
     name: 'アイソスタシー隆起', short: '氷床が溶けて浮き上がった台地', active: false,
     explain: 'かつての氷床の重しが取れて、地殻がゆっくり浮き上がった緩やかな台地。縁には湖沼の多い窪地ができる',
-    mana: 'マナとは関係のない隆起で、マナは漏れていない',
+    mana: 'マナとは関係のない隆起で、マナはほとんど漏れていない',
   },
 };
 
@@ -142,8 +142,10 @@ export function computeSecondary(world: World, noise: Noise3D, tect: Float32Arra
     const wav = 0.75 + 0.25 * noise.fbm(x * 2.2 + 3.3, y * 2.2 + 41.1, z * 2.2 - 9.9, 3);
     iso[i] = L.isostatic.amp * (dome * wav - L.isostatic.rimDepth * rim) * cont;
   }
-  // 丸みを帯びた形にする（侵食で削れた山地: 頂部がなだらか）
+  // 丸みを帯びた形にする（侵食で削れた山地: 頂部がなだらか）。
+  // ぼかしで内陸条件（境界から boundaryKm[0] 以上）の外へ広がった分は落とす（監査C34・Codexレビュー指摘）
   const remnant = sphereBlur(remnantRaw, g, 1, 1);
+  for (let i = 0; i < N; i++) if (b.distanceKm[i] < L.remnant.boundaryKm[0]) remnant[i] = 0;
 
   // 1c ホットスポット火山列
   const hotspots = generateHotspots(world.params.seed);

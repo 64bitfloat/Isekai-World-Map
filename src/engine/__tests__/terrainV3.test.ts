@@ -300,7 +300,7 @@ describe('4. マナとの整合（活動していない二次山地はマナを�
     const terrain = ex.find((e) => e.topic === '地形')!;
     expect(terrain.reasons.some((r) => r.cause.includes('侵食残存山地'))).toBe(true);
     const mana = ex.find((e) => e.topic === 'マナ')!;
-    expect(mana.reasons.some((r) => r.cause.includes('古い造山帯の名残') && r.effect.includes('活動していない古い山地') && r.effect.includes('マナは漏れていない'))).toBe(true);
+    expect(mana.reasons.some((r) => r.cause.includes('古い造山帯の名残') && r.effect.includes('活動していない古い山地') && r.effect.includes('マナはほとんど漏れていない'))).toBe(true);
     for (const r of mana.reasons) expect(r.effect).not.toContain('成因の判定は未実装');
   });
 
