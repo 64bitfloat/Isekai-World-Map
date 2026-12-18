@@ -1330,8 +1330,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         fact('遊牧の州と越えやすい陸の境で接する（尚武・要害がなくても）', nomadNb.length, '≥ 1', frontier, 'か所'),
       ] },
       { kind: 'arcane', label: '魔術（魔導国）', met: humanArcane || demonArcane, weight: 0.8 + 3 * (humanArcane ? arcaneExcess : 0) + 3 * Math.max(0, demonMagicI - ARCANE_DEMON_MIN), facts: [
-        withMeta(ffact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0), { threshold: arcaneMin }),
-        fact(ARCANE_CRYSTAL_LABEL, crystalNearby ? 1 : 0, '= 1（人の魔導国の条件）', crystalNearby),
+        // 人の魔導国の 2 条件は、片方だけ満たしても人の魔導国にならない。そのとき満たした方は文が主張しない参考値（魔族の魔導国だけで立つ場合など）
+        withMeta(ffact('魔導適性（マナ・魔石）', p.arcane, `> ${ARCANE_MARGIN} + 世界の定住地の平均 ${arcaneBase.toFixed(2)}`, arcaneExcess > 0), { threshold: arcaneMin, ...(humanArcane ? {} : { branchUnused: true as const }) }),
+        withMeta(fact(ARCANE_CRYSTAL_LABEL, crystalNearby ? 1 : 0, '= 1（人の魔導国の条件）', crystalNearby), humanArcane ? {} : { branchUnused: true as const }),
         withMeta(ffact(ARCANE_DEMON_LABEL, demonMagicI, `≥ ${ARCANE_DEMON_MIN}（魔族の魔導国の条件）`, demonArcane), { threshold: ARCANE_DEMON_MIN }),
       ] },
       { kind: 'merchant', label: '港・水運の結節点（商業共和国）', met: port || inlandHub, weight: (p.riverMouth ? 0.8 : 0.4) + 2 * traffic[i], facts: [

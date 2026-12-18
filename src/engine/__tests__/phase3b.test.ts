@@ -73,9 +73,12 @@ describe('発生源と輸送', () => {
     for (let i = 0; i < g.N; i++) {
       if (w.elevation[i] <= 4000) continue;
       const p = manaSourceParts(w, i, w.mana.hotspots);
-      if (p.activity > 0.8) expect(p.mountain).toBeGreaterThan(0.5);
-      if (p.activity < 0.02) expect(p.mountain).toBeLessThan(0.02);
-      expect(p.mountain).toBeLessThanOrEqual(0.8 * p.activity + 1e-9);
+      // 次の作業 3 周目: 高山の項に掛ける活動性は reliefActivity（地形モデル 3 では、活動していない二次地形が主因の所で成因の上限をかける。
+      // 版 1・2 の世界では activity と同じ）。氷床とアイソスタシー隆起で高いだけの所は、境界に近くても山根がなくマナを漏らさない
+      if (p.reliefActivity > 0.8) expect(p.mountain).toBeGreaterThan(0.5);
+      if (p.reliefActivity < 0.02) expect(p.mountain).toBeLessThan(0.02);
+      expect(p.reliefActivity).toBeLessThanOrEqual(p.activity + 1e-9);
+      expect(p.mountain).toBeLessThanOrEqual(0.8 * p.reliefActivity + 1e-9);
     }
   });
 

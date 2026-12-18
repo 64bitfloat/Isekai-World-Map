@@ -7,6 +7,7 @@ import type { World } from '../types/world';
 import { SOURCE_RATIO } from '../engine/hydrology';
 import { hashString } from '../engine/random';
 import { RENDER_H, RENDER_W } from './mapRenderer';
+import { rankAlpha, riverRank, riverRankThresholds } from './displayRank';
 
 export const RIVER_MIN_WIDTH = 0.8;
 export const RIVER_MAX_WIDTH = 3.0;
@@ -23,8 +24,8 @@ interface Piece {
 }
 
 export interface RiverGeometry {
-  /** 線幅（px @ zoom 1）ごとにまとめたベジエ片 */
-  buckets: { width: number; pieces: Piece[] }[];
+  /** 線幅（px @ zoom 1）と表示ランク（displayRank.ts: 0 大河・1 中河川・2 小河川）ごとにまとめたベジエ片 */
+  buckets: { width: number; rank: number; pieces: Piece[] }[];
 }
 
 const cache = new WeakMap<World, RiverGeometry>();
@@ -55,8 +56,9 @@ export function buildRiverGeometry(world: World): RiverGeometry {
   const hyd = world.hydrology;
   const seed = hashString(world.params.seed);
   const map = new Map<number, Piece[]>();
-  const push = (w: number, p: Piece) => {
-    const k = Math.round(w / WIDTH_STEP);
+  const thr = riverRankThresholds(world);
+  const push = (w: number, p: Piece, flux: number) => {
+    const k = Math.round(w / WIDTH_STEP) * 4 + riverRank(flux, thr);
     let arr = map.get(k);
     if (!arr) map.set(k, (arr = []));
     arr.push(p);
@@ -76,29 +78,30 @@ export function buildRiverGeometry(world: World): RiverGeometry {
       prevX = x;
       pts.push([x, y]);
     }
-    const width = (k: number) => riverWidth(seg.flux[Math.min(k, n - 1)], hyd.riverThreshold, hyd.maxFlux);
+    const fluxAt = (k: number) => seg.flux[Math.min(k, n - 1)];
+    const width = (k: number) => riverWidth(fluxAt(k), hyd.riverThreshold, hyd.maxFlux);
     const inLake = (k: number) => hyd.lake[seg.cells[k]] === 1;
     const mid = (a: [number, number], b: [number, number]): [number, number] => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     if (n === 2) {
-      push(width(0), { x0: pts[0][0], y0: pts[0][1], cx: (pts[0][0] + pts[1][0]) / 2, cy: (pts[0][1] + pts[1][1]) / 2, x1: pts[1][0], y1: pts[1][1] });
+      push(width(0), { x0: pts[0][0], y0: pts[0][1], cx: (pts[0][0] + pts[1][0]) / 2, cy: (pts[0][1] + pts[1][1]) / 2, x1: pts[1][0], y1: pts[1][1] }, fluxAt(0));
       continue;
     }
     // 先頭: p0 → m0（直線を退化ベジエで）
     let m = mid(pts[0], pts[1]);
-    if (!inLake(0)) push(width(0), { x0: pts[0][0], y0: pts[0][1], cx: (pts[0][0] + m[0]) / 2, cy: (pts[0][1] + m[1]) / 2, x1: m[0], y1: m[1] });
+    if (!inLake(0)) push(width(0), { x0: pts[0][0], y0: pts[0][1], cx: (pts[0][0] + m[0]) / 2, cy: (pts[0][1] + m[1]) / 2, x1: m[0], y1: m[1] }, fluxAt(0));
     for (let k = 1; k < n - 1; k++) {
       const next = mid(pts[k], pts[k + 1]);
       // 湖面の内側は描かない（湖に注ぎ、湖から流れ出る）
-      if (!inLake(k)) push(width(k), { x0: m[0], y0: m[1], cx: pts[k][0], cy: pts[k][1], x1: next[0], y1: next[1] });
+      if (!inLake(k)) push(width(k), { x0: m[0], y0: m[1], cx: pts[k][0], cy: pts[k][1], x1: next[0], y1: next[1] }, fluxAt(k));
       m = next;
     }
     // 末尾: m → p_{n-1}（合流点 / 河口の海セル）
     const last = pts[n - 1];
-    if (!inLake(n - 2)) push(width(n - 1), { x0: m[0], y0: m[1], cx: (m[0] + last[0]) / 2, cy: (m[1] + last[1]) / 2, x1: last[0], y1: last[1] });
+    if (!inLake(n - 2)) push(width(n - 1), { x0: m[0], y0: m[1], cx: (m[0] + last[0]) / 2, cy: (m[1] + last[1]) / 2, x1: last[0], y1: last[1] }, fluxAt(n - 1));
   }
   const buckets = [...map.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([k, pieces]) => ({ width: k * WIDTH_STEP, pieces }));
+    .map(([k, pieces]) => ({ width: Math.floor(k / 4) * WIDTH_STEP, rank: k % 4, pieces }));
   const geom = { buckets };
   cache.set(world, geom);
   return geom;
@@ -128,7 +131,12 @@ export function drawRivers(
   ctx.strokeStyle = color;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  const baseAlpha = ctx.globalAlpha;
   for (const b of geom.buckets) {
+    // 拡大時に現れる小河川（表示ランク。全体図は大河だけ）
+    const a = rankAlpha(b.rank, zoom);
+    if (a <= 0) continue;
+    ctx.globalAlpha = baseAlpha * a;
     ctx.lineWidth = b.width * zf;
     ctx.beginPath();
     for (const ox of offsets) {

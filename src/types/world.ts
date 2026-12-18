@@ -26,11 +26,21 @@ export interface WorldParams {
   /** 主要プレート枚数（5〜14）。小プレート2〜3枚は自動追加 */
   plateCount: number;
   /**
-   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は最新、
+   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は DEFAULT_PARAMS の版（今は 2。3 は選べる）、
    * この項目のない古い保存は 1 として読む（同じシードで同じ大陸図を作り直せるように）
    */
-  terrainVersion: 1 | 2;
+  terrainVersion: 1 | 2 | 3;
+  /**
+   * 地形モデル 3: 超大陸の分裂開始から現在までの時間 [Myr]（剛体回転で一気に進める。既定 DEFAULT_DRIFT_MYR）。
+   * 版 1・2 では使わない。この項目のない古い保存は既定値で読む
+   */
+  driftMyr?: number;
 }
+
+/** 地形モデル 3 の既定の分裂時間 [Myr]（2 億〜3 億年の範囲の仮置き） */
+export const DEFAULT_DRIFT_MYR = 240;
+/** 分裂時間として受け付ける範囲 [Myr] */
+export const DRIFT_MYR_RANGE: [number, number] = [100, 400];
 
 export const DEFAULT_PARAMS: WorldParams = {
   seed: 'isekai',
@@ -39,7 +49,9 @@ export const DEFAULT_PARAMS: WorldParams = {
   moisture: 1.0,
   manaOutput: 1.0,
   plateCount: 9,
+  // 地形モデル 3 は選べるが、新しい世界の既定は 2 のまま（次の作業 3 周目の判断: 版 3 の世界では歴史の監査テストに未対応の事例が出るため。docs/fix-report.md）
   terrainVersion: 2,
+  driftMyr: DEFAULT_DRIFT_MYR,
 };
 
 export const BoundaryType = {
@@ -165,6 +177,74 @@ export interface World {
   mana: ManaField;
   /** Phase 3B: 魔物（マナ → 生態系） */
   monsters: MonsterField;
+  /**
+   * 地形モデル 3: 超大陸の分裂の過程から得た、プレートと共に運ばれる古い構造（縫合帯・大陸核の縁・裂けた大陸縁）。
+   * 版 1・2 の世界にはない
+   */
+  paleo?: PaleoFields;
+  /** 地形モデル 3: 成因タグ付きの二次地形（版 1・2 の世界にはない） */
+  secondary?: SecondaryTerrain;
+}
+
+/** 地形モデル 3 の古い構造（engine/supercontinent.ts）。値はプレートと共に移流する */
+export interface PaleoFields {
+  /** 超大陸を作った大陸核どうしの縫合帯（古い衝突帯）0..1 */
+  suture: Float32Array;
+  /** 大陸核（クラトン）の縁 0..1 */
+  cratonEdge: Float32Array;
+  /** 分裂で生まれた海洋地殻（リフトが開いた所）からの距離 [km]（大陸側の裂けた縁の判定に使う。遠い所は大きな値） */
+  riftKm: Float32Array;
+  /** 超大陸の中心（初期配置。単位ベクトル） */
+  center: Vec3;
+  /** 分裂の途中経過の大陸地殻（0 = 超大陸、0.5 = 中間、1 = 現在）。地史表示用。プレビューのみで計算には使わない */
+  snapshots: { t: number; myr: number; land: Uint8Array }[];
+  /** 判定に通った試行番号（0 始まり）と、試行の指標 */
+  attempt: number;
+  metrics: SupercontinentMetrics;
+  /** 真の極移動の近似で地球全体を回した角度 [度]（0 = 回していない。supercontinent.ts choosePolarWander） */
+  polarWanderDeg: number;
+}
+
+/** 超大陸の分裂後の指標（引き直しの判定に使う。閾値は supercontinent.ts の SUPER_CRITERIA） */
+export interface SupercontinentMetrics {
+  /** 大陸地殻（地殻率 0.5 以上）の面積の割合 */
+  crustShare: number;
+  /** 大陸地殻のうち緯度 60 度より高緯度にある割合 */
+  polarShare: number;
+  /** 大きな陸塊（大陸地殻の 3% 以上）の数 */
+  masses: number;
+  /** 最大の陸塊が大陸地殻に占める割合 */
+  largestShare: number;
+  passed: boolean;
+}
+
+/** 二次地形の成因（engine/landforms.ts）。0 = なし */
+export const Genesis = {
+  None: 0,
+  /** 1a 断層隆起（地塁・傾動地塊）: 活動中のリフトの肩 */
+  FaultBlock: 1,
+  /** 1a 断層隆起: 超大陸の分裂で裂けた大陸縁に残るリフトの肩（今は大陸縁） */
+  RiftedMargin: 2,
+  /** 1b 侵食残存山地: 古い造山帯（縫合帯・大陸核の縁）が侵食で削られて残った山地 */
+  Remnant: 3,
+  /** 1c ホットスポット火山（現役） */
+  HotspotActive: 4,
+  /** 1c ホットスポット火山列の古い火山（活動停止） */
+  HotspotExtinct: 5,
+  /** 1d アイソスタシー隆起（旧氷床域） */
+  Isostatic: 6,
+} as const;
+export type Genesis = (typeof Genesis)[keyof typeof Genesis];
+
+export interface SecondaryTerrain {
+  /** 二次隆起の合計（正規化高度単位。composeHeight で基盤 + テクトニクス隆起に足す） */
+  uplift: Float32Array;
+  /** 主な成因（二次隆起がテクトニクス隆起を上回り、かつ一定以上のセルだけ。それ以外は 0） */
+  genesis: Uint8Array;
+  /** ホットスポット火山の年齢 [Myr]（火山のないセルは -1） */
+  volcanoAge: Float32Array;
+  /** ホットスポット火山列（説明・検証用）: 火山ごとの位置・年齢・高さ */
+  volcanoes: { cell: number; hotspot: number; ageMyr: number; amp: number; active: boolean }[];
 }
 
 // ============================================================

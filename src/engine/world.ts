@@ -1,6 +1,8 @@
 // 世界生成パイプライン（Phase 1: プレート → 地殻 → 標高）
 import {
+  DEFAULT_DRIFT_MYR,
   DEFAULT_PARAMS,
+  DRIFT_MYR_RANGE,
   type ClimateField,
   type HydrologyField,
   type World,
@@ -28,7 +30,9 @@ import {
 import { Noise3D } from './noise';
 import { advectPlates, assignSubductionRoles, computeBoundaries, computePlateAreas, generatePlates } from './plates';
 import { Rng } from './random';
-import { getGrid } from './sphere';
+import { getGrid, sphereBlur } from './sphere';
+import { accreteLostCrust, buildSupercontinent, clampDrift, distanceFrom } from './supercontinent';
+import { computeSecondary } from './landforms';
 
 export const DEEP_TIME_STEP_MYR = 50;
 /** これ未満のセル数の閉塞水域は内陸低地として埋める（≒ 300万 km² 未満） */
@@ -38,8 +42,14 @@ function terrainNoise(seed: string): Noise3D {
   return new Noise3D(new Rng(seed).fork('terrain'));
 }
 
+/** 地形モデル 3 の分裂時間 [Myr]（未設定・範囲外は既定値・範囲の端） */
+export function driftMyrOf(params: Partial<WorldParams>): number {
+  return clampDrift(params.driftMyr, DEFAULT_DRIFT_MYR, DRIFT_MYR_RANGE);
+}
+
 export function generateWorld(input: Partial<WorldParams> = {}): World {
   const params: WorldParams = { ...DEFAULT_PARAMS, ...input };
+  if ((params.terrainVersion ?? 1) === 3) return generateWorldV3(params);
   const grid = getGrid();
   const rng = new Rng(params.seed);
   const noise = terrainNoise(params.seed);
@@ -87,6 +97,75 @@ export function generateWorld(input: Partial<WorldParams> = {}): World {
   return world;
 }
 
+/** 世界の骨組み（地形以外は空。composeHeight → calibrate で埋める） */
+function shellWorld(params: WorldParams, parts: Pick<World, 'plates' | 'plateId' | 'crust' | 'baseHeight' | 'orogeny' | 'boundary'>): World {
+  const N = getGrid().N;
+  return {
+    width: getGrid().W,
+    height: getGrid().H,
+    params,
+    ageMyr: 0,
+    calibMode: 'quantile',
+    ...parts,
+    heightRaw: new Float32Array(N),
+    heightNorm: new Float32Array(N),
+    seaLevel: 0.5,
+    relief: { dh: [0.1, 0.2, 0.3, 0.4], t: [0.23, 0.33, 0.5, 1], odh: [0.1, 0.5], depth: [200, 6000] },
+    waterVolume: 0,
+    heightScale: [0, 1],
+    elevation: new Float32Array(N),
+    ice: new Float32Array(N),
+    iceLatitude: 70,
+    stats: computeHypsometryStats(new Float32Array(N), getGrid().area),
+    climate: emptyClimate(N),
+    hydrology: emptyHydrology(N),
+    ecology: emptyEcology(N),
+    resources: emptyResources(N),
+    mana: emptyMana(N),
+    monsters: emptyMonsters(N),
+  };
+}
+
+/**
+ * 地形モデル 3: 超大陸の初期条件から driftMyr 後の大陸配置（supercontinent.ts）→ 基盤（地形モデル 2 と同じ式）
+ * → テクトニクス隆起 + 成因タグ付きの二次地形（landforms.ts）→ 校正
+ */
+function generateWorldV3(input: WorldParams): World {
+  const params: WorldParams = { ...input, driftMyr: driftMyrOf(input) };
+  const grid = getGrid();
+  const N = grid.N;
+  const noise = terrainNoise(params.seed);
+  const sc = buildSupercontinent(params.seed, grid, noise, params.plateCount, params.driftMyr!);
+  const { plates, plateId, crust } = sc;
+  const boundary = computeBoundaries(grid, plates, plateId);
+  assignSubductionRoles(boundary, plates, plateId, crust);
+  // 基盤の高さは地形モデル 1・2 と同じ式（大陸地殻は高く、ノイズで起伏）
+  const baseHeight = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
+    baseHeight[i] =
+      0.3 +
+      0.27 * crust[i] +
+      0.085 * noise.fbm(x * 2.6 - 7.7, y * 2.6 + 2.2, z * 2.6 + 9.1, 5) +
+      0.035 * noise.fbm(x * 7.5 + 3.3, y * 7.5 - 8.8, z * 7.5, 3);
+  }
+  // 分裂中の大陸どうしの衝突（若い衝突帯）は、地史モードと同じく造山量として焼き込む
+  const orogeny = new Float32Array(N);
+  for (let i = 0; i < N; i++) orogeny[i] = 0.05 * sc.collision[i];
+  const world = shellWorld(params, { plates, plateId, crust, baseHeight, orogeny: sphereBlurField(orogeny), boundary });
+  world.paleo = {
+    suture: sc.suture, cratonEdge: sc.cratonEdge, riftKm: sc.riftKm, center: sc.center,
+    snapshots: sc.snapshots, attempt: sc.attempt, metrics: sc.metrics, polarWanderDeg: sc.polarWanderDeg,
+  };
+  composeHeight(world, noise);
+  calibrate(world);
+  return world;
+}
+
+function sphereBlurField(f: Float32Array): Float32Array {
+  return sphereBlur(f, getGrid(), 1, 1);
+}
+
 function emptyClimate(N: number): ClimateField {
   const f = () => new Float32Array(N);
   return {
@@ -116,6 +195,12 @@ function composeHeight(world: World, noise: Noise3D, fixedScale = false): void {
   const tect = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise, world.params.terrainVersion ?? 1);
   const h = new Float32Array(grid.N);
   for (let i = 0; i < grid.N; i++) h[i] = world.baseHeight[i] + world.orogeny[i] + tect[i];
+  // 地形モデル 3: 成因タグ付きの二次地形を足す（最終標高 = 基盤 + テクトニクス隆起 + 二次隆起 → 校正）
+  const sec = computeSecondary(world, noise, tect);
+  if (sec) {
+    world.secondary = sec;
+    for (let i = 0; i < grid.N; i++) h[i] += sec.uplift[i];
+  }
   if (fixedScale) {
     const [mn, mx] = world.heightScale;
     const r = mx - mn || 1;
@@ -230,15 +315,17 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   const tectOld = tectonicUplift(grid, world.plates, world.plateId, world.crust, world.boundary, noise, world.params.terrainVersion ?? 1);
   const orogeny = new Float32Array(N);
   // v2 は大陸の内側にも衝突帯があるので、焼き込む割合を下げて高地が積み上がりすぎないようにする
-  const bake = (world.params.terrainVersion ?? 1) === 2 ? 0.18 : 0.3;
+  const bake = (world.params.terrainVersion ?? 1) >= 2 ? 0.18 : 0.3;
   for (let i = 0; i < N; i++) orogeny[i] = world.orogeny[i] + bake * Math.max(0, tectOld[i]);
 
   // 2) 剛体回転で移流
+  // 地形モデル 3: 古い構造（縫合帯・大陸核の縁）もプレートと共に運ぶ
+  const paleo = world.paleo;
   const adv = advectPlates(
     grid,
     world.plates,
     world.plateId,
-    [world.crust, world.baseHeight, orogeny],
+    paleo ? [world.crust, world.baseHeight, orogeny, paleo.suture, paleo.cratonEdge, paleo.riftKm] : [world.crust, world.baseHeight, orogeny],
     0,
     dtMyr,
   );
@@ -258,7 +345,7 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
 
   // 3b) 地形モデル 2: 大陸がプレートをまたぐので、大陸どうしの収束で大陸地殻が重なって消える。
   //     実際の衝突では地殻は厚くなって残り、縁辺には付加体や弧が付け加わるので、失った量を大陸の縁に付け加える
-  if ((world.params.terrainVersion ?? 1) === 2) accreteLostCrust(world.crust, crust, baseHeight);
+  if ((world.params.terrainVersion ?? 1) >= 2) accreteLostCrust(grid, world.crust, crust, baseHeight);
 
   // 4) オイラー極の揺らぎ（プレート運動の再編）
   const plates = world.plates.map((p) => {
@@ -282,59 +369,18 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
     orogeny: oro,
     boundary,
   };
+  if (paleo) {
+    // 新しく開いた海洋地殻からの距離を、分裂で開いた海からの距離と合わせて更新する（裂けた大陸縁のリフトの肩）
+    const fresh = distanceFrom(grid, (i) => adv.newCrust[i] === 1, 1500);
+    const moved = adv.fields[5];
+    const riftKm = new Float32Array(N);
+    for (let i = 0; i < N; i++) riftKm[i] = adv.newCrust[i] ? 0 : Math.min(fresh[i], moved[i]);
+    next.paleo = { ...paleo, suture: adv.fields[3], cratonEdge: adv.fields[4], riftKm };
+  }
   // 地史モード: 初期の高度換算を固定し、海水の体積から海面を求める
   composeHeight(next, noise, true);
   calibrate(next, 'volume');
   return next;
-}
-
-/**
- * 大陸地殻の総量を保つ: 減った分を、大陸の縁の浅い海（大陸棚・弧）から順に大陸地殻へ変える。
- * 縁を 1 周ずつ広げるので、付け加わる場所は大陸の輪郭に沿う
- */
-function accreteLostCrust(before: Float32Array, crust: Float32Array, baseHeight: Float32Array): void {
-  const grid = getGrid();
-  const N = grid.N;
-  const A = grid.area;
-  // 大陸地殻（地殻率 0.5 以上）の面積を保つ
-  let a0 = 0, a1 = 0;
-  for (let i = 0; i < N; i++) {
-    if (before[i] >= 0.5) a0 += A[i];
-    if (crust[i] >= 0.5) a1 += A[i];
-  }
-  let deficit = a0 - a1;
-  if (deficit <= 0) return;
-  // 付け加えた縁は、大陸の低地と同じ高さにする（付加体・弧は海面付近の低地になる）
-  const contBase: number[] = [];
-  for (let i = 0; i < N; i++) if (crust[i] >= 0.5) contBase.push(baseHeight[i]);
-  contBase.sort((a, b) => a - b);
-  // 縁ごとに大陸の高さの分布の下側（10〜40 パーセンタイル）から選ぶ: 一部は大陸棚、一部は海岸の低地になる
-  const baseAt = (i: number) => {
-    const u = ((Math.imul(i, 2654435761) >>> 0) % 1000) / 1000;
-    return contBase[Math.floor(contBase.length * (0.04 + 0.2 * u))] ?? 0.55;
-  };
-  const nb = new Int32Array(8);
-  for (let ring = 0; ring < 6 && deficit > 0; ring++) {
-    const margin: number[] = [];
-    for (let i = 0; i < N; i++) {
-      if (crust[i] >= 0.5) continue;
-      const k = grid.neighbors8(i, nb);
-      for (let n = 0; n < k; n++) {
-        if (crust[nb[n]] >= 0.5) {
-          margin.push(i);
-          break;
-        }
-      }
-    }
-    if (margin.length === 0) break;
-    margin.sort((a, b) => baseHeight[b] - baseHeight[a]);
-    for (const i of margin) {
-      if (deficit <= 0) break;
-      deficit -= A[i];
-      baseHeight[i] = Math.max(baseHeight[i], baseAt(i));
-      crust[i] = Math.max(crust[i], 0.6);
-    }
-  }
 }
 
 export interface CellInfo {

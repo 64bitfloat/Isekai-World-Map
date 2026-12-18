@@ -1,13 +1,16 @@
 // 地点の記録（AI との対話で利用者が採用した内容）。ブラウザの localStorage に、世界ごとに保存する。
 // 世界は seed・生成パラメータ・地質年代で決まるので、同じ条件で生成し直せば同じセルに同じ記録が戻る。
-import type { World } from '../types/world';
+import { DEFAULT_DRIFT_MYR, type World } from '../types/world';
 
 /** 記録の保存先となる世界の識別子（seed・パラメータ・地質年代・海面の決め方） */
 export function worldKey(world: World): string {
   const p = world.params;
   const key = [p.seed, p.oceanFraction, p.globalTemperature, p.moisture, p.manaOutput, p.plateCount, world.ageMyr, world.calibMode].join('|');
   // 地形モデル 1 の世界は、版の項目ができる前と同じ鍵のまま（保存した記録と歴史を引き継ぐ）
-  return (p.terrainVersion ?? 1) === 1 ? key : `${key}|t${p.terrainVersion}`;
+  const tv = p.terrainVersion ?? 1;
+  if (tv === 1) return key;
+  // 地形モデル 3 は分裂時間でも大陸図が変わる（版 2 の鍵は今までのまま）
+  return tv === 3 ? `${key}|t3|d${p.driftMyr ?? DEFAULT_DRIFT_MYR}` : `${key}|t${tv}`;
 }
 
 export const RECORD_FIELDS = ['name', 'climateCulture', 'ecosystem', 'industry', 'religion'] as const;

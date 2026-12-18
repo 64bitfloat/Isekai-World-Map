@@ -126,12 +126,13 @@ function WorldBar() {
             value={terrainVersion}
             disabled={!!busy}
             onChange={(e) => {
-              setParams({ terrainVersion: Number(e.target.value) as 1 | 2 });
+              setParams({ terrainVersion: Number(e.target.value) as 1 | 2 | 3 });
               generate(seedText.trim() || seed);
             }}
             className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-100 outline-none focus:border-sky-500"
           >
-            <option value={2}>新（大陸核）</option>
+            <option value={2}>大陸核（既定）</option>
+            <option value={3}>超大陸の分裂（試験）</option>
             <option value={1}>旧（プレート）</option>
           </select>
         </label>

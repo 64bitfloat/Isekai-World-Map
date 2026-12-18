@@ -10,7 +10,7 @@
 //
 // 定常状態では「発生量 = 地殻内散逸 + 大気散逸 + 生物吸収 + 海への流出 + 土壌吸収 + 結晶化」が成り立つ（テストで検証）。
 // そこから生態系（魔性生物・魔物）への作用を決める。
-import { BoundaryType, type World } from '../types/world';
+import { BoundaryType, Genesis, type World } from '../types/world';
 import type { EcologyField } from './ecology';
 import { Rng } from './random';
 import { getGrid, smoothstep } from './sphere';
@@ -178,6 +178,26 @@ export function tectonicActivity(world: World, i: number, hotspots: Hotspot[]): 
 }
 
 /**
+ * 成因ごとの、高山項・高山の放出に使う活動性の上限（mana.ts manaSourceParts）。
+ * 二次隆起がその場の高さの主因（タグが付く）のときだけ効く。活動していない山地は高くてもマナを漏らさない。
+ * 断層隆起（活動中のリフトの肩）は、マグマを伴わない地熱として弱い放出だけを許す（判断: 完全にクリーンにはしない）
+ */
+export const GENESIS_ACTIVITY_CAP: Record<number, number> = {
+  [Genesis.FaultBlock]: 0.3,
+  [Genesis.RiftedMargin]: 0.1,
+  [Genesis.Remnant]: 0.05,
+  [Genesis.HotspotExtinct]: 0.1,
+  [Genesis.Isostatic]: 0.05,
+};
+
+/** 高山項・高山の放出に使う活動性（地形モデル 3 の成因タグで上限をかける。タグなし・版 1・2 の世界はそのまま） */
+export function reliefActivity(world: World, i: number, activity: number): number {
+  const t = world.secondary?.genesis[i] ?? 0;
+  const cap = GENESIS_ACTIVITY_CAP[t];
+  return cap === undefined ? activity : Math.min(activity, cap);
+}
+
+/**
  * 地殻から地表への放出率（1 / 年）。高山の放出も活動している山だけ（古い山地では断層が閉じていて地表へ抜けにくい）。
  * elev: 標高 [m]、activity: 地殻の活動性 0..1（tectonicActivity）、ley: 地脈 0..1
  */
@@ -185,8 +205,11 @@ export function manaEmitRate(elev: number, activity: number, ley: number): numbe
   return MANA.emitBase + MANA.emitMountain * smoothstep(1000, 4000, elev) * activity + MANA.emitLey * ley;
 }
 
-/** 発生源の内訳（説明用にも使う）。activity は高山項・高山の放出に掛けた地殻の活動性 */
-export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; collision: number; mountain: number; hotspot: number; activity: number } {
+/**
+ * 発生源の内訳（説明用にも使う）。activity は境界・ホットスポットから決めた地殻の活動性、
+ * reliefActivity は高山項・高山の放出に掛けた活動性（地形モデル 3 で、活動していない二次地形が主因の所は上限をかける）
+ */
+export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): { rift: number; arc: number; collision: number; mountain: number; hotspot: number; activity: number; reliefActivity: number } {
   const b = world.boundary;
   const near = b.nearest[i] >= 0 ? b.nearest[i] : i;
   const bt = b.type[near];
@@ -202,11 +225,12 @@ export function manaSourceParts(world: World, i: number, hotspots: Hotspot[]): {
   // 高山: 活動している造山帯・火山帯の高山だけ、厚い山根が深部の地脈に届き、断層からマナが漏れ出す。
   // 活動していない（境界・ホットスポットから遠い）古い山地は標高が高くてもマナを漏らさない
   const activity = tectonicActivity(world, i, hotspots);
-  const mountain = 0.8 * smoothstep(1500, 5000, e) * activity;
+  const relief = reliefActivity(world, i, activity);
+  const mountain = 0.8 * smoothstep(1500, 5000, e) * relief;
   // ホットスポット: マントルプルーム
   let hotspot = 0;
   for (const h of hotspots) hotspot += h.strength * Math.exp(-((hotspotKm(i, h) / 350) ** 2));
-  return { rift, arc, collision, mountain, hotspot, activity };
+  return { rift, arc, collision, mountain, hotspot, activity, reliefActivity: relief };
 }
 
 export function generateHotspots(seed: string): Hotspot[] {
@@ -254,7 +278,7 @@ export function computeMana(world: World, eco: EcologyField): ManaField {
     source[i] = out * (p.rift + p.arc + p.collision + p.mountain + p.hotspot);
     ley[i] = Math.exp(-world.boundary.distanceKm[i] / 200);
     // 高山の放出も活動している山だけ（古い山地では断層が閉じていて地表へ抜けにくい）
-    emitRate[i] = manaEmitRate(elev[i], p.activity, ley[i]);
+    emitRate[i] = manaEmitRate(elev[i], p.reliefActivity, ley[i]);
   }
 
   // ---------------- 地殻内: 拡散（地脈で高伝導）の定常解（ガウス・ザイデル）

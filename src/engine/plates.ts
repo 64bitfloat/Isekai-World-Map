@@ -393,7 +393,7 @@ export function computeBoundaries(
   };
 }
 
-function rotationMatrix(axis: Vec3, angle: number): Float64Array {
+export function rotationMatrix(axis: Vec3, angle: number): Float64Array {
   const [x, y, z] = axis;
   const c = Math.cos(angle), s = Math.sin(angle), t = 1 - c;
   return new Float64Array([
@@ -550,4 +550,97 @@ export function assignSubductionRoles(b: BoundaryField, plates: Plate[], plateId
     const r = src >= 0 ? b.role[src] : 0;
     b.signedKm[i] = r === ConvergentRole.Overriding ? b.distanceKm[i] : r === ConvergentRole.Subducting ? -b.distanceKm[i] : 0;
   }
+}
+
+// ------------------------------------------------------------------ 地形モデル 3（超大陸の分裂）用のプレート生成
+/**
+ * 地形モデル 3 のプレート生成。版 1・2 の generatePlates とは別の経路（版 1・2 の大陸図を変えない）。
+ *  - 大陸プレート（超大陸を割るプレート）の母点を、超大陸の中心 center のまわりに方位をずらして置く。
+ *    ボロノイ境界は中心付近から放射状に超大陸を横切り、将来のリフトになる
+ *  - 海洋プレートの母点は超大陸から離れた所に置く（超大陸の縁の外側に境界ができる）
+ *  - オイラー極と角速度はここでは決めない（supercontinent.ts が、超大陸の中心から外向きに離れる向きを基本に決める）
+ * 返すプレートの eulerPole・angularVelocity は仮の値。isOceanic は「大陸プレートの母点か」で仮に決める
+ */
+export function generatePlatesV3(
+  grid: SphereGrid,
+  rng: Rng,
+  warp: Noise3D,
+  majorCount: number,
+  center: Vec3,
+  continentalCount: number,
+): PlateGenResult & { continental: number } {
+  const major = Math.max(5, Math.min(14, Math.round(majorCount)));
+  const minor = rng.int(2, 3);
+  const total = major + minor;
+  const nCont = Math.max(2, Math.min(major - 2, continentalCount));
+  const sx = new Float64Array(total), sy = new Float64Array(total), sz = new Float64Array(total);
+  const weight = new Float64Array(total);
+  // 中心の接平面の基底
+  const [cx, cy, cz] = center;
+  let ex = -cy, ey = cx, ez = 0;
+  if (Math.hypot(ex, ey, ez) < 1e-6) { ex = 1; ey = 0; ez = 0; }
+  let l = Math.hypot(ex, ey, ez);
+  ex /= l; ey /= l; ez /= l;
+  const fx = cy * ez - cz * ey, fy = cz * ex - cx * ez, fz = cx * ey - cy * ex;
+  const base = rng.range(0, Math.PI * 2);
+  for (let k = 0; k < nCont; k++) {
+    const az = base + (Math.PI * 2 * k) / nCont + rng.range(-0.35, 0.35);
+    const a = rng.range(0.5, 0.9);
+    const dx = Math.cos(az) * ex + Math.sin(az) * fx;
+    const dy = Math.cos(az) * ey + Math.sin(az) * fy;
+    const dz = Math.cos(az) * ez + Math.sin(az) * fz;
+    sx[k] = Math.cos(a) * cx + Math.sin(a) * dx;
+    sy[k] = Math.cos(a) * cy + Math.sin(a) * dy;
+    sz[k] = Math.cos(a) * cz + Math.sin(a) * dz;
+    weight[k] = rng.range(0.9, 1.1);
+  }
+  const minSep = 1.6 / Math.sqrt(major);
+  for (let k = nCont; k < total; k++) {
+    const isMinor = k >= major;
+    let v = rng.unitVector();
+    for (let attempt = 0; attempt < 80; attempt++) {
+      // 海洋プレートの母点は超大陸の中心から 1.5 rad 以上（小プレートは 1.1 rad 以上）離す
+      let ok = Math.acos(Math.max(-1, Math.min(1, v[0] * cx + v[1] * cy + v[2] * cz))) >= (isMinor ? 1.1 : 1.5);
+      for (let m = 0; ok && m < k; m++) {
+        const d = Math.acos(Math.max(-1, Math.min(1, v[0] * sx[m] + v[1] * sy[m] + v[2] * sz[m])));
+        if (d < (isMinor ? minSep * 0.45 : minSep)) ok = false;
+      }
+      if (ok) break;
+      v = rng.unitVector();
+    }
+    sx[k] = v[0]; sy[k] = v[1]; sz[k] = v[2];
+    weight[k] = isMinor ? rng.range(2.3, 3.0) : rng.range(0.85, 1.15);
+  }
+  const plateId = new Int16Array(grid.N);
+  for (let i = 0; i < grid.N; i++) {
+    const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
+    const f = 1.7;
+    const px = x + 0.3 * warp.fbm(x * f + 11.3, y * f, z * f, 4);
+    const py = y + 0.3 * warp.fbm(x * f, y * f + 27.1, z * f, 4);
+    const pz = z + 0.3 * warp.fbm(x * f, y * f, z * f + 43.7, 4);
+    l = Math.hypot(px, py, pz);
+    let best = 0, bestD = Infinity;
+    for (let k = 0; k < total; k++) {
+      const d = Math.acos(Math.max(-1, Math.min(1, (px * sx[k] + py * sy[k] + pz * sz[k]) / l))) * weight[k];
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    plateId[i] = best;
+  }
+  cleanupFragments(grid, plateId, total);
+  const plates: Plate[] = [];
+  for (let k = 0; k < total; k++) {
+    plates.push({
+      id: k,
+      isOceanic: k >= nCont,
+      isMinor: k >= major,
+      eulerPole: [0, 0, 1],
+      angularVelocity: 0,
+      density: k >= nCont ? rng.range(3.0, 3.3) : rng.range(2.6, 2.85),
+      seed: [sx[k], sy[k], sz[k]],
+      area: 0,
+      color: hslToRgb((k * 137.508) % 360, 0.55, 0.55),
+    });
+  }
+  computePlateAreas(grid, plates, plateId);
+  return { plates, plateId, continental: nCont };
 }

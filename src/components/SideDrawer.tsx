@@ -8,6 +8,7 @@ import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { InfoTip, KeepScroll, SectionTitle } from './ui';
 import { provinceWater, provinceWaterText } from '../engine/water';
+import { provinceLandformText } from '../engine/landforms';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
 import { BoundaryType } from '../types/world';
@@ -90,6 +91,7 @@ function PointTab() {
       </div>
       <ClimateSection i={i} />
       <ProvinceWaterSection i={i} />
+      <ProvinceLandformSection i={i} />
       <ExplainSection i={i} />
     </div>
   );
@@ -235,6 +237,28 @@ function ProvinceWaterSection({ i }: { i: number }) {
         <InfoTip label={body}>
           <ul className="space-y-0.5 text-slate-300">
             {meta.map((m, k) => <li key={k}>{m}</li>)}
+          </ul>
+        </InfoTip>
+      </p>
+    </div>
+  );
+}
+
+/** 州の山地・台地の成因（地形モデル 3 の二次地形。成因タグを州で集計: landforms.ts provinceLandformText）。成因の説明は小窓へ */
+function ProvinceLandformSection({ i }: { i: number }) {
+  const hist = useWorldStore((s) => s.history);
+  if (!hist || !hist.world.secondary) return null;
+  const p = hist.map.cellProvince[i];
+  if (p === undefined || p < 0) return null;
+  const t = provinceLandformText(hist.world, hist.map.provinces[p].cells);
+  if (!t) return null;
+  return (
+    <div>
+      <SectionTitle>州の地形の成因</SectionTitle>
+      <p className="text-[11px] leading-snug text-slate-200">
+        <InfoTip label={t.body}>
+          <ul className="space-y-0.5 text-slate-300">
+            {t.meta.map((m, k) => <li key={k}>{m}</li>)}
           </ul>
         </InfoTip>
       </p>

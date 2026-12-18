@@ -23,7 +23,8 @@ import {
 import { plateVelocity } from '../engine/plates';
 import { KOPPEN_INFO } from '../engine/climate';
 import { buildRiverGeometry, drawRivers } from '../renderer/riverRenderer';
-import { Koppen } from '../types/world';
+import { Genesis, Koppen } from '../types/world';
+import { DISPLAY_RANK, rankAlpha, secondaryMarks } from '../renderer/displayRank';
 import { DEPOSIT_THRESHOLD } from '../engine/resources';
 import { getGrid } from '../engine/sphere';
 import type { World } from '../types/world';
@@ -432,6 +433,46 @@ export function MapCanvas() {
                 ? 'rgba(140,200,255,0.7)'
               : 'rgba(64,130,190,0.95)';
       drawRivers(ctx, buildRiverGeometry(wld), tiles, top, s, cam.zoom, w, h, color);
+    }
+
+    // 二次地形の山地記号（地形モデル 3。拡大したときだけフェードインする: 表示ランク displayRank.ts）
+    if ((lyr === 'atlas' || lyr === 'parchment' || lyr === 'political') && wld.secondary && cam.zoom > DISPLAY_RANK.midZoom[0]) {
+      const marks = secondaryMarks(wld);
+      const ink = lyr === 'parchment' ? '92,64,40' : lyr === 'political' ? '70,60,50' : '60,50,40';
+      const sz = 2.2 * Math.min(2.2, Math.sqrt(cam.zoom));
+      ctx.save();
+      ctx.lineWidth = 0.9;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const rank of [1, 2] as const) {
+        const a = rankAlpha(rank, cam.zoom);
+        if (a <= 0) continue;
+        ctx.strokeStyle = `rgba(${ink},${(0.75 * a).toFixed(3)})`;
+        ctx.beginPath();
+        for (const mk of marks) {
+          if (mk.rank !== rank) continue;
+          const gx = mk.cell % grid.W, gy = (mk.cell - gx) / grid.W;
+          const k = mk.rank === 1 ? 1.2 : 0.85;
+          // 丸い低山（侵食残存・アイソスタシー）は弧、尖った山（断層隆起・火山）は山形
+          const round = mk.genesis === Genesis.Remnant || mk.genesis === Genesis.Isostatic;
+          for (const x0 of tiles) {
+            const sx = x0 + ((gx + 0.5) / grid.W) * tw;
+            const sy = top + ((gy + 0.5) / grid.H) * th;
+            if (sx < -10 || sx > w + 10 || sy < -10 || sy > h + 10) continue;
+            const r = sz * k;
+            if (round) {
+              ctx.moveTo(sx - r, sy + r * 0.35);
+              ctx.quadraticCurveTo(sx, sy - r * 1.3, sx + r, sy + r * 0.35);
+            } else {
+              ctx.moveTo(sx - r, sy + r * 0.5);
+              ctx.lineTo(sx, sy - r * 0.8);
+              ctx.lineTo(sx + r, sy + r * 0.5);
+            }
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     // 魔石の鉱床とホットスポット（マナ）

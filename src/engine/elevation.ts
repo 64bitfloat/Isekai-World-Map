@@ -16,9 +16,12 @@ import { SphereGrid, smoothstep, sphereBlur } from './sphere';
  *  1: 大陸地殻を大陸プレートに結び付ける。収束境界では大陸を境界まで張り出させる（山が海岸に集まりやすい）
  *  2: 大陸核（クラトン）をプレートと独立に置き、プレートの種類は弱い偏りとしてだけ効かせる。
  *     大陸が複数のプレートにまたがれるので、大陸の内側にも衝突帯や地溝ができる
+ *  3: 超大陸の初期条件（大陸核を 1 つの範囲に寄せ、境界が超大陸を横切るプレート）から driftMyr だけ剛体回転させた
+ *     大陸配置（supercontinent.ts）に、成因タグ付きの二次地形（landforms.ts）を足す。主山脈の係数は 2 と同じ
  */
-export type TerrainVersion = 1 | 2;
-export const LATEST_TERRAIN_VERSION: TerrainVersion = 2;
+export type TerrainVersion = 1 | 2 | 3;
+/** 実装済みの最新の版（新しい世界の既定は types/world.ts DEFAULT_PARAMS.terrainVersion。今は 2） */
+export const LATEST_TERRAIN_VERSION: TerrainVersion = 3;
 /** v2: 大陸地殻の面積の目標（海洋面積 7 割の既定で、陸が 3 割前後になる大きさ） */
 const V2_CRUST_SHARE = 0.36;
 
@@ -244,7 +247,7 @@ export function tectonicUplift(
   const N = grid.N;
   const out = new Float32Array(N);
   // v2 では大陸がプレートをまたぐので、大陸どうしの衝突帯が増える。1 本あたりの高原の幅を狭めて、高地の総量を地球型に保つ
-  const [colPeak, colPlateau, colWidth] = version === 2 ? [0.27, 0.045, 850] : [0.3, 0.08, 1100];
+  const [colPeak, colPlateau, colWidth] = version >= 2 ? [0.27, 0.045, 850] : [0.3, 0.08, 1100];
   for (let i = 0; i < N; i++) {
     const src = b.nearest[i];
     if (src < 0) continue;

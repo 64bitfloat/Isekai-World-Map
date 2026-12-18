@@ -157,8 +157,10 @@ export function parseResume(x: unknown): ResumeState | null {
   const p1 = o.phase1;
   if (!p1 || typeof p1 !== 'object' || !p1.params || typeof p1.params.seed !== 'string' || !Array.isArray(p1.ops)) return null;
   if (!p1.ops.every((op) => op && (op.op === 'deep' || (op.op === 'recalibrate' && op.params && typeof op.params === 'object')))) return null;
-  const phase1: Phase1Spec = { params: { ...DEFAULT_PARAMS, ...p1.params }, ops: p1.ops };
-  const params = o.params && typeof o.params === 'object' && typeof o.params.seed === 'string' ? { ...DEFAULT_PARAMS, ...o.params } : { ...phase1.params };
+  // 地形の版の項目がない状態は、版の項目ができる前（地形モデル 1）に書いたもの（historySession.ts parseSave と同じ扱い）。
+  // 分裂時間 driftMyr のない状態は既定値で読む（版 1・2 では使わない）
+  const phase1: Phase1Spec = { params: { ...DEFAULT_PARAMS, ...p1.params, terrainVersion: p1.params.terrainVersion ?? 1 }, ops: p1.ops };
+  const params = o.params && typeof o.params === 'object' && typeof o.params.seed === 'string' ? { ...DEFAULT_PARAMS, ...o.params, terrainVersion: o.params.terrainVersion ?? phase1.params.terrainVersion } : { ...phase1.params };
   return { v: 1, phase: o.phase, phase1, params, year: typeof o.year === 'number' && Number.isFinite(o.year) ? o.year : 0, historySeed: typeof o.historySeed === 'string' ? o.historySeed : '' };
 }
 export function loadResume(): ResumeState | null {

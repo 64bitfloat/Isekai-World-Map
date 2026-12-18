@@ -10,6 +10,7 @@ import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts } fro
 import { waterKind } from './water';
 import { MONSTER_CAPACITY_COST } from './monsters';
 import { regionalTraits } from './character';
+import { GENESIS_INFO, genesisAt } from './landforms';
 
 export type Effect = 'up' | 'down' | 'neutral';
 export interface Reason {
@@ -143,6 +144,14 @@ export function explainCell(world: World, i: number): Explanation[] {
       reasons.push({ cause: `プレート境界から ${fmt(d)} km`, effect: what, sign: bt === BoundaryType.Convergent ? 'up' : 'down' });
     } else {
       reasons.push({ cause: `プレート境界から ${fmt(d)} km 離れた安定地塊`, effect: '長い侵食で起伏がなだらかになっている', sign: 'neutral' });
+    }
+    // 地形モデル 3: 二次地形の成因（landforms.ts。二次隆起がその場の高さの主因のセルだけ）
+    const gen = genesisAt(world, i);
+    if (gen && GENESIS_INFO[gen]) {
+      const info = GENESIS_INFO[gen];
+      const age = world.secondary!.volcanoAge[i];
+      const ageNote = age >= 0 && info.name.includes('ホットスポット') ? `（火山の年齢 約 ${fmt(age * 100)} 万年）` : '';
+      reasons.push({ cause: `${info.name}${ageNote}`, effect: info.explain, sign: 'up' });
     }
     if (world.ice[i] > 50) reasons.push({ cause: `氷床 ${fmt(world.ice[i])} m`, effect: '氷の厚みの分だけ標高が上がっている', sign: 'up' });
     out.push({ topic: '地形', result: land ? `標高 ${fmt(e)} m` : `水深 ${fmt(-e)} m`, reasons });
@@ -384,11 +393,26 @@ function explainMana(world: World, i: number): Explanation {
   if (parts.arc > 0.15) reasons.push({ cause: '沈み込み帯の火山弧', effect: '沈み込むプレートから絞り出されたマナがマグマとともに上昇する', sign: 'up' });
   if (parts.collision > 0.1) reasons.push({ cause: '大陸どうしの衝突帯', effect: '押し合う地殻の圧力でマナが絞り出される（火山弧とは別の発生源）', sign: 'up' });
   // 高山の項は地殻が活動している山だけ（mana.ts の tectonicActivity）。活動していない高い山は「漏れていない」と説明する
-  if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(world.elevation[i])} m の活動中の山地（地殻の活動性 ${fmt(parts.activity * 100)}%）`, effect: '造山・火山の活動が続き、厚い山根が深部の地脈に届いて、断層からマナが漏れ出す', sign: 'up' });
-  else if (world.elevation[i] >= 1500 && parts.activity < 0.2) {
+  const gen = genesisAt(world, i);
+  const info = gen ? GENESIS_INFO[gen] : undefined;
+  const e = world.elevation[i];
+  if (parts.mountain > 0.15) reasons.push({ cause: `標高 ${fmt(e)} m の活動中の山地（地殻の活動性 ${fmt(parts.reliefActivity * 100)}%）`, effect: '造山・火山の活動が続き、厚い山根が深部の地脈に届いて、断層からマナが漏れ出す', sign: 'up' });
+  else if (info && e >= 500 && !info.active) {
+    // 地形モデル 3: 活動していない二次地形が主因の山地（mana.ts reliefActivity で高山の項の活動性に上限をかけている）
     reasons.push({
-      cause: `標高 ${fmt(world.elevation[i])} m の山地（プレート境界から ${fmt(world.boundary.distanceKm[i])} km、活動中の境界・ホットスポットから遠い。活動性 ${fmt(parts.activity * 100)}%）`,
-      effect: '活動していない古い山地と見なす（成因の判定は未実装）。断層が閉じていて、マナは漏れていない',
+      cause: `標高 ${fmt(e)} m の${info.short}（成因: ${info.name}。高山の項に使う活動性 ${fmt(parts.reliefActivity * 100)}%、境界・ホットスポットからの近似では ${fmt(parts.activity * 100)}%）`,
+      effect: `成因から、活動していない古い山地と判定。${info.mana}`,
+      sign: 'down',
+    });
+  } else if (info && e >= 500 && parts.reliefActivity < parts.activity - 1e-6) {
+    // 活動中の成因でも、マグマを伴わない断層隆起は弱い放出だけ（GENESIS_ACTIVITY_CAP）
+    reasons.push({ cause: `標高 ${fmt(e)} m の${info.short}（成因: ${info.name}。高山の項に使う活動性 ${fmt(parts.reliefActivity * 100)}%）`, effect: info.mana, sign: 'neutral' });
+  } else if (e >= 1500 && parts.activity < 0.2) {
+    reasons.push({
+      cause: `標高 ${fmt(e)} m の山地（プレート境界から ${fmt(world.boundary.distanceKm[i])} km、活動中の境界・ホットスポットから遠い。活動性 ${fmt(parts.activity * 100)}%）`,
+      effect: info
+        ? `${info.short}だが、境界・ホットスポットからの近似で活動性が低く、活動していない古い山地と見なす。断層が閉じていて、マナは漏れていない`
+        : '活動していない古い山地と見なす（地形モデル 1・2 の世界では成因を判定していない）。断層が閉じていて、マナは漏れていない',
       sign: 'down',
     });
   }
