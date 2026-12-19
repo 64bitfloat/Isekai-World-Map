@@ -187,7 +187,9 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
   const setLayer = useWorldStore((s) => s.setLayer);
   const setPoliticalMode = useWorldStore((s) => s.setPoliticalMode);
   // 次の作業 15 周目（余裕分 1）: 航路の出来事から、その年・国家表示・その国を選んだ地図へ移る（帆走経路の線は 14 周目の表示がそのまま出る。表示だけ）
-  const voyageTarget = e.kind === 'voyage' && e.polities.length ? e.polities[0] : null;
+  // 次の作業 17 周目: 漂着は航路ではない（帆走経路の線を描かない）ので、地図へ移るボタンを出さず、線を描かないことを書く
+  const isDrift = e.kind === 'voyage' && e.voyage?.stage === 'drift';
+  const voyageTarget = e.kind === 'voyage' && !isDrift && e.polities.length ? e.polities[0] : null;
   return (
     <details open={open} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
       <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
@@ -206,6 +208,11 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         >
           地図で航路を見る（{e.year} 年・{h.polities[voyageTarget]?.name ?? `国 #${voyageTarget}`}を選ぶ）
         </button>
+      )}
+      {isDrift && (
+        <div className="mt-1 text-[10px] text-slate-400" data-testid="drift-note">
+          漂着は航路ではない（帰りの航路が成り立たない）ので、帆走経路の線は描かない
+        </div>
       )}
       {e.motives && (
         <div className="mt-1 flex flex-wrap gap-1">

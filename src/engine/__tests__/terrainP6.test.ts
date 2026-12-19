@@ -33,7 +33,7 @@ const world = (seed: string, terrainVersion?: 1 | 2 | 3) => {
 describe('版', () => {
   it('歴史エンジン版 20 以上・乱数版 3（版 3 の世界の生成が変わるので歴史の結果が変わる。乱数の引き方は変えない。7 周目に 21、今の版の固定は terrainP7.test.ts）', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(20);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 
   it('版 1・2 の世界は今回の変更の前（bf74e18）と同じ川・気候・魔物の脅威・標高になる', () => {

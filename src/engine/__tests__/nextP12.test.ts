@@ -32,7 +32,7 @@ const firstContact = (h: History, grp: number) => Math.min(Infinity, ...(h.ocean
 describe('版と定数', () => {
   it('歴史エンジン版 26 以上・乱数版 3（航路の判定は乱数を使わない）', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(26); // 次の作業 13 周目で 27（nextP13.test.ts で確かめる）
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
     expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
   it('外洋航海の能力: 時代の始まりの前・港がない・沿岸人口が基準未満なら航続日数 0。時代と人口が満ちれば最大', () => {
@@ -158,7 +158,9 @@ describe('(a) 接触（発見・交易・植民）が起きる世界がある。
   });
   it('3 シード合わせて、発見・交易・植民のすべてが起きる', () => {
     const stages = new Set(SEEDS.flatMap((s) => hist(s).events.filter((e) => e.kind === 'voyage').map((e) => e.voyage!.stage)));
-    expect([...stages].sort()).toEqual(['colony', 'discover', 'trade']);
+    // 次の作業 17 周目（版 28）で初接触の人口減少（contact）と漂着（drift）の段を足したので、3 段がそろうことと、段がこの 5 種に限ることを確かめる
+    for (const st of ['colony', 'discover', 'trade']) expect(stages.has(st as never)).toBe(true);
+    for (const st of stages) expect(['colony', 'contact', 'discover', 'drift', 'trade']).toContain(st);
   });
   it.each(SEEDS)('%s: 航路の出来事の題と計算値の段は監査で照合できる（数量・閾値・州・国。定型文と意味の対応の一覧に載る）', (seed) => {
     const h = hist(seed);
@@ -265,29 +267,30 @@ describe('代表例（スクリーンショット用、fix-report 12 周目 §7�
     const p = h.polities.findIndex((x, i) => x.name === pName && (h.oceanRoutes ?? []).some((r) => r.polity === i && r.year === year));
     return (h.oceanRoutes ?? []).find((r) => r.polity === p && r.year === year);
   };
-  it('isekai 2150 年: ヴァソルランドが独立の起源の大陸（バタバの州）を発見し、2200 年に交易。植民はない', () => {
+  // 次の作業17周目（版28、近海の時代絞りで歴史が変わった）で代表例を更新。旧: isekai 2150年ヴァソルランド→バタバ・2200年交易
+  it('isekai 2050 年: ルダシが独立の起源の大陸（ブミ・マリトの州）を発見し、2750 年に交易。植民はない', () => {
     const h = hist('isekai');
-    const r = route(h, 'ヴァソルランド', 2150)!;
+    const r = route(h, 'ルダシ', 2050)!;
     expect(r).toBeDefined();
-    expect(h.polities[snapshotAt(h, 2150).owner[r.to]]?.name).toBe('バタバ');
-    // 到着先は独立の農耕の起源のあるまとまり（版 25 では 3000 年まで手つかずだった大陸）
+    expect(h.polities[snapshotAt(h, 2050).owner[r.to]]?.name).toBe('ブミ・マリト');
+    // 到着先は独立の農耕の起源のあるまとまり
     expect(h.independentCradles!.some((c) => h.landGroup![c] === r.toGroup)).toBe(true);
-    expect(r.tradeYear).toBe(2200);
+    expect(r.tradeYear).toBe(2750);
     expect(r.colonies).toEqual([]);
   });
-  it('alpha 2050 年: ナハンが無人のまとまりを発見し、2150 年にナハンが植民', () => {
+  it('alpha 2050 年: ピョンナンナラが無人のまとまりを発見し、2150 年にピョンナンナラが植民（17周目で代表例を更新。旧: ナハン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'ナハン', 2050)!;
+    const r = route(h, 'ピョンナンナラ', 2050)!;
     expect(r).toBeDefined();
     expect(snapshotAt(h, 2050).owner[r.to]).toBe(-1);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2150, 'ナハン']);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2150, 'ピョンナンナラ']);
   });
-  it('alpha 2350 年: ブミ・シンジャトの往復の非対称な航路（往路が復路より 15 日以上長い）と 2450 年のリパン（港の持ち主が替わった後）の植民', () => {
+  it('alpha 2350 年: ブミ・パクガの往復の非対称な航路（往路が復路より 15 日以上長い）と 2450 年の植民（17周目で代表例を更新。旧: ブミ・シンジャト→リパン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'ブミ・シンジャト', 2350)!;
+    const r = route(h, 'ブミ・パクガ', 2350)!;
     expect(r).toBeDefined();
     expect(r.outDays - r.backDays).toBeGreaterThan(15);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2450, 'リパン']);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2450, 'ブミ・パクガ']);
   });
   it('海流タブ（isekai）: 26°S・0.7°W 付近は西岸境界流の暖流（南向き）、19°S・144.1°W 付近は東岸境界流の寒流（北向き）', () => {
     const w = world('isekai');

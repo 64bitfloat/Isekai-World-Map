@@ -77,6 +77,22 @@ export interface MouthRecord {
   how: 'province' | 'lake' | 'ice' | 'adjacent' | 'none';
 }
 
+/**
+ * 近海の海路の時代絞り（次の作業 17 周目、歴史エンジン版 28）: 州の隣接の海路（kind = 'sea'、外洋の航路でないもの）は、
+ * 海を渡るセル数 d ごとに使える年を分ける。d ≤ near は 0 年から（沿岸の小舟・見通しの効く渡り）、d ≤ mid は midYear 年から、
+ * それより遠い海路（最大 6 セル）は farYear 年から。閾値はすべて仮置き（docs/fix-report.md 次の作業 17 周目の仮置き一覧）。
+ * 州の区切り（links）そのものは変えない（地図・まとまり（linkComponents）は全部の海路で決める）。歴史の計算が使う隣接だけを絞る
+ */
+export const SEA_ERA = { near: 2, mid: 4, midYear: 500, farYear: 1000 } as const;
+/** 州の隣接の海路が渡る海のセル数（障壁 = 0.5 + 0.08 × セル数 から戻す）。海路でなければ 0 */
+export const seaLinkCells = (l: Pick<ProvinceLink, 'kind' | 'barrier' | 'ocean'>): number =>
+  l.kind === 'sea' && l.ocean === undefined ? Math.round((l.barrier - 0.5) / 0.08) : 0;
+/** 海のセル数 d の近海の海路を使える最初の年 */
+export const seaLinkYear = (d: number): number => (d <= SEA_ERA.near ? 0 : d <= SEA_ERA.mid ? SEA_ERA.midYear : SEA_ERA.farYear);
+/** その年に使える隣接か（陸路・外洋の航路は常に true。近海の海路は seaLinkYear 以降） */
+export const linkOpenAt = (l: Pick<ProvinceLink, 'kind' | 'barrier' | 'ocean'>, year: number): boolean =>
+  l.kind !== 'sea' || l.ocean !== undefined || year >= seaLinkYear(seaLinkCells(l));
+
 /** 戦略資源（国家が欠けると動機になる） */
 export const STRATEGIC: ResourceType[] = ['iron', 'tin', 'copper', 'salt', 'manaCrystal', 'gold'];
 
@@ -346,7 +362,8 @@ export function buildProvinces(world: World): ProvinceMap {
     provinces[s.b].links.push({ to: s.a, cost, barrier, kind });
   }
 
-  // ---- 海路: 沿岸の州どうしを、海を 6 セル（約 900km）以内で結ぶ（海氷は通れない）
+  // ---- 海路: 沿岸の州どうしを、海を 6 セル（約 900km）以内で結ぶ（海氷は通れない）。
+  // 歴史の計算（版 28 以降）は、セル数で使える年を絞る（SEA_ERA・linkOpenAt）。ここでは年によらず全部の海路を州の隣接に入れる
   const MAX_SEA = 6;
   const seaDist = new Int32Array(N);
   for (const p of provinces) {

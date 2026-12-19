@@ -9,7 +9,7 @@
  * - 不足量 = 需要 − 自給 − 輸入（≥ 0）。
  */
 import { potentialEvapotranspiration } from './hydrology';
-import type { Province } from './provinces';
+import type { Province, ProvinceLink } from './provinces';
 import { MinHeap } from './hydrology';
 import { getGrid } from './sphere';
 import type { World } from '../types/world';
@@ -72,12 +72,14 @@ export function saltCapacity(world: World, provinces: Province[]): Float64Array 
 /**
  * 塩の収支。routes = false なら交易路を使わない（自給だけ）。
  * cost は州の隣接の移動コスト（交易と同じ）。active が false の州（無人）は生産も需要もない。
+ * linksOf: 運ぶのに使う州の隣接（省略なら州の隣接すべて。歴史の計算（版 28 以降）は、その年に使える近海の海路だけに絞った隣接を渡す）
  */
 export function balanceSalt(
   provinces: Province[],
   capacity: Float64Array,
   pop: ArrayLike<number>,
   routes: boolean,
+  linksOf: (i: number) => readonly ProvinceLink[] = (i) => provinces[i].links,
 ): SaltBalance {
   const n = provinces.length;
   const prod = new Float64Array(n);
@@ -123,7 +125,7 @@ export function balanceSalt(
         if (done[c]) continue;
         done[c] = 1;
         if (dist[c] > SALT_MAX_DAYS) continue;
-        for (const l of provinces[c].links) {
+        for (const l of linksOf(c)) {
           const cost = l.kind === 'sea' ? l.cost * 0.5 : l.cost * (1 + 2 * l.barrier);
           const nd = dist[c] + cost;
           if (nd < dist[l.to]) {

@@ -3,9 +3,12 @@
 //     風は気候の卓越風（climate.windU/V）、海流は気候の表層海流（climate.currentU/V）をそのまま使う（表示専用の別計算はしない）。
 //     往路と復路は別に計算する（順流・追い風の向きで安く、逆流・向かい風で高い）。海氷（年平均気温 −2°C 以下の海。州の海路と同じ）は通れない
 //  2. 外洋航海の能力: 時代（年）・港（海に面し、河口があるか交易量が多い州）・沿岸の州の人口から決める。近海（州の海路 = 海 6 セル以内）は
-//     従来どおり年によらず通れる（州の区切りの海路。provinces.ts）。外洋の航路は、同じ出発の海岸セルと同じ到着の海岸セルの組で
-//     往路・復路とも航続日数以内のときだけ記録する（次の作業 13 周目、roundTripAt）
+//     版 28（次の作業 17 周目）から海のセル数で使える年を絞る（provinces.ts SEA_ERA。2 セル以内は 0 年から、3〜4 セルは 500 年から、5〜6 セルは 1000 年から）。
+//     外洋の航路は、同じ出発の海岸セルと同じ到着の海岸セルの組で往路・復路とも航続日数以内のときだけ記録する（次の作業 13 周目、roundTripAt）
 //  3. 陸路と近海の海路でつながる州のまとまり（連結成分）: これをまたぐ移動は、外洋の航路が記録されるまで起きない
+//  4. 漂着（次の作業 17 周目）: 往路は航続日数以内でも、どの海岸の組でも往復が成り立たない先は航路にせず、まとまりの組ごとに 1 度だけ記録する（oneWayAt）。
+//     交易・農耕の伝播・植民・人口・民族は動かさない
+//  5. 初接触の人口減少（次の作業 17 周目）: 長く隔絶していたまとまりの最初の外洋の航路の段（発見・交易・植民）で、人口に一度ずつ掛ける（CONTACT_SHOCK）
 // 係数はすべて仮置き（docs/fix-report.md 次の作業 12 周目の仮置き一覧）。
 import type { World } from '../types/world';
 import type { Province } from './provinces';
@@ -52,6 +55,26 @@ export const COLONY = {
   /** 植民先の州の条件: 収容力 × その年の農法の水準 ≥ 国家形成の人口の半分（STATE_POP × 0.5。自活できる農地） */
   foodShare: 0.5,
 } as const;
+
+/**
+ * 初接触の人口減少の係数（次の作業 17 周目、仮置き）。対象は、まとまり（陸路・近海の海路でつながる州の集まり）にとって最初の外洋の航路の段だけ。
+ * 減少率 = max × 隔絶の度合い × 強さの増分 × 側の倍率。
+ *  - 隔絶の度合い = smoothstep(isoFrom, isoFull, 隔絶年数)。隔絶年数 = 航路の発見の年 − まとまりで最初に農耕が始まった年（農耕がなければ 0 年）
+ *  - 強さ: 発見 0.4・交易の流れ 0.7・植民 1.0。同じまとまりが既に受けた強さは差し引く（増分 = 段の強さ − 受けた強さ。最大でも合計 1.0）
+ *  - 側の倍率: 接触の多い側（この航路より前の外洋の航路の数が多い側。同数なら人口の多い側、それも同じなら発見した側）は otherSide 倍
+ * 人口はまとまりの全州に一度だけ (1 − 減少率) を掛け、以後は今の人口の式（収容力 × 農法の水準へ寄せる）で戻る（成長率は変えない）。
+ * 病気の種類・症状・広がり方は計算しない（モデルにしたのは初接触の後の人口の一度の減少だけ）
+ */
+export const CONTACT_SHOCK = {
+  max: 0.3,
+  isoFrom: 500,
+  isoFull: 2000,
+  strength: { discover: 0.4, trade: 0.7, colony: 1.0 },
+  otherSide: 0.2,
+} as const;
+export type ContactStage = keyof typeof CONTACT_SHOCK.strength;
+/** 初接触の人口減少の隔絶の度合い 0..1 */
+export const contactIsolation = (years: number) => smoothstep(CONTACT_SHOCK.isoFrom, CONTACT_SHOCK.isoFull, years);
 
 /** 独立の農耕の起源（次の作業 12 周目）: 既存の起源と陸路・近海でつながらない連結成分のうち、この面積以上なら独立に農耕が始まる [km²] */
 export const INDEPENDENT_CRADLE_AREA = 2_000_000;
@@ -287,6 +310,36 @@ export function roundTripAt(pf: PortFields, cellsIn: readonly number[], range: n
     }
   }
   return { trip, outReach };
+}
+
+/** 一方通行の組（漂着。次の作業 17 周目）: 往路が range 日以内の組のうち往路の日数が最小の組。復路は同じ組の値（場の上限を超えれば null = 届かない） */
+export interface OneWay {
+  fromSea: number;
+  toSea: number;
+  out: { days: number; km: number };
+  back: { days: number; km: number } | null;
+}
+
+/**
+ * 漂着の組: 到着の州の海岸セル cells のどれかへ、往路だけなら range 日以内で着ける組のうち、往路の日数が最小の組
+ * （同点は出発の海岸セル・到着の海岸セルの番号の小さい方。roundTripAt と同じ走査の順）。往復の成否は見ない
+ * （呼ぶ側が roundTripAt で往復が成り立たないことを確かめてから使う）。往路で着ける組がなければ null
+ */
+export function oneWayAt(pf: PortFields, cellsIn: readonly number[], range: number): OneWay | null {
+  const cells = [...cellsIn].sort((a, b) => a - b);
+  const sources = pf.sources.map((s, k) => ({ s, k })).sort((a, b) => a.s - b.s);
+  let best: OneWay | null = null;
+  for (const { k } of sources) {
+    for (const c of cells) {
+      const sl = pf.idx.slot[c];
+      if (sl < 0) continue;
+      const o = pf.outDays[k][sl];
+      if (!(o <= range) || (best && o >= best.out.days)) continue;
+      const b = pf.backDays[k][sl];
+      best = { fromSea: pf.sources[k], toSea: c, out: { days: o, km: pf.outKm[k][sl] }, back: Number.isFinite(b) ? { days: b, km: pf.backKm[k][sl] } : null };
+    }
+  }
+  return best;
 }
 
 // ---- 帆走経路の復元（次の作業 14 周目。表示専用: 歴史の判定・保存・書き出しには使わない）

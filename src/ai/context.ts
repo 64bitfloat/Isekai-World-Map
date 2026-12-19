@@ -158,6 +158,11 @@ export interface Evidence {
    * 物語の「計算済みの歴史」の欄は、AI の文ではなくこの記録から組み立てる
    */
   event?: EventRecord;
+  /**
+   * 初接触の人口減少の出来事（年代記の外洋の contact の段。次の作業 17 周目）か、その計算値の根拠。
+   * AI の物語で「病気」「流行」の語を許すのは、これが true の根拠を引いた文だけ（ai/common.ts checkNarrative・CONTACT_DISEASE_TERMS）
+   */
+  contactShock?: true;
 }
 /**
  * 年代記の出来事の構造化した記録（AI の文を含まない）。ループ 8 の P1-2 から、計算値の段は照合したものだけを computed に入れ、
@@ -250,7 +255,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
   // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
   // 数量は、指定がなければ照合時に値の文字列から単位つきで取り出す（役割は値。番号・年は区別する）
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord } = {}) =>
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord; contactShock?: true } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
@@ -258,7 +263,11 @@ export function buildPointContext(world: World, history: History | null, gx: num
       ...(opts.ref ? { ref: opts.ref } : {}),
       ...(opts.quantities ? { quantities: opts.quantities } : {}),
       ...(opts.event ? { event: opts.event } : {}),
+      ...(opts.contactShock ? { contactShock: true as const } : {}),
     });
+  /** 初接触の人口減少の出来事（版 28 の外洋の contact の段）の根拠に付ける印（次の作業 17 周目） */
+  const contactFlag = (x: { kind: string; voyage?: { stage: string } }): { contactShock?: true } =>
+    x.kind === 'voyage' && x.voyage?.stage === 'contact' ? { contactShock: true } : {};
   /** 出来事の構造化した記録（計算値の段は fact・対象・時点に照合したものだけ。ループ 8 の P1-2） */
   const records = new Map<number, EventRecord>();
   const recordOf = (k: number): EventRecord => {
@@ -408,11 +417,12 @@ export function buildPointContext(world: World, history: History | null, gx: num
       for (const x of events) {
         const k = history.events.indexOf(x);
         const subj = x.subject ?? 'earth';
-        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k) });
+        const cs = contactFlag(x);
+        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k), ...cs });
         (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
           const id = f.id ?? `ev:${k}/f${j}`;
           const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
-          add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj, quantities: factQuantities(f) });
+          add('因果', `この州の出来事の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope: { ...P_, year: x.year }, subject: f.subject ?? subj, quantities: factQuantities(f), ...cs });
         });
       }
       // この国の年代記（物語として語るための根拠）: 今この地点を支配する国が関わった出来事（この州の出来事を除く）。
@@ -423,13 +433,14 @@ export function buildPointContext(world: World, history: History | null, gx: num
         for (const x of chron) {
           const k = history.events.indexOf(x);
           const subj = x.subject ?? 'earth';
+          const cs = contactFlag(x);
           const scope: EvidenceScope = { level: 'polity', target: owner0, year: x.year, relation: 'currentEntityHistory' };
-          add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')], event: recordOf(k) });
+          add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')], event: recordOf(k), ...cs });
           add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
           (x.facts ?? []).slice(0, CHRONICLE_FACTS).forEach((f, j) => {
             const id = f.id ?? `ev:${k}/f${j}`;
             const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
-            add('因果', `この国の年代記の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope, subject: f.subject ?? subj, quantities: factQuantities(f) });
+            add('因果', `この国の年代記の計算値: ${x.year}年 ${x.title} / ${f.label}（${id}）`, `${v}${f.test ? `（条件 ${f.test}${f.met === true ? ' を満たす' : f.met === false ? ' を満たさない' : ''}）` : ''}`, { nature: 'computed', ref: id, scope, subject: f.subject ?? subj, quantities: factQuantities(f), ...cs });
           });
         }
       }

@@ -45,7 +45,7 @@ describe('C14 遷都の記録（relocate）', () => {
   it('歴史エンジン版 19・乱数版 3（記録の追加だけ。乱数の引き方は変えない）', () => {
     // 次の作業 6 周目で 20（地形モデル 3 の生成の調整）。今の版の固定は terrainP6.test.ts に移した
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(19);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 
   it('首都を失って崩壊も滅亡もしなかった回数だけ遷都の記録があり、題・段・分岐の結果がすべて照合される', () => {
@@ -174,7 +174,8 @@ describe('C01/C26・C03 の表示説明', () => {
   // 次の作業 8 周目: 首都の適合度で歴史が変わり、charlie に該当の国がなくなったので bravo に替えた（該当は bravo・iota・gamma に各 1 件）
   // 次の作業 9 周目: 独立の首都の選び方（版 23）で歴史が変わり、bravo に該当の国がなくなったので gamma に替えた（gamma・golf・hotel に各 1 件。条件・検査は同じ）
   // 次の作業 11 周目: 乾燥地の水の上限（版 25）で歴史が変わり、gamma に該当の国がなくなったので delta に替えた（版 25 の該当は delta・iota に各 1 件。条件・検査は同じ）
-  it.each(['delta', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 17 周目: 近海の時代絞り（版 28）で歴史が変わり、delta に該当の国がなくなったので bravo に替えた（該当は bravo 2 件・iota 1 件。条件・検査は同じ）
+  it.each(['bravo', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {

@@ -20,6 +20,7 @@
 //   人の移動として記録にあるのは外洋の航路の「発見」（船団の到達）と「植民」（植民者が農耕を持ち込む: history.ts の植民の連鎖のモデルの仮定）だけなので、
 //   その 2 つだけを描く（港の州 → 到着・植民先の州。線は弧で、実際の帆走の経路は国家表示で国を選ぶと帆走経路として描く）。
 import { HISTORY_STEP, type History, type Snapshot } from '../engine/history';
+import { linkOpenAt, type ProvinceLink } from '../engine/provinces';
 
 /** 表示の係数（仮置き。docs/fix-report.md 16 周目の窓・間引きの項） */
 export const MOVE_ARROWS = {
@@ -139,6 +140,7 @@ export function stepMoves(h: History, k: number): StepMoves {
   const colonies = new Map<number, { from: number; route: number }>();
   for (const r of h.oceanRoutes ?? []) for (const c of r.colonies) if (c.year === year) colonies.set(c.province, { from: r.from, route: r.id });
   const cradles = new Set(h.events.filter((e) => e.kind === 'agriculture').map((e) => e.province));
+  const open = (l: ProvinceLink) => (h.engineVersion ?? 0) < 28 || linkOpenAt(l, year);
   let ocean: Map<number, Set<number>> | null = null;
   const agri = h.agricultureYear;
   for (let i = 0; i < n; i++) {
@@ -157,7 +159,7 @@ export function stepMoves(h: History, k: number): StepMoves {
       if (i === sp.province) {
         const origin = h.cultures[sp.parent]?.origin;
         if (origin !== undefined && origin >= 0) { out.arrows.push({ ...base, kind: 'split', from: origin }); continue; }
-      } else if (P[sp.province]?.links.some((l) => l.to === i)) { out.splitMembers++; continue; }
+      } else if (P[sp.province]?.links.some((l) => l.to === i && open(l))) { out.splitMembers++; continue; }
     }
     // 3. 語族の祖: この州で生まれた祖の民族（矢印なし。印は上で数えた）
     const cu = h.cultures[c1];
@@ -165,7 +167,8 @@ export function stepMoves(h: History, k: number): StepMoves {
     // 4. 農耕の伝播: この記録の年に農耕が始まった州（起源を除く）。隣の州のうち、それまでに農耕が始まっていて同じ民族の州
     if (agri[i] === year && !cradles.has(i)) {
       ocean ??= oceanNeighbors(h, year);
-      const nb = [...P[i].links.map((l) => l.to), ...(ocean.get(i) ?? [])];
+      // 版 28 以降（近海の海路の時代絞り）: その年に使えた近海の海路だけを伝播の元の候補にする（history.ts と同じ linkOpenAt）
+      const nb = [...P[i].links.filter((l) => open(l)).map((l) => l.to), ...(ocean.get(i) ?? [])];
       let best = -1, cands = 0;
       for (const j of new Set(nb)) {
         const a = agri[j];

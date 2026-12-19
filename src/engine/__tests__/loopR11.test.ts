@@ -352,6 +352,6 @@ describe('R11 画面の保証文と版', () => {
 
   it('版: 年代記の記録（差し込み値・同定の計算値・移転の記録・段の文）を変えたので歴史エンジンの版は 15、乱数の版は 3 のまま', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(15); // ループ 12 で 16（loopR12.test.ts で確かめる）
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });

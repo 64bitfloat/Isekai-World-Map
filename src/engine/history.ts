@@ -9,7 +9,7 @@
 import type { World } from '../types/world';
 import { balanceSalt, saltCapacity, type SaltBalance } from './salt';
 import { Koppen } from '../types/world';
-import { buildProvinces, STRATEGIC, type Province, type ProvinceLink, type ProvinceMap } from './provinces';
+import { SEA_ERA, buildProvinces, linkOpenAt, STRATEGIC, type Province, type ProvinceLink, type ProvinceMap } from './provinces';
 import { RESOURCE_INFO, type ResourceType } from './resources';
 import { MinHeap } from './hydrology';
 import { Rng } from './random';
@@ -19,7 +19,7 @@ import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
-import { COLONY, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, linkComponents, navigation, portFields, roundTripAt, type PortFields, type RoundTrip } from './voyage';
+import { COLONY, CONTACT_SHOCK, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, contactIsolation, linkComponents, navigation, oneWayAt, portFields, roundTripAt, type ContactStage, type OneWay, type PortFields, type RoundTrip } from './voyage';
 
 /**
  * 年代記の連鎖の 1 段。生成する箇所で主張の型（性質・対象の由来）を決める（文章を検索して型を決めない）。
@@ -425,9 +425,11 @@ export interface HistEvent {
   relocation?: 'lost' | 'chosen';
   /**
    * 外洋の航路（次の作業 12 周目、版 26 以降）: 航路の段階（discover = 発見・航路の記録 / trade = 航路に交易の流れ / colony = 植民）、
-   * 航路の番号（History.oceanRoutes）、出発の港の州（from）と到着・植民の州（to）
+   * 航路の番号（History.oceanRoutes）、出発の港の州（from）と到着・植民の州（to）。
+   * 版 28（次の作業 17 周目）から: contact = 初接触の人口減少（route は最初の接触の航路、to は人口が減ったまとまりの代表の州。OceanRoute.contacts と同じ記録）、
+   * drift = 漂着（航路ではないので route = -1。drift は History.drifts の番号、from は港の州、to は流れ着いた州）
    */
-  voyage?: { stage: 'discover' | 'trade' | 'colony'; route: number; from: number; to: number };
+  voyage?: { stage: VoyageStage; route: number; from: number; to: number; drift?: number };
   year: number;
   kind: EventKind;
   title: string;
@@ -474,6 +476,8 @@ export interface HistEvent {
    */
   moves?: ProvinceMove[];
 }
+/** 外洋の出来事の段階（版 28 で contact・drift を追加） */
+export type VoyageStage = 'discover' | 'trade' | 'colony' | 'contact' | 'drift';
 /** 州の移転の 1 件（HistEvent.moves） */
 export interface ProvinceMove { p: number; from: number; to: number; seq: number }
 
@@ -751,6 +755,11 @@ export interface History {
   landGroup?: Int32Array;
   /** 独立の農耕の起源（版 26 以降）: 既存の起源と陸路・近海でつながらないまとまりで、独立に農耕が始まった州 */
   independentCradles?: number[];
+  /**
+   * 漂着（版 28 以降。次の作業 17 周目）: 往路は航続日数以内でも、どの海岸の組でも往復が成り立たなかった先。まとまりの組ごとに 1 度だけ。
+   * 航路（oceanRoutes）ではなく、交易・農耕の伝播・植民・人口・民族を動かさない。古い歴史にはない
+   */
+  drifts?: DriftRecord[];
   /** 計測: 開戦・独立などの関門をいくつ通ったか（結果には影響しない） */
   diag: HistoryDiag;
 }
@@ -787,6 +796,49 @@ export interface OceanRoute {
   tradeYear: number | null;
   /** 植民（年・州・植民した国。版 27 以降は往復の組の海岸セルと、その組の往路・復路の日数も） */
   colonies: { year: number; province: number; polity: number; fromSea?: number; toSea?: number; outDays?: number; backDays?: number }[];
+  /**
+   * 初接触の人口減少（版 28 以降。次の作業 17 周目）: この航路がまとまりにとって最初の外洋の航路だったとき、段ごと（発見・交易・植民）に一度ずつ。
+   * 値は voyage.ts CONTACT_SHOCK の式の計算値（年代記の contact の出来事と同じ）。古い記録にはない
+   */
+  contacts?: ContactRecord[];
+}
+
+/** 初接触の人口減少の記録（OceanRoute.contacts） */
+export interface ContactRecord {
+  year: number;
+  stage: 'discover' | 'trade' | 'colony';
+  /** 人口が減ったまとまり（連結成分）と、出来事の代表の州（到着の側は航路の到着・植民の州、出発の側は港の州） */
+  group: number;
+  province: number;
+  side: 'to' | 'from';
+  /** 隔絶年数（航路の発見の年 − まとまりで最初に農耕が始まった年。農耕がなければ 0 年から）と隔絶の度合い */
+  isolationYears: number;
+  isolation: number;
+  /** 段の強さ・既に受けた強さ・増分・側の倍率・減少率 */
+  strength: number;
+  received: number;
+  increment: number;
+  sideMult: number;
+  rate: number;
+  /** まとまりの人口（減少の前・後） */
+  before: number;
+  after: number;
+}
+
+/** 漂着の記録（History.drifts）。日数は帆走の航路の計算（往路と復路は同じ海岸の組。復路が場の上限 NAV.rangeDays でも届かなければ null） */
+export interface DriftRecord {
+  id: number;
+  year: number;
+  polity: number;
+  from: number;
+  to: number;
+  fromGroup: number;
+  toGroup: number;
+  fromSea: number;
+  toSea: number;
+  outDays: number;
+  backDays: number | null;
+  range: number;
 }
 
 /** 興亡の詰まりどころを測るための関門の通過数 */
@@ -811,8 +863,9 @@ export interface HistoryDiag {
   capitalLost: number;
   collapse: number;
   /**
-   * 外洋: 往路は航続日数以内だが復路が成り立たない（一方通行の漂着。航路として記録しない）先を見つけた回数（版 26 以降）。
-   * 版 27 以降は「往路が航続日数以内の組はあるが、同じ組で復路も航続日数以内の組がない」先（往路と復路が別の海岸の組でしか成り立たない先を含む）
+   * 外洋: 往路は航続日数以内だが復路が成り立たない（一方通行。航路として記録しない）先を見つけた回数（版 26 以降。国 × 州 × 判定の延べ数）。
+   * 版 27 以降は「往路が航続日数以内の組はあるが、同じ組で復路も航続日数以内の組がない」先（往路と復路が別の海岸の組でしか成り立たない先を含む）。
+   * 版 28 以降は、このうちまとまりの組ごとに 1 度だけを漂着として記録する（History.drifts）。この数は延べ数のまま
    */
   oceanOneWay?: number;
   /** 勢いのある国への小国の服属 */
@@ -1006,10 +1059,20 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   到着の州の海岸セル c の同じ組で往路 s → c・復路 c → s がともに航続日数以内のときだけ成立とした（voyage.ts roundTripAt。組の海岸セルを
  *   OceanRoute.fromSea / toSea と植民の記録に残す）。oceanField は航続日数の上限を超える値を場に書かないようにした（上限以内の値は同じ）。
  *   判定の規則が変わるので、測った世界で歴史が変わらなくても版を上げる（版 26 の保存は saveMismatch で版の違いを示す）。乱数は新たに引かない（乱数の版は 3 のまま）
+ * 28（次の作業 17 周目）: (1) 近海の海路の時代絞り: 州の隣接の海路を、海のセル数で使える年を分けた（provinces.ts SEA_ERA・linkOpenAt。2 セル以内は 0 年から、
+ *   3〜4 セルは 500 年から、5〜6 セルは 1000 年から）。農耕の伝播・交易網・塩の輸送・統治の距離・戦争の攻め先・講和の割譲・同盟と服属の隣国・宗教の伝播・
+ *   政体の近隣の制度・民族の分化の広がり・独立の合流で同じ隣接（nearLinks）を使う。国家形成の抑止（障壁 < 0.6 = 海 1 セル）と魔石の「州か隣の州」は州の隣接のまま
+ *   （海 1 セルは常に使えるので国家形成は同じ。魔石は地理の条件として表示・首都の適合度と同じ定義を保つ）。
+ *   (2) 漂着: 一方通行の先を、まとまりの組ごとに 1 度だけ History.drifts と出来事（voyage の drift）に記録（航路・交易・人口・民族は動かさない）。
+ *   (3) 初接触の人口減少: まとまりにとって最初の外洋の航路の段（発見・交易・植民）で、隔絶年数・段の強さ・側の倍率から決まる減少率を人口に一度ずつ掛ける
+ *   （voyage.ts CONTACT_SHOCK。OceanRoute.contacts と出来事（voyage の contact）に記録）。
+ * 乱数版 4（同じ周）: 近海の海路の時代絞りで、農耕の伝播（州ごと 1 回、伝わる元がある州だけ引く）と宗教の伝播（隣接ごとに 1 回引く）の
+ *   乱数を引く候補の集合が年で変わる（同じ状態でも、500 年・1000 年より前は使えない海路の分だけ引く回数が減る）。年ごとの fork と判定の順は版 3 と同じ。
+ *   漂着・初接触の人口減少は乱数を引かない
  */
-export const HISTORY_ENGINE_VERSION = 27;
-/** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
-export const HISTORY_RNG_VERSION = 3;
+export const HISTORY_ENGINE_VERSION = 28;
+/** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
+export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
 const TRADE_CITIES = 90;
 const TRADE_MAX_DAYS = 400;
@@ -1446,7 +1509,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const demonArcane = demonMagicI >= ARCANE_DEMON_MIN;
     const nb = new Map<PolityKind, number>();
     const seen = new Set<number>();
-    for (const l of p.links) {
+    // 近隣の制度: その年に使える隣接の国（版 28。近海の海路の時代絞り）
+    for (const l of nearLinks[i]) {
       const o = owner[l.to];
       if (o < 0 || o === parent || seen.has(o) || polities[o].fell !== null) continue;
       seen.add(o);
@@ -1643,13 +1707,29 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // ---- 外洋の航路（次の作業 12 周目、版 26）: 記録した航路は州の隣接（陸・近海）とは別に持ち、
   // 農耕の伝播・交易網・統治の距離（植民した州だけ）に使う。戦争の攻め先・服属の判定・政体の近隣の制度には使わない
   const oceanRoutes: OceanRoute[] = [];
+  /** 漂着の記録（版 28。History.drifts） */
+  const drifts: DriftRecord[] = [];
   const oceanLinks: ProvinceLink[][] = Array.from({ length: n }, () => []);
-  const allLinks: ProvinceLink[][] = P.map((p) => p.links);
+  // ---- 近海の海路の時代絞り（次の作業 17 周目、版 28）: その年に使える州の隣接（陸路 + 使える年に達した近海の海路）。
+  // 年の初めに refreshSeaEra が SEA_ERA の区切り（0 年・500 年・1000 年）で作り直す。歴史の計算で州の隣接を辿る所はこれを使う
+  // （国家形成の抑止と魔石の「州か隣の州」だけ州の隣接のまま。HISTORY_ENGINE_VERSION の版 28 の注記）
+  const nearLinks: ProvinceLink[][] = P.map((p) => p.links.filter((l) => linkOpenAt(l, 0)));
+  const allLinks: ProvinceLink[][] = nearLinks.map((ls) => ls);
   const linksOf = (i: number): readonly ProvinceLink[] => allLinks[i];
+  let seaEraStage = 0;
+  const refreshSeaEra = (year: number) => {
+    const st = year >= SEA_ERA.farYear ? 2 : year >= SEA_ERA.midYear ? 1 : 0;
+    if (st === seaEraStage) return;
+    seaEraStage = st;
+    for (let i = 0; i < n; i++) {
+      nearLinks[i] = P[i].links.filter((l) => linkOpenAt(l, year));
+      allLinks[i] = oceanLinks[i].length ? [...nearLinks[i], ...oceanLinks[i]] : nearLinks[i];
+    }
+  };
   const addOceanLink = (a: number, b: number, cost: number, route: number) => {
     if (oceanLinks[a].some((l) => l.to === b)) return;
     oceanLinks[a].push({ to: b, cost, barrier: OCEAN_BARRIER, kind: 'sea', ocean: route });
-    allLinks[a] = [...P[a].links, ...oceanLinks[a]];
+    allLinks[a] = [...nearLinks[a], ...oceanLinks[a]];
   };
 
   // ---- 統治距離（首都からの移動日数, 自国領と隣接州のみ）
@@ -1867,7 +1947,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -1957,7 +2037,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       .slice(0, 500);
     // 塩の収支（その時の人口で、交易路を通って余剰のある州から足りない州へ）
     const settled = Float64Array.from(pop, (v, i) => (farming(i) || P[i].nomadic ? v : 0));
-    salt = balanceSalt(P, saltCap, settled, saltTrade);
+    // 版 28: 塩もその年に使える近海の海路だけを通る（外洋の航路は今までどおり使わない）
+    salt = balanceSalt(P, saltCap, settled, saltTrade, (i) => nearLinks[i]);
     trade.push({ year, traffic: traffic.slice(), edges, salt });
   };
   // ---- 外洋の航路の探索・交易・植民（次の作業 12 周目、版 26）: NAV.every 年ごと（交易網の更新の後）。乱数は使わない
@@ -2003,6 +2084,90 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return { states: ids.size, people, provs };
   };
+  // ---- 漂着（次の作業 17 周目、版 28）: まとまりの組ごとに 1 度だけ。航路・交易・植民・人口・民族は動かさない（記録の一覧 drifts は oceanRoutes の隣で宣言）
+  const drifted = new Set<string>();
+  // ---- 初接触の人口減少（次の作業 17 周目、版 28）: まとまり → 最初の外洋の航路の番号 / 既に受けた接触の強さ
+  const firstRoute = new Map<number, number>();
+  const shockGot = new Map<number, number>();
+  const groupPeople = (grp: number) => { let s = 0; for (let i = 0; i < n; i++) if (landGroup[i] === grp) s += pop[i]; return s; };
+  /** まとまりで最初に農耕が始まった年（year 以前。なければ 0 年 = 歴史の始まりから隔絶していたとする） */
+  const groupAgriStart = (grp: number, year: number) => {
+    let y = Infinity;
+    for (let i = 0; i < n; i++) if (landGroup[i] === grp && !Number.isNaN(agri[i]) && agri[i] <= year && agri[i] < y) y = agri[i];
+    return Number.isFinite(y) ? y : 0;
+  };
+  const STAGE_LABEL: Record<ContactStage, string> = { discover: '発見', trade: '交易の流れ', colony: '植民' };
+  /**
+   * 初接触の人口減少: 航路 r の段 stage で、r がまとまりにとって最初の外洋の航路なら、到着の側（代表の州 toRep）・出発の側（港の州）の順に判定する。
+   * 側の比べ方（前の航路の数・人口）は、どちらの側の人口も減らす前の値で決める。乱数は引かない
+   */
+  const contactShock = (year: number, r: OceanRoute, stage: ContactStage, toRep: number, actor: number) => {
+    const S = CONTACT_SHOCK.strength[stage];
+    const routesBefore = (g: number) => oceanRoutes.filter((x) => x.id < r.id && (x.fromGroup === g || x.toGroup === g)).length;
+    const cntTo = routesBefore(r.toGroup), cntFrom = routesBefore(r.fromGroup);
+    const popTo = groupPeople(r.toGroup), popFrom = groupPeople(r.fromGroup);
+    const sides = [
+      { side: 'to' as const, grp: r.toGroup, rep: toRep, mine: cntTo, theirs: cntFrom, pm: popTo, po: popFrom },
+      { side: 'from' as const, grp: r.fromGroup, rep: r.from, mine: cntFrom, theirs: cntTo, pm: popFrom, po: popTo },
+    ];
+    for (const s of sides) {
+      if (firstRoute.get(s.grp) !== r.id) continue;
+      const got = shockGot.get(s.grp) ?? 0;
+      const inc = S - got;
+      if (!(inc > 1e-9)) continue;
+      const start = groupAgriStart(s.grp, r.year);
+      const isoYears = Math.max(0, r.year - start);
+      const iso = contactIsolation(isoYears);
+      const more = s.mine > s.theirs || (s.mine === s.theirs && (s.pm > s.po || (s.pm === s.po && s.side === 'from')));
+      const mult = more ? CONTACT_SHOCK.otherSide : 1;
+      const rate = CONTACT_SHOCK.max * iso * inc * mult;
+      if (!(rate > 0)) continue;
+      let before = 0, after = 0, provs = 0;
+      for (let i = 0; i < n; i++) {
+        if (landGroup[i] !== s.grp) continue;
+        provs++;
+        before += pop[i];
+        pop[i] *= 1 - rate;
+        after += pop[i];
+      }
+      shockGot.set(s.grp, S);
+      (r.contacts ??= []).push({ year, stage, group: s.grp, province: s.rep, side: s.side, isolationYears: isoYears, isolation: iso, strength: S, received: got, increment: inc, sideMult: mult, rate, before, after });
+      const T = provinceRef(s.rep);
+      const on = (f: Fact, extra: Partial<Pick<Fact, 'formula' | 'threshold'>> = {}) => withMeta(f, { target: T, ...extra });
+      const fFirst = on(fact('このまとまりにとって最初の外洋の航路', 1, '= 1', true));
+      const fProvs = on(fact('まとまりの州数', provs, undefined, undefined, '州'));
+      const fStart = on(fact('まとまりで最初に農耕が始まった年（なければ 0 年）', start, undefined, undefined, '年'));
+      const fIsoY = on(fact('隔絶年数（航路の発見の年 − まとまりで最初に農耕が始まった年）', isoYears, undefined, undefined, '年'));
+      const fIso = on(fact('隔絶の度合い', iso), { formula: `smoothstep(${CONTACT_SHOCK.isoFrom}, ${CONTACT_SHOCK.isoFull}, 隔絶年数)` });
+      const fStr = on(fact(`接触の強さ（${STAGE_LABEL[stage]}の段）`, S));
+      const fGot = on(fact('このまとまりが既に受けた接触の強さ', got));
+      const fInc = on(fact('接触の強さの増分', inc, '> 0', true), { threshold: 0 });
+      const fMine = on(fact('この航路より前の外洋の航路の数（このまとまり）', s.mine, undefined, undefined, '本'));
+      const fTheirs = on(fact('この航路より前の外洋の航路の数（相手のまとまり）', s.theirs, undefined, undefined, '本'));
+      const fPm = on(fact('このまとまりの人口（減少の判定の前）', s.pm, undefined, undefined, '人'));
+      const fPo = on(fact('相手のまとまりの人口（減少の判定の前）', s.po, undefined, undefined, '人'));
+      const fMore = on(fact('このまとまりが接触の多い側', more ? 1 : 0, more ? '= 1' : '= 0', true));
+      const fMult = on(fact('側の倍率', mult));
+      const fRate = on(fact('人口の減少率', rate, '> 0', true), { threshold: 0, formula: `${CONTACT_SHOCK.max} × 隔絶の度合い × 接触の強さの増分 × 側の倍率` });
+      const fBefore = on(fact('まとまりの人口（減少の前）', before, undefined, undefined, '人'));
+      const fAfter = on(fact('まとまりの人口（減少の後）', after, undefined, undefined, '人'));
+      const owners = [...new Set([actor, owner[s.rep]].filter((o) => o >= 0))];
+      record({
+        year, kind: 'voyage', voyage: { stage: 'contact', route: r.id, from: r.from, to: s.rep },
+        title: `${regionName(s.rep)}を含むまとまりの人口が外洋の初接触の後に減る`, polities: owners, province: s.rep,
+        chain: [
+          cE(qt`${regionName(s.rep)}を含むまとまり（${q(fProvs, 'int')} 州）にとって最初の外洋の航路`, fFirst),
+          cE(qt`→ 隔絶年数 ${q(fIsoY, 'int')} 年（まとまりで最初に農耕が始まった ${q(fStart, 'int')} 年から航路の発見まで）、隔絶の度合い ${q(fIso, 'fixed', 2)}`),
+          cE(qt`→ 接触の強さ ${q(fStr, 'fixed', 1)}（既に受けた強さ ${q(fGot, 'fixed', 1)} を差し引いた増分 ${q(fInc, 'fixed', 1)}）`),
+          cE(qt`→ この航路より前の外洋の航路はこのまとまり ${q(fMine, 'int')} 本・相手のまとまり ${q(fTheirs, 'int')} 本、人口はこのまとまり ${q(fPm, 'pop')}・相手 ${q(fPo, 'pop')}（側の倍率 ${q(fMult, 'fixed', 1)}）`, fMore),
+          cE(qt`→ 人口の減少率 ${q(fRate, 'pct', 1)}: まとまりの人口 ${q(fBefore, 'pop')} → ${q(fAfter, 'pop')}`),
+          mE(`→ モデルの規則: まとまりにとって最初の外洋の航路の段（発見 ${CONTACT_SHOCK.strength.discover}・交易の流れ ${CONTACT_SHOCK.strength.trade}・植民 ${CONTACT_SHOCK.strength.colony}）ごとに一度だけ、減少率 = ${CONTACT_SHOCK.max} × 隔絶の度合い（隔絶年数 ${CONTACT_SHOCK.isoFrom}〜${CONTACT_SHOCK.isoFull} 年で 0 → 1）× 接触の強さの増分（段の強さ − 既に受けた強さ）× 側の倍率（接触の多い側は ${CONTACT_SHOCK.otherSide}。前の外洋の航路の数、同じなら人口の多い側）を、まとまりの全州の人口に掛ける。以後は人口の式（収容力 × 農法の水準へ寄せる）で戻る（係数は仮置き）`),
+          mE('→ モデルの仮定: 長く隔絶していた人々が初めて接触した後の人口の一度の減少（地球では大航海時代の新大陸で、持ち込まれた病気の流行で人口が大きく減ったことに当たる）。病気の種類・症状・広がり方は計算していない'),
+        ],
+        facts: [fFirst, fProvs, fStart, fIsoY, fIso, fStr, fGot, fInc, fMine, fTheirs, fPm, fPo, fMore, fMult, fRate, fBefore, fAfter],
+      });
+    }
+  };
   const voyageStep = (year: number) => {
     // 1. 交易: 記録した航路に交易網の流れが初めて出た
     for (const r of oceanRoutes) {
@@ -2020,10 +2185,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         chain: [
           cE(qt`${regionName(r.from)}と${regionName(r.to)}を結ぶ外洋の航路の交易量 ${q(fFlow, 'fixed', 3)}（交易網の区間の交易量。世界最大の区間との比）`, fTrFrom),
           cE(qt`→ 港の州の交易の通行量 ${q(fTrFrom, 'fixed', 2)}、到着の州は ${q(fTrTo, 'fixed', 2)}`),
-          mE(`→ モデルの規則: 交易網（重力モデル）は ${NAV.every} 年ごとに大都市どうしの最短経路を引き直し、外洋の航路は帆走の日数を海運の費用として使う（運ぶ物の種類・病気の伝播は計算していない）`),
+          mE(`→ モデルの規則: 交易網（重力モデル）は ${NAV.every} 年ごとに大都市どうしの最短経路を引き直し、外洋の航路は帆走の日数を海運の費用として使う（運ぶ物の種類は計算していない。病気は、まとまりにとって最初の外洋の航路の段ごとの人口の一度の減少としてだけ計算し、病気の種類・広がり方は計算していない）`),
         ],
         facts: [fFlow, fTrFrom, fTrTo],
       });
+      contactShock(year, r, 'trade', r.to, owner[r.from]);
     }
     // 2. 発見: 外洋航海の能力のある国が、港から往復とも航続日数以内で着ける、つながっていないまとまりの州
     for (const pol of polities) {
@@ -2034,12 +2200,66 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (!nav.capable || home < 0) continue;
       const f = fieldsOf(home);
       let best = -1, bestTrip: RoundTrip | null = null;
+      /** 漂着の候補（版 28）: まとまり → 往路の日数が最小の一方通行の州と組 / 往復が成り立つ州のあるまとまり */
+      const driftCand = new Map<number, { t: number; ow: OneWay }>();
+      const roundGroups = new Set<number>();
       for (let t = 0; t < n; t++) {
         if (!P[t].coastal || landGroup[t] === landGroup[home] || P[t].capacity <= 0 || contacted.has(pairKey(landGroup[home], landGroup[t]))) continue;
         // 往路・復路は同じ組（港の海岸セル s → 到着の海岸セル c → s）でだけ照合する（版 27）
         const { trip, outReach } = roundTripAt(f, coastSea[t], nav.range);
-        if (!trip) { if (outReach) diag.oceanOneWay = (diag.oceanOneWay ?? 0) + 1; continue; }
+        if (!trip) {
+          if (outReach) {
+            diag.oceanOneWay = (diag.oceanOneWay ?? 0) + 1;
+            if (!drifted.has(pairKey(landGroup[home], landGroup[t]))) {
+              const ow = oneWayAt(f, coastSea[t], nav.range);
+              const cur = driftCand.get(landGroup[t]);
+              if (ow && (!cur || ow.out.days < cur.ow.out.days)) driftCand.set(landGroup[t], { t, ow });
+            }
+          }
+          continue;
+        }
+        roundGroups.add(landGroup[t]);
         if (!bestTrip || trip.out.days + trip.back.days < bestTrip.out.days + bestTrip.back.days) { best = t; bestTrip = trip; }
+      }
+      // 漂着（版 28）: 港から往復の成り立つ州が 1 つもないまとまりのうち、往路だけなら着ける州（往路の日数が最小の州）を、まとまりの組ごとに 1 度だけ記録する。
+      // 航路（oceanLinks・oceanRoutes）・接触の記録（contacted）・交易・植民・人口・民族は動かさない（流れ着いた人の数や行方は計算していない）
+      for (const [grp, { t, ow }] of [...driftCand].sort((x, y) => x[0] - y[0])) {
+        if (roundGroups.has(grp)) continue;
+        const key = pairKey(landGroup[home], grp);
+        drifted.add(key);
+        const did = drifts.length;
+        drifts.push({ id: did, year, polity: id, from: home, to: t, fromGroup: landGroup[home], toGroup: grp, fromSea: ow.fromSea, toSea: ow.toSea, outDays: ow.out.days, backDays: ow.back ? ow.back.days : null, range: nav.range });
+        const pn = polities[id].name;
+        // 題の州の呼び名を先に作る（呼び名の積み残しを次の出来事の段に持ち越さない。最初の段の同じ州の呼び名と一緒に結ばれる）
+        const titleD = `${pn}の船が${regionName(t)}に流れ着く（帰りの航路は成り立たない）`;
+        const fPortD = withMeta(fact('港（海に面し、河口があるか交易量が港の基準を超える州で、人口が最大）', 1, '= 1', true), { target: provinceRef(home) });
+        const fRangeD = withMeta(fact('外洋の航続日数', nav.range, undefined, undefined, '日'), { target: polityRef(id), formula: `${NAV.rangeDays} × 時代の進み × min(1, 沿岸の州の人口 / ${NAV.coastalPopFull})` });
+        const fOutD = withMeta(fact('往路の日数（帆走。海流と卓越風を含む）', ow.out.days, `≤ ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+        const fRoundD = withMeta(fact('往路・復路とも航続日数以内の海岸の組（港 → 流れ着いた州のまとまり）', 0, '= 0', true), { target: provinceRef(t) });
+        const fSameD = withMeta(fact('港の州と同じまとまり（陸路・近海の海路でつながる）', 0, '= 0', true), { target: provinceRef(t) });
+        const facts: Fact[] = [fPortD, fRangeD, fOutD, fRoundD, fSameD];
+        const chain: Step[] = [
+          cE(qt`${pn}の港${regionName(home)}から${regionName(t)}まで往路 ${q(fOutD, 'fixed', 1)} 日（${pn}の外洋の航続日数 ${q(fRangeD, 'fixed', 1)} 日以内）`, fPortD, fSameD),
+        ];
+        if (ow.back) {
+          const fBackD = withMeta(fact('同じ海岸の組の復路の日数（帆走。海流と卓越風を含む）', ow.back.days, `> ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+          facts.push(fBackD);
+          chain.push(cE(qt`→ 同じ海岸の組の復路は ${q(fBackD, 'fixed', 1)} 日で、航続日数 ${q(fBackD, 'fixed', 1, { role: 'threshold' })} 日を超える`));
+        } else {
+          const fCapD = withMeta(fact('帆走の航路の計算の上限の日数', NAV.rangeDays, undefined, undefined, '日'), { target: provinceRef(t) });
+          const fNoBackD = withMeta(fact('同じ海岸の組の復路が計算の上限の日数以内に届く', 0, '= 0', true), { target: provinceRef(home) });
+          facts.push(fCapD, fNoBackD);
+          chain.push(cE(qt`→ 同じ海岸の組の復路は、計算の上限 ${q(fCapD, 'int')} 日以内では${regionName(home)}に届かない`, fNoBackD));
+        }
+        chain.push(
+          cE(qt`→ ${regionName(t)}のまとまりへは、港から往路・復路とも航続日数以内の海岸の組がない`, fRoundD),
+          mE(`→ モデルの規則: 往路は航続日数以内でも、どの海岸の組でも往復が成り立たない先は航路として記録せず、まとまりの組ごとに 1 度だけ漂着として記録する（往路の日数が最小の州と組。往復の成り立つ州があるまとまりは漂着にしない）。漂着は交易網・農耕の伝播・植民・統治の経路に使わず、人口・民族も動かさない（流れ着いた人の数や行方は計算していない。係数は仮置き）`),
+        );
+        record({
+          year, kind: 'voyage', voyage: { stage: 'drift', route: -1, from: home, to: t, drift: did },
+          title: titleD, polities: owner[t] >= 0 && owner[t] !== id ? [id, owner[t]] : [id], province: t,
+          chain, facts,
+        });
       }
       if (best < 0 || !bestTrip) continue;
       const t = best;
@@ -2077,12 +2297,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           mE(`→ モデルの規則: 外洋の航続日数 = ${NAV.rangeDays} 日 × 時代の進み（${NAV.eraStart} 年から ${NAV.eraFull} 年にかけて 0 → 1）× min(1, 沿岸の州の人口 / ${NAV.coastalPopFull.toLocaleString('en-US')} 人)。港と沿岸の州の人口 ${NAV.coastalPopMin.toLocaleString('en-US')} 人以上が要る（仮置き）`),
           cE(qt`→ ${regionName(t)}まで往路 ${q(fOut, 'fixed', 1)} 日・復路 ${q(fBack, 'fixed', 1)} 日（どちらも航続日数 ${q(fOut, 'fixed', 1, { role: 'threshold' })} 日以内）`, fBack),
           cE(qt`→ 往路の経路の距離は約 ${q(fKm, 'int', -2)} km（海流と風がなければ ${q(fBase, 'fixed', 1)} 日）`),
-          mE(`→ モデルの規則: 区間の日数 = 距離 ÷（帆走の速さ ${SAIL.shipKmPerDay} km/日 ×（1 + ${SAIL.windGain} × 卓越風の追い成分）＋ 表層海流の追い成分 × ${SAIL.currentMs} m/s）。港の海岸の同じ地点から出て到着の州の海岸の同じ地点との間を往復する組で、往路・復路とも航続日数以内の先だけを航路として記録し、復路が成り立たない先（一方通行の漂着）や往路と復路が別の海岸の組でしか成り立たない先は記録しない（係数は仮置き）`),
+          mE(`→ モデルの規則: 区間の日数 = 距離 ÷（帆走の速さ ${SAIL.shipKmPerDay} km/日 ×（1 + ${SAIL.windGain} × 卓越風の追い成分）＋ 表層海流の追い成分 × ${SAIL.currentMs} m/s）。港の海岸の同じ地点から出て到着の州の海岸の同じ地点との間を往復する組で、往路・復路とも航続日数以内の先だけを航路として記録する。復路が成り立たない先や往路と復路が別の海岸の組でしか成り立たない先は航路にせず、まとまりの組ごとに 1 度だけ漂着として別に記録する（係数は仮置き）`),
           cE(qt`${regionName(t)}は、港と陸路・近海の海路でつながらない州のまとまり（${q(fGroup, 'int')} 州・国 ${q(fStates, 'int')} か国・人口 ${q(fPeople, 'pop')}）にある`, fSame),
-          mE('→ モデルの規則: 以後、この航路を交易網と農耕の伝播に使い、植民した州の統治の経路にも使う（戦争の攻め先・服属には使わない。病気の伝播は計算していない）'),
+          mE('→ モデルの規則: 以後、この航路を交易網と農耕の伝播に使い、植民した州の統治の経路にも使う（戦争の攻め先・服属には使わない。病気は、まとまりにとって最初の外洋の航路の段ごとの人口の一度の減少としてだけ計算し、病気の種類・広がり方は計算していない）'),
         ],
         facts: [fCoast, fPort, fEra, fRange, fOut, fBack, fKm, fBase, fGroup, fStates, fPeople, fSame],
       });
+      // 初接触の人口減少（版 28）: このまとまりにとって最初の外洋の航路なら、発見の段の分
+      if (!firstRoute.has(route.toGroup)) firstRoute.set(route.toGroup, rid);
+      if (!firstRoute.has(route.fromGroup)) firstRoute.set(route.fromGroup, rid);
+      contactShock(year, route, 'discover', t, id);
     }
     // 3. 植民: 航路の港の国が、航路の先のまとまりの無主の州に植民する
     for (const r of oceanRoutes) {
@@ -2151,6 +2375,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         year, kind: 'voyage', voyage: { stage: 'colony', route: r.id, from: r.from, to: t },
         title: `${pn}が${regionName(t)}に植民`, polities: [col], province: t, chain, facts, moves,
       });
+      contactShock(year, r, 'colony', t, col);
     }
   };
   const wealthOf = new Map<number, number>();
@@ -2373,11 +2598,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const bTraffic = bProv.reduce((x, i) => x + traffic[i], 0);
     const rank = Array.from(traffic).filter((v) => v > traffic[t]).length + 1;
     const isCap = capital[b] === t;
-    const nearCap = !isCap && tp.links.some((l) => l.to === capital[b]);
+    const nearCap = !isCap && nearLinks[t].some((l) => l.to === capital[b]);
     const bCrystal = bProv.filter((i) => crystalAvail(i));
     const tCrystal = crystalAvail(t);
-    // 取った後の国境: t から、攻撃側の領土でない州への境界
-    const outward = tp.links.filter((l) => owner[l.to] !== a);
+    // 取った後の国境: t から、攻撃側の領土でない州への境界（その年に使える隣接）
+    const outward = nearLinks[t].filter((l) => owner[l.to] !== a);
     const newMin = outward.length ? Math.min(...outward.map((l) => l.barrier)) : 1;
     const weakest = outward.length ? outward.reduce((m, l) => (l.barrier < m.barrier ? l : m), outward[0]) : null;
     const newNeighbors = new Set(outward.map((l) => owner[l.to]).filter((o) => o >= 0 && o !== b));
@@ -2518,6 +2743,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   for (let year = 0; year <= HISTORY_YEARS; year += HISTORY_STEP) {
     const trng = rng.fork(`y${year}`);
     const farmFrac = farmFracAt(year);
+    // 版 28: この年に使える近海の海路（SEA_ERA の区切りの年に作り直す）
+    refreshSeaEra(year);
 
     // ---- 1. 農耕の伝播: 隣の州へ。気温（緯度）の差が小さく、障壁が低いほど伝わりやすい（東西に長い大陸が有利）
     for (let i = 0; i < n; i++) {
@@ -2614,7 +2841,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const p = P[i];
       const farming = !Number.isNaN(agri[i]) && agri[i] <= year;
       if (!farming && !p.nomadic) continue;
-      // 周囲に既存国家の首都が近ければ、その国に服属する（下の 4 で処理）
+      // 周囲に既存国家の首都が近ければ、その国に服属する（下の 4 で処理）。障壁 < 0.6 の海路は海 1 セルだけで、0 年から使える（版 28 でも州の隣接のまま同じ）
       if (p.links.some((l) => owner[l.to] >= 0 && l.barrier < 0.6)) continue;
       // 政体: 地理の条件を満たす候補から、重み（地理・近隣の制度・継承）に比例して選ぶ
       const { kind, cands, chosen, roll: kindRoll } = chooseKind(i, -1, trng);
@@ -2642,7 +2869,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           const nc = newCulture(i, year, parent.family, parent.id, chain);
           // 周囲の同じ文化の州も新しい民族に属する
           cultureOf[i] = nc;
-          for (const l of p.links) if (cultureOf[l.to] === parent.id && kmBetween(l.to, parent.origin) > CULTURE_SPLIT_KM * 0.8) cultureOf[l.to] = nc;
+          for (const l of nearLinks[i]) if (cultureOf[l.to] === parent.id && kmBetween(l.to, parent.origin) > CULTURE_SPLIT_KM * 0.8) cultureOf[l.to] = nc;
           record({ year, kind: 'culture', title: `${cultures[nc].name}の成立（${parent.name}から分化）`, chain, facts: [fKm, fYrs, fParent], polities: [], province: i, about: { culture: nc, fromCulture: parent.id } });
         }
       }
@@ -2739,7 +2966,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (r < 0) continue;
         const theo = owner[i] >= 0 && polities[owner[i]].kind === 'theocracy' ? 1.8 : 1;
         const universal = religions[r].kind === 'spring' ? 0.6 : 1;
-        for (const l of P[i].links) {
+        for (const l of nearLinks[i]) {
           const j = l.to;
           if (prevRel[j] === r || P[j].capacity <= 0) continue;
           // 首都は王権と神殿が旧来の信仰を守るので改宗しにくい
@@ -2959,7 +3186,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       while (taken.length < budget) {
         let bestJ = -1, bestS = -Infinity;
         for (const i of taken) {
-          for (const l of P[i].links) {
+          for (const l of nearLinks[i]) {
             const j = l.to;
             if (owner[j] !== b || inSet.has(j)) continue;
             if (j === capital[b] && ratio < 1.6) continue;
@@ -3007,7 +3234,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 隣接する他国の州ごとに動機を評価
       let best: { t: number; motives: Motive[]; score: number; border: number; kind: string; value: number } | null = null;
       for (const i of myProv) {
-        for (const l of P[i].links) {
+        // 攻め先の候補: その年に使える州の隣接（陸路・使える年に達した近海の海路。外洋の航路は使わない）
+        for (const l of nearLinks[i]) {
           const t = l.to;
           const b = owner[t];
           if (b < 0 || b === a) continue;
@@ -3258,14 +3486,14 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const allies: number[] = [];
       // 地域の勢力均衡: A と、A に接する国々の合計兵力のうち A が 4 割を超えると、周辺が警戒して加勢する
       const aNeighbors = new Set<number>();
-      for (const i of myProv) for (const l of P[i].links) if (owner[l.to] >= 0 && owner[l.to] !== a) aNeighbors.add(owner[l.to]);
+      for (const i of myProv) for (const l of nearLinks[i]) if (owner[l.to] >= 0 && owner[l.to] !== a) aNeighbors.add(owner[l.to]);
       let regional = power.get(a)!;
       for (const c of aNeighbors) regional += power.get(c) ?? 0;
       if (power.get(a)! > regional * 0.4) {
         const bNeighbors = new Set<number>();
-        for (const i of ownedBy(b)) for (const l of P[i].links) if (owner[l.to] >= 0 && owner[l.to] !== a && owner[l.to] !== b) bNeighbors.add(owner[l.to]);
+        for (const i of ownedBy(b)) for (const l of nearLinks[i]) if (owner[l.to] >= 0 && owner[l.to] !== a && owner[l.to] !== b) bNeighbors.add(owner[l.to]);
         for (const c of bNeighbors) {
-          const touchesA = ownedBy(c).some((i) => P[i].links.some((l) => owner[l.to] === a));
+          const touchesA = ownedBy(c).some((i) => nearLinks[i].some((l) => owner[l.to] === a));
           if (touchesA && power.get(c)! < power.get(a)!) {
             if (trng.next() > 0.6) continue; // 同盟は確実ではない（自国の都合・距離）
             allies.push(c);
@@ -3366,7 +3594,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         // 服属: 勢いのある勝者のまわりの小国は、攻められる前に臣従する
         if (momentum[a] >= 0.5) {
           const near = new Set<number>();
-          for (const i of taken) for (const l of P[i].links) { const c = owner[l.to]; if (c >= 0 && c !== a && c !== b) near.add(c); }
+          for (const i of taken) for (const l of nearLinks[i]) { const c = owner[l.to]; if (c >= 0 && c !== a && c !== b) near.add(c); }
           for (const c of near) {
             if (polities[c].fell !== null) continue;
             const cp = ownedBy(c);
@@ -3834,8 +4062,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         logSeat(secMoves, core, coreFrom);
         polities[nid].name = modelPolityName(rng.fork(`sec-${nid}`), cultureOf[core] >= 0 ? modelOfCulture(cultureOf[core]) : stateCulture(id) >= 0 ? modelOfCulture(stateCulture(id)) : fallbackModel(nid));
         // 遠い州のうち、新首都に近いものが合流
-        for (const i of far) if (P[i].links.some((l) => owner[l.to] === nid) || i === core) moveTo(secMoves, i, nid);
-        for (const l of P[core].links) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) moveTo(secMoves, l.to, nid);
+        for (const i of far) if (nearLinks[i].some((l) => owner[l.to] === nid) || i === core) moveTo(secMoves, i, nid);
+        for (const l of nearLinks[core]) if (owner[l.to] === id && l.to !== capital[id] && (dist.get(l.to) ?? 0) > rp) moveTo(secMoves, l.to, nid);
         const moved = mine.filter((i) => owner[i] === nid);
         // 次の作業 9 周目（Codex P1）: 首都は、独立が成立し領土（移った州）と新国の政体が決まった後に、その領内の全州を新国の政体の重みで評価し、
         // 首都の適合度の最も高い州に置く（版 22 までは独立の核 = 首都で、核は分離元の政体の重みで選んでいた）。核の州は独立と政体の判定の対象のまま。

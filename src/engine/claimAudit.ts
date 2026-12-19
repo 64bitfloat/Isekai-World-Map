@@ -7,6 +7,7 @@
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
 import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
+import { linkOpenAt, type ProvinceLink } from './provinces';
 import { STAY_BONUS, STAY_MIN_YEARS, bestOf, holdFactor, moveCost, realmSuitability } from './citySuitability';
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
@@ -1083,10 +1084,18 @@ export function expectedTitle(h: History, e: HistEvent, nameOf: (p: number) => s
     // 外洋の航路（次の作業 12 周目）: 段階・航路の番号・港と到着の州（voyage）と、航路の記録（oceanRoutes）が一致するものだけ
     case 'voyage': {
       const v = e.voyage;
+      // 次の作業 17 周目: 漂着は航路ではない（route = -1）。漂着の記録（History.drifts）と国・港・州・年が一致するものだけ
+      if (v?.stage === 'drift') {
+        const d = v.drift !== undefined ? h.drifts?.[v.drift] : undefined;
+        return d && d.from === v.from && d.to === v.to && d.year === e.year && d.polity === e.polities[0] && P(0) && region(v.to)
+          ? `${P(0)}の船が${region(v.to)}に流れ着く（帰りの航路は成り立たない）` : null;
+      }
       const r = v ? h.oceanRoutes?.[v.route] : undefined;
       if (!v || !r || r.from !== v.from || !region(v.from) || !region(v.to)) return null;
       if (v.stage === 'discover') return r.to === v.to && r.year === e.year && r.polity === e.polities[0] && P(0) ? `${P(0)}の船団が${region(v.to)}に到達` : null;
       if (v.stage === 'trade') return r.to === v.to && r.tradeYear === e.year ? `${region(v.from)}と${region(v.to)}を結ぶ外洋の航路に交易の流れ` : null;
+      // 次の作業 17 周目: 初接触の人口減少は、航路の初接触の記録（OceanRoute.contacts）の年・代表の州と一致するものだけ
+      if (v.stage === 'contact') return (r.contacts ?? []).some((c) => c.year === e.year && c.province === v.to) ? `${region(v.to)}を含むまとまりの人口が外洋の初接触の後に減る` : null;
       return r.colonies.some((c) => c.year === e.year && c.province === v.to && c.polity === e.polities[0]) && P(0) ? `${P(0)}が${region(v.to)}に植民` : null;
     }
     case 'war': return e.roles && e.motives?.length && MOTIVE_INFO[e.motives[0]] ? `${nameOf(e.roles.attacker)}・${nameOf(e.roles.defender)}戦争（${MOTIVE_INFO[e.motives[0]].name}）` : null;
@@ -1303,7 +1312,9 @@ export function groundSlot(h: History, e: HistEvent, c: Pick<Claim, 'deps'>, x: 
       if (!pt || atk === undefined) { unverifiable.push(`${at}: 争う州か攻撃側の記録がない`); break; }
       for (const b of used) {
         // 争う州に接する州 j の、t への境で、種類と障壁が計算値と同じもの
-        const js = pt.links.map((l) => l.to).filter((j) => h.map.provinces[j]?.links.some((l) => l.to === t && l.kind === key && Math.abs(l.barrier - b.value) < 1e-9));
+        // 版 28 以降（近海の海路の時代絞り）: 出来事の年に使えた隣接だけ（使えない海路の向こうの州を攻撃側の足場と数えない）
+        const open = (l: ProvinceLink) => (h.engineVersion ?? 0) < 28 || linkOpenAt(l, e.year);
+        const js = pt.links.filter(open).map((l) => l.to).filter((j) => h.map.provinces[j]?.links.some((l) => l.to === t && l.kind === key && Math.abs(l.barrier - b.value) < 1e-9 && open(l)));
         if (!js.length) { problems.push(`${at}: 地図の争う州 province:${t} に、地形 ${key}・障壁 ${b.value} の境がない`); continue; }
         if (!hasBefore) { unverifiable.push(`${at}: 前のターンの記録がなく、境の向こうの州が攻撃側の州かを確かめられない`); continue; }
         const tm = turnMoves(h, e.year);
@@ -1445,9 +1456,17 @@ function structuredSlotCheck(h: History, e: HistEvent, x: ClaimSlot, f: Fact): s
 // ------------------------------------------------------------------ 計算済みの歴史として表示する記録の照合（ループ 8 の P1-2）
 /**
  * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術の語。
- * 物語・返答の検査（ai/common.ts）と、計算済みの歴史として表示する題の検査で共有する
+ * 物語・返答の検査（ai/common.ts）と、計算済みの歴史として表示する題の検査で共有する。
+ * 次の作業 17 周目: 初接触の人口減少（外洋の初接触の後の人口の一度の減少）はモデルにしたが、病気そのもの（種類・症状・広がり方）は計算していないので、
+ * 疫病・固有の病名と、病気の一般語のうち「疾病」「感染（症）」は計算していない語として引き続き UNMODELED_TERMS で弾く（「病気」「流行」は CONTACT_DISEASE_TERMS で、初接触の人口減少の出来事を引いた AI の物語の文だけ許す）。
+ * マラリアは入れない: 生態の収容力の「健康」の項（ecology.ts・explain.ts の「高温多湿の低地ではマラリアなどの風土病が人口を抑える」）で既に計算している風土病の例として根拠に出るため
  */
-export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|疾病|感染|麻疹|はしか|コレラ|チフス|赤痢|結核|梅毒|インフルエンザ|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+/**
+ * 病気の一般語（次の作業 17 周目）: AI の物語の文では、初接触の人口減少の出来事（年代記の外洋の contact の段）かその計算値を根拠に引いた文に限って許し、
+ * それ以外（根拠なし・別の出来事の根拠）の文は採用しない。返答（根拠の照合をしない）では警告する。年代記の題・計算値の段には出さない（生成側も使わない）
+ */
+export const CONTACT_DISEASE_TERMS = /病気|流行/;
 /**
  * 計算済みの歴史の枠（年代記の題・段）で検査する語（ループ 9 の P1-2）: UNMODELED_TERMS に、計算していない人物の行動・事件
  * （暗殺・処刑・クーデター）と火災を加える。AI の文（物語・返答）は常に創作として表示するので、AI の文の検査は UNMODELED_TERMS のまま

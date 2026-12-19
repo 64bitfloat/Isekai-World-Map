@@ -391,6 +391,6 @@ describe('R10 P2-4 版比較: 要約の項目の差を鍵ごとの内訳に分�
 
   it('版: 今回は検査・表示の層の変更で、歴史エンジンの版は 14、乱数の版は 3 のまま', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(14); // ループ 11 で 15 に上げた（loopR11.test.ts）
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });

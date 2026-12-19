@@ -111,7 +111,7 @@ describe('R9 P0 人物: 同じ出来事・同じ移転の二重記録をイベ�
 
   it('版: 出来事に安定 ID・移転の結び・題の構造化記録を足したので歴史エンジンの版は 14（乱数の版は 3 のまま）', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(14); // ループ 11 で 15 に上げた（loopR11.test.ts）
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });
 

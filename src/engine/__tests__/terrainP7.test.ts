@@ -34,7 +34,7 @@ describe('版', () => {
   it('歴史エンジン版 21 以上・乱数版 3（地史を進めた版 3 の大陸図が変わるので歴史の結果が変わる。判定・乱数の引き方は変えない）', () => {
     // 次の作業 8 周目で 22（首都の適合度）。今の版の固定は capitalSuitability.test.ts に移した
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(21);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 
   it('版 1・2 の地史（+100 Myr）は変更の前（a13b3e9）と同じ標高・プレート・造山量・気候区分になる', () => {

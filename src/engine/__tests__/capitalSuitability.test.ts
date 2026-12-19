@@ -22,7 +22,7 @@ const realmOf = (h: History, id: number, year: number) => { const s = snapshotAt
 describe('版', () => {
   it('歴史エンジン版 22 以上・乱数版 3（首都の選び方が変わり歴史の結果が変わる。乱数は新たに引かない。次の作業 9 周目で独立の首都の選び方を変え版 23: nextP9.test.ts）', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(22);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });
 

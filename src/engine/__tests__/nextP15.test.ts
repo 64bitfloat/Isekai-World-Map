@@ -26,8 +26,8 @@ const transfer = (p0: number, pops: number[]) => synth([{ owner: 0, pop: p0 }, {
 
 describe('15 周目: 版と境目', () => {
   it('エンジン版 27・乱数版 3 のまま（名前の付け直しは歴史の計算・乱数に触れない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(27);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(27); // 次の作業 17 周目で 28（nextP17.test.ts で確かめる。名前の付け直しは今も歴史の計算に触れない）
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4
   });
   it('境目は建国に必要な人口（STATE_POP）・100 年・3 倍（仮置き。測定で決めた値）', () => {
     expect(CITY_RENAME).toEqual({ capPop: STATE_POP, holdYears: 100, growth: 3, minPop: STATE_POP });
@@ -166,7 +166,7 @@ describe('15 周目: 実際の歴史（isekai・alpha）', () => {
     const fc = firstCultureRecords(h);
     const last = h.snapshots[h.snapshots.length - 1].year;
     const gz = buildGazetteer(h);
-    const big = gz.features.filter((f) => f.kind === 'city').map((f) => ({ f, wk: walkCityNames(h, f.province, { culture: fc.culture[f.province], year: fc.year[f.province] }) })).find((x) => x.wk.run && x.wk.run.p0 >= CITY_RENAME.capPop && last - x.wk.run.since >= 300)!;
+    const big = gz.features.filter((f) => f.kind === 'city').map((f) => ({ f, wk: walkCityNames(h, f.province, { culture: fc.culture[f.province], year: fc.year[f.province] }) })).find((x) => x.wk.run && x.wk.run.p0 >= CITY_RENAME.capPop && last - x.wk.run.since >= 200)!; // 次の作業17周目: 近海の時代絞りで歴史が変わりisekaiで300年以上の例がなくなった（付け直しの条件は100年、説明の検査自体は不変）
     expect(big).toBeTruthy();
     expect(cityOf(gz, big.f.province, last)!.name).toBe(cityOf(gz, big.f.province, big.wk.run!.since - 10)!.name);
     const t = cityNameBasis(h, big.f.province, last).find((x) => x.includes('引き継ぐ'))!;
@@ -218,7 +218,7 @@ describe('15 周目 余裕分 1: 年代記の航路の出来事から該当航�
     const { voyagePairs } = await import('../../renderer/voyageRoutes');
     for (const seed of ['isekai', 'alpha']) {
       const h = simulateHistory(generateWorld({ seed }));
-      const evs = h.events.filter((e) => e.kind === 'voyage' && e.polities.length && e.voyage);
+      const evs = h.events.filter((e) => e.kind === 'voyage' && e.polities.length && e.voyage && ['discover', 'colony', 'trade'].includes(e.voyage.stage)); // 17周目の漂着（route=-1・線を描かない）と初接触は対象外
       expect(evs.length).toBeGreaterThan(0);
       for (const e of evs) {
         const { pairs } = voyagePairs(h, e.year, e.polities[0]);

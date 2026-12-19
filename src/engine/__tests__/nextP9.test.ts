@@ -21,7 +21,7 @@ const name = (h: History) => (p: number) => h.polities[p]?.name ?? '';
 describe('版', () => {
   it('歴史エンジン版 23 以上・乱数版 3、歴史に計算の版を持つ（次の作業 10 周目で分立の拠点の選び方を変え版 24: nextP10.test.ts）', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(23);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
     expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
 });
@@ -81,8 +81,9 @@ describe('C08: 水辺・灌漑の州を持たない商業共和国の説明（me
     // 該当の件数は版 23 の歴史で delta 2（500・2500 年）・echo 1（1000 年）、版 25 で 0（docs/fix-report.md 次の作業 9・11 周目）
     expect(check(seed)).toBeGreaterThanOrEqual(0);
   });
-  it('golf（地形モデル 2）: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く', () => {
-    expect(check('golf', 2)).toBeGreaterThan(0);
+  // 次の作業 17 周目: 近海の時代絞り（版 28）で golf（地形モデル 2）に該当がなくなった。15 シード×地形版 2・3 で探し、該当の残る zephyr（既定の地形、2500・3000 年 エイケランド）に替えた（条件・検査は同じ）
+  it('zephyr: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く', () => {
+    expect(check('zephyr')).toBeGreaterThan(0);
   });
 });
 

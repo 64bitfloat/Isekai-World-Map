@@ -317,6 +317,6 @@ describe('版', () => {
   it('マナの分布が変わり歴史の結果が変わるので歴史エンジンの版は 18、乱数の版は 3 のまま', () => {
     // 次の作業 5 周目で遷都の記録を足して 19 にした（版の固定は foundingRecords.test.ts）
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(18);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });

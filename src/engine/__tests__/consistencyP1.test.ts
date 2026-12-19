@@ -233,7 +233,7 @@ describe('1c 政体判定: 魔導国の成立条件に魔石の産地と魔族�
 
   it('版: 魔法の二系統で歴史の結果が変わるので歴史エンジンの版は 17 以上（次の作業 1 周目で 18。mana.test で確かめる）、乱数の引き方は変えないので乱数の版は 3 のまま', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(17);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 
   it('分裂・独立で立つ魔導国も、成立の根拠（魔導適性と魔石の鉱床／魔族の魔法）を建国の経緯に書く', () => {

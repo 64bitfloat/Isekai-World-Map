@@ -1705,6 +1705,11 @@ export function MapCanvas() {
           </div>
           {voyage.omitted > 0 && <div className="text-[#6a5238]">ほかに {voyage.omitted} 組（線は省略）</div>}
           {voyage.legacy > 0 && <div className="text-[#6a5238]">組が記録されていない古い版の記録 {voyage.legacy} 件は線を描かない</div>}
+          {/* 次の作業 17 周目: 漂着は航路ではない（帰りの航路が成り立たない）ので線を描かない。この国の漂着の件数だけ書く */}
+          {(() => {
+            const d = (history?.drifts ?? []).filter((x) => x.year <= year && x.polity === polity).length;
+            return d > 0 ? <div className="text-[#6a5238]">漂着 {d} 件（帰りの航路が成り立たない先。航路ではないので線は描かない）</div> : null;
+          })()}
         </div>
       )}
       {moves && (

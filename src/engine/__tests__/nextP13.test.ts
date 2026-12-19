@@ -54,8 +54,8 @@ function v26Accepts(pf: PortFields, cells: number[], range: number) {
 
 describe('版', () => {
   it('歴史エンジン版 27・乱数版 3（往復の組の判定は乱数を使わない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(27);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(27); // 次の作業 17 周目で 28（nextP17.test.ts で確かめる）
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（近海の海路の時代絞り。往復の組の判定は今も乱数を使わない）
   });
 });
 

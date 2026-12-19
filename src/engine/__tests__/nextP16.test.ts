@@ -27,8 +27,8 @@ const cul = (s: Snapshot, i: number) => s.culture[i] ?? -1;
 
 describe('16 周目: 版は据え置き（表示のみの変更）', () => {
   it('歴史エンジン版 27・乱数版 3', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(27);
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(27); // 次の作業 17 周目で 28（nextP17.test.ts で確かめる）
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4
   });
 });
 

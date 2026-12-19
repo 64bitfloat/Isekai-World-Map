@@ -195,7 +195,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
         if (sk.includes('{州')) expect(v.claims!.some((c) => c.check === 'region'), sk).toBe(true);
       }
     }
-    expect(rec).toBe(135); // 次の作業 12 周目で外洋の航路（voyage）の 12 種と、独立の農耕の起源（agriculture）の 2 種（面積・灌漑のない起源）を追加（検査は quantity・threshold・region・polity・met・value・definition）。次の作業 9 周目で独立後の首都（secession）の 3 種を追加（首都 = 核・首都 ≠ 核・首都と核が同じ呼び名の別の州。検査は quantity・region・branch・definition）。次の作業 8 周目で首都の適合度による遷都（relocate・chosen）の 4 種を追加し、歴史が変わって再び現れた国境の干ばつを戻した（検査は 4 周目〜bf74e18 と同じ）。次の作業 6 周目で国境の干ばつ（集めた歴史に現れなくなった）を外し、聖都（再び現れた。検査は c71ed1d の前と同じ）を戻した（差し引き 0）。次の作業 5 周目で遷都（relocate）の 3 種を追加。 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した。次の作業 4 周目で地形モデル 3 の世界に現れた国境の干ばつを戻した（検査は 5d5ef99 の時と同じ）
+    expect(rec).toBe(140); // 次の作業 17 周目で漂着・初接触の人口減少（voyage）の 9 種を追加し、集めた歴史に現れなくなった 4 種（聖都・魔物の脅威の土地・教義の重み（魔物の脅威）・国境の干ばつ）を外した（135+9-4）。次の作業 12 周目で外洋の航路（voyage）の 12 種と、独立の農耕の起源（agriculture）の 2 種（面積・灌漑のない起源）を追加（検査は quantity・threshold・region・polity・met・value・definition）。次の作業 9 周目で独立後の首都（secession）の 3 種を追加（首都 = 核・首都 ≠ 核・首都と核が同じ呼び名の別の州。検査は quantity・region・branch・definition）。次の作業 8 周目で首都の適合度による遷都（relocate・chosen）の 4 種を追加し、歴史が変わって再び現れた国境の干ばつを戻した（検査は 4 周目〜bf74e18 と同じ）。次の作業 6 周目で国境の干ばつ（集めた歴史に現れなくなった）を外し、聖都（再び現れた。検査は c71ed1d の前と同じ）を戻した（差し引き 0）。次の作業 5 周目で遷都（relocate）の 3 種を追加。 設定整合性 優先度 1 で 5 種を追加（魔導国の成立の根拠 4・魔族の魔法の戦力 1）。次の作業 1 周目で集めた歴史に現れなくなった 2 種（聖都・国境の干ばつ）を一覧から外した。次の作業 4 周目で地形モデル 3 の世界に現れた国境の干ばつを戻した（検査は 5d5ef99 の時と同じ）
     // 「met:」の主張: 依存の条件の計算値の成否を消すと、その段は「検査が働かなかった」で外れる
     const k = h.events.findIndex((e) => e.kind === 'war' && (e.claims ?? []).some((c) => c.text.includes('は海に面する') && verifyEventRecord(h, h.events.indexOf(e)).computed.includes(c.text)));
     const e = h.events[k];
@@ -361,6 +361,6 @@ describe('R12 P1-3 文献の書誌照合の状態・複合定義の主張ごと�
 describe('R12 版', () => {
   it('版: 計算値に資源・地形の ID（ident）を記録し段の依存を足したので歴史エンジンの版は 16、乱数の版は 3 のまま', () => {
     expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(16); // 設定整合性 優先度 1 で 17（consistencyP1.test.ts で確かめる）
-    expect(HISTORY_RNG_VERSION).toBe(3);
+    expect(HISTORY_RNG_VERSION).toBeGreaterThanOrEqual(3); // 次の作業 17 周目で 4（nextP17.test.ts で確かめる）
   });
 });
