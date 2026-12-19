@@ -1,11 +1,14 @@
 // 地誌（地名）: 地形を自動認識し、最初にその土地に住んだ民族の言葉で名付ける。
 //
 // 原則: 地名は最初に住んだ民族の言葉で付き、後から来た支配者が変わっても残る（基層地名）。
+// 例外（次の作業 15 周目）: 都市名だけは、規模の小さいうちに別の言葉の国の領地になり、その支配の下で大きく育った町を
+// 支配者の言葉で付け直す（CITY_RENAME）。移った時点で既に大きかった町は名前を引き継ぐ。旧名は記録して表示する。
+// 付け直しは歴史のスナップショットから表示のときに決めるだけで、歴史の計算・乱数・保存の形には触れない。
 // 民族ごとに「白い」「峰」「川」などの語彙があり、地名はその組み合わせなので、
 // 同じ言語圏の地名には同じ語根が繰り返し現れる。名前の意味（語源）も地形の性質から決まる。
 import { Koppen, type World } from '../types/world';
 import { BoundaryType } from '../types/world';
-import { makeName, HISTORY_STEP, type History } from './history';
+import { makeName, HISTORY_STEP, STATE_POP, snapshotAt, type History } from './history';
 import type { Province } from './provinces';
 import { applyElement, modelById, modelWord, placeElement, type ModelLanguage, type PlaceSense } from './languageModels';
 import { DEPOSIT_THRESHOLD } from './resources';
@@ -13,6 +16,7 @@ import { circulationBand, traceUpwind } from './explain';
 import { Rng } from './random';
 import { MinHeap } from './hydrology';
 import { getGrid } from './sphere';
+import { staticCityScore } from './citySuitability';
 
 export type FeatureKind = 'ocean' | 'sea' | 'range' | 'river' | 'lake' | 'desert' | 'wilds' | 'city';
 
@@ -54,6 +58,55 @@ export interface Feature {
   province: number;
   stats: string;
   chain: string[];
+  /**
+   * 都市の付け直し（都市のみ。年の順。なければ付け直していない）。name・etymology・culture は最初の名（基層地名）のままで、
+   * 表示年の名前は cityNameAt / cityOf(gz, province, year) で引く
+   */
+  renames?: CityRename[];
+}
+
+/**
+ * 都市名の付け直しの境目（次の作業 15 周目。仮置き。9 シードの測定で決めた: docs/fix-report.md の 15 周目 §1）。
+ * 州が別の言葉の国（支配者 = 国の首都の州の民族）に移った時点の州の人口 P0 が capPop 未満で、同じ国・同じ支配者の言葉の下で
+ * holdYears 年以上続けて保たれ、人口が P0 の growth 倍以上かつ minPop 以上に育ったら、支配者の言葉で付け直す。
+ * P0 が capPop 以上の町は名前を引き継ぐ（移った時点で既に大きかった）。
+ * capPop・minPop は建国に必要な人口 STATE_POP（15 万人）: 「移った時点では自力で国を建てられない規模の町が、
+ * 支配の下で国を建てられる規模まで育った」を境目にする
+ */
+export const CITY_RENAME = { capPop: STATE_POP, holdYears: 100, growth: 3, minPop: STATE_POP } as const;
+
+/** 都市の付け直しの記録（計算値つき。由来の説明に使う） */
+export interface CityRename {
+  /** 付け直した年（条件を初めて満たした記録の年） */
+  year: number;
+  name: string;
+  etymology: string;
+  /** 新しい名の言葉（支配者の民族） */
+  culture: number;
+  /** 旧名とその言葉 */
+  former: string;
+  formerCulture: number;
+  /** 支配者の国 */
+  polity: number;
+  /** その国（その支配者の言葉）の下に移った年 */
+  since: number;
+  /** 移った時点の州の人口 P0 [人] */
+  p0: number;
+  /** 付け直した年の州の人口 [人] */
+  pop: number;
+  /** 州の静的な適合度（参考。条件には使っていない） */
+  suit: number;
+}
+
+/** 表示年の都市名 */
+export interface CityNameAt {
+  name: string;
+  etymology: string;
+  culture: number;
+  /** 表示年までに付け直した記録（古い順。最後のものが今の名前） */
+  renames: CityRename[];
+  /** 旧名（古い順） */
+  former: string[];
 }
 
 export interface Gazetteer {
@@ -118,6 +171,62 @@ export function firstCultureRecords(h: History): { culture: Int16Array; year: Fl
   const year = new Float64Array(P).fill(NaN);
   for (const s of h.snapshots) for (let i = 0; i < P; i++) if (first[i] < 0 && s.culture[i] >= 0) { first[i] = s.culture[i]; year[i] = s.year; }
   return { culture: first, year };
+}
+
+/** 州の支配の区間（同じ国・同じ支配者の言葉が続く記録の連なり）のうち、支配者の言葉が今の名の言葉と違うもの */
+export interface CityRun {
+  polity: number;
+  /** 支配者の民族（国の首都の州の民族） */
+  culture: number;
+  /** 区間の始まり（移った年） */
+  since: number;
+  /** 移った時点の州の人口 P0 [人] */
+  p0: number;
+}
+
+/** 州の都市名の付け直しを記録の順にたどった結果（untilYear までの記録だけを見る。名前の文字列は決めない） */
+export interface CityWalk {
+  renames: Omit<CityRename, 'name' | 'etymology' | 'former' | 'suit'>[];
+  /** 最後に見た記録の時点で続いている区間（付け直しの条件を待っている、または引き継いだ区間）。なければ null */
+  run: CityRun | null;
+  /** 最後に見た記録の時点の名の言葉（-1 = まだ名前がない） */
+  nameCulture: number;
+  /** 最後に見た記録の年・州の人口・持ち主・支配者の民族 */
+  year: number;
+  pop: number;
+  owner: number;
+  rulerCulture: number;
+}
+
+/**
+ * 都市名の付け直しの判定（CITY_RENAME）。地誌の名付けと由来の説明は、どちらもこの関数でたどるので結果が一致する。
+ * 区間は「同じ国・同じ支配者の言葉」が続く記録の連なり。持ち主か支配者の言葉が変われば区間は切れ、P0 は新しい区間の始まりで取り直す。
+ * 付け直すと名の言葉が支配者の言葉になり、区間は終わる（同じ言葉の国の下では二度と付け直さない）
+ */
+export function walkCityNames(h: History, province: number, first: { culture: number; year: number }, untilYear = Infinity): CityWalk {
+  const out: CityWalk = { renames: [], run: null, nameCulture: -1, year: NaN, pop: 0, owner: -1, rulerCulture: -1 };
+  let run: CityRun | null = null;
+  for (const s of h.snapshots) {
+    if (s.year > untilYear) break;
+    if (out.nameCulture < 0) {
+      if (first.culture >= 0 && first.year <= s.year) out.nameCulture = first.culture;
+      else continue;
+    }
+    const o = s.owner[province];
+    const cap = o >= 0 && o < s.capital.length ? s.capital[o] : -1;
+    const rc = cap >= 0 ? s.culture[cap] : -1;
+    const pop = s.population[province];
+    if (run && (run.polity !== o || run.culture !== rc)) run = null;
+    if (!run && o >= 0 && rc >= 0 && rc !== out.nameCulture) run = { polity: o, culture: rc, since: s.year, p0: pop };
+    if (run && run.p0 < CITY_RENAME.capPop && s.year - run.since >= CITY_RENAME.holdYears && pop >= Math.max(CITY_RENAME.growth * run.p0, CITY_RENAME.minPop)) {
+      out.renames.push({ year: s.year, culture: rc, formerCulture: out.nameCulture, polity: o, since: run.since, p0: run.p0, pop });
+      out.nameCulture = rc;
+      run = null;
+    }
+    out.year = s.year; out.pop = pop; out.owner = o; out.rulerCulture = rc;
+  }
+  out.run = run;
+  return out;
 }
 
 export function buildGazetteer(h: History): Gazetteer {
@@ -512,15 +621,14 @@ export function buildGazetteer(h: History): Gazetteer {
   }
 
   // ---- 都市（州都）: 最初に住んだ民族の言葉（基層）で、立地を表す地名要素を添える。同じ名前は作らない。
-  // 履歴が進んでも既存の都市名が変わらないように、名付けた順（最初の民族が記録された年 → 州の番号）に作り、
-  // 重なりは先に名付けた都市とだけ比べる（地形の名前は接尾語「川・海・山脈…」があり、都市名と重ならない）
+  // 履歴が進んでも既存の都市名が変わらないように、名付けた順（年 → 最初の名付け → 州の番号）に作り、
+  // 重なりは先に名付けた都市とだけ比べる（地形の名前は接尾語「川・海・山脈…」があり、都市名と重ならない）。
+  // 次の作業 15 周目: 付け直し（CITY_RENAME）も同じ時間の順に並べて名付ける（付け直しの年までに付いた名前とだけ重なりを比べる）。
+  // 付け直しの乱数は州・回ごとの別の系列（`::rename::k`）で、最初の名の系列・歴史の乱数には触れない
   {
     const used = new Set<string>();
-    const order = P.filter((p) => firstCulture[p.id] >= 0).sort((a, b) => firstYear[a.id] - firstYear[b.id] || a.id - b.id);
-    for (const p of order) {
-      const cul = firstCulture[p.id];
+    const nameCity = (p: Province, cul: number, rng: Rng) => {
       const m = modelOf(cul);
-      const rng = new Rng(`${seed}::city::${p.id}`);
       const site = citySite(world, p);
       const el = m ? placeElement(m, SENSE_OF[site]!, rng) : null;
       let root = '', name = '';
@@ -535,15 +643,46 @@ export function buildGazetteer(h: History): Gazetteer {
       for (let k = 2; used.has(name); k++) { const w: Word = k % 2 ? 'east' : 'west'; name = `${name}${word(cul, w)}`; added.push(w); }
       used.add(name);
       const extra = added.length ? `（同名の先の町と区別するため${added.map((w) => `『${GLOSS[w]}』`).join('＋')}を添えた）` : '';
-      add({
-        key: `city:${p.id}`, footprint: footprintOf(p.cells),
-        kind: 'city', name,
-        etymology: (el ? `${langName(cul)}で「${root}」＋地名要素「${el.form.replace('~', '…')}」『${el.gloss}』` : `${langName(cul)}で「${root}」＋『${GLOSS[site]}』`) + extra,
-        culture: cul,
-        gx: (p.center % W) + 0.5, gy: Math.floor(p.center / W) + 0.5, angle: 0, size: p.capacity, cell: p.center, province: p.id,
-        stats: `州の人口収容力 ${(p.capacity * 0.15 / 1e4).toFixed(0)} 万人（前近代）`,
-        chain: [...CITY_SITE_CHAIN[site](world, p), `モデル: ${h.cultures[cul].name}が最初に住み（${firstYear[p.id]} 年の記録）、その言葉の名が残る（基層地名。後の支配者が変わっても名は残るものとする）`],
-      });
+      const etymology = (el ? `${langName(cul)}で「${root}」＋地名要素「${el.form.replace('~', '…')}」『${el.gloss}』` : `${langName(cul)}で「${root}」＋『${GLOSS[site]}』`) + extra;
+      return { name, etymology, site };
+    };
+    type Job = { year: number; p: Province; k: number };
+    const jobs: Job[] = [];
+    const walks = new Map<number, CityWalk>();
+    for (const p of P) {
+      if (firstCulture[p.id] < 0) continue;
+      jobs.push({ year: firstYear[p.id], p, k: -1 });
+      const wk = walkCityNames(h, p.id, { culture: firstCulture[p.id], year: firstYear[p.id] });
+      walks.set(p.id, wk);
+      wk.renames.forEach((r, k) => jobs.push({ year: r.year, p, k }));
+    }
+    jobs.sort((a, b) => a.year - b.year || (a.k < 0 ? 0 : 1) - (b.k < 0 ? 0 : 1) || a.p.id - b.p.id || a.k - b.k);
+    const byProvince = new Map<number, Feature>();
+    const R = CITY_RENAME;
+    for (const { p, k } of jobs) {
+      if (k < 0) {
+        const cul = firstCulture[p.id];
+        const { name, etymology, site } = nameCity(p, cul, new Rng(`${seed}::city::${p.id}`));
+        add({
+          key: `city:${p.id}`, footprint: footprintOf(p.cells),
+          kind: 'city', name, etymology, culture: cul,
+          gx: (p.center % W) + 0.5, gy: Math.floor(p.center / W) + 0.5, angle: 0, size: p.capacity, cell: p.center, province: p.id,
+          stats: `州の人口収容力 ${(p.capacity * 0.15 / 1e4).toFixed(0)} 万人（前近代）`,
+          chain: [
+            ...CITY_SITE_CHAIN[site](world, p),
+            `モデル: ${h.cultures[cul].name}が最初に住み（${firstYear[p.id]} 年の記録）、その言葉の名が付いた（基層地名）。後の支配者が変わっても名は残るものとする。` +
+              `ただし、別の言葉の国に移った時点の州の人口が ${R.capPop / 1e4} 万人未満で、その国の下で ${R.holdYears} 年以上続けて保たれ、人口が移った時点の ${R.growth} 倍以上かつ ${R.minPop / 1e4} 万人以上に育った町は、支配者の言葉で付け直す（移った時点で既に大きかった町は名前を引き継ぐ）`,
+          ],
+        });
+        byProvince.set(p.id, features[features.length - 1]);
+        continue;
+      }
+      const f = byProvince.get(p.id);
+      const r = walks.get(p.id)!.renames[k];
+      if (!f) continue;
+      const former = f.renames?.length ? f.renames[f.renames.length - 1].name : f.name;
+      const { name, etymology } = nameCity(p, r.culture, new Rng(`${seed}::city::${p.id}::rename::${k}`));
+      (f.renames ??= []).push({ ...r, name, etymology, former, suit: staticCityScore(h, p.id) });
     }
   }
 
@@ -553,7 +692,89 @@ export function buildGazetteer(h: History): Gazetteer {
   return gz;
 }
 
-/** その州の都市 */
-export function cityOf(gz: Gazetteer, province: number): Feature | undefined {
-  return gz.features.find((f) => f.kind === 'city' && f.province === province);
+/**
+ * その州の都市。year を渡すと、その年の名前（付け直しの後なら新しい名・語源・言葉）に差し替えた写しを返す。
+ * year を省くと最初の名（基層地名）のまま
+ */
+export function cityOf(gz: Gazetteer, province: number, year?: number): Feature | undefined {
+  const f = gz.features.find((x) => x.kind === 'city' && x.province === province);
+  if (!f || year === undefined || !f.renames?.length) return f;
+  const at = cityNameOfFeature(f, year);
+  return at.renames.length ? { ...f, name: at.name, etymology: at.etymology, culture: at.culture } : f;
+}
+
+function cityNameOfFeature(f: Feature, year: number): CityNameAt {
+  const renames = (f.renames ?? []).filter((r) => r.year <= year);
+  const last = renames[renames.length - 1];
+  return last
+    ? { name: last.name, etymology: last.etymology, culture: last.culture, renames, former: renames.map((r) => r.former) }
+    : { name: f.name, etymology: f.etymology, culture: f.culture, renames: [], former: [] };
+}
+
+/** その州の year の年の都市名（都市がなければ undefined）。year は記録の年と比べる（表示年は snapshotAt(h, 表示年).year を渡す） */
+export function cityNameAt(gz: Gazetteer, province: number, year: number): CityNameAt | undefined {
+  const f = gz.features.find((x) => x.kind === 'city' && x.province === province);
+  return f ? cityNameOfFeature(f, year) : undefined;
+}
+
+const manNin = (v: number) => `${(v / 1e4).toFixed(1)} 万人`;
+
+/**
+ * 都市名の由来の説明（計算値で辿れる文。year の年の名前について）: 付け直した記録（移った年・P0・支配の年数・付け直した年の人口と P0 の倍率と
+ * 境目の比較）と、year の年に続いている別の言葉の支配の区間（引き継いだ理由: P0 が境目以上／条件を待っている: 支配の年数・人口の伸びの不足）
+ */
+export function cityNameBasis(h: History, province: number, displayYear: number): string[] {
+  const gz = buildGazetteer(h);
+  // 表示年はその年の記録（snapshotAt と同じ丸め）に合わせる
+  const year = snapshotAt(h, displayYear).year;
+  const at = cityNameAt(gz, province, year);
+  if (!at) return [];
+  const { culture, year: fy } = firstCultureRecords(h);
+  const R = CITY_RENAME;
+  const cul = (c: number) => (c >= 0 ? h.cultures[c]?.name.replace(/人$/, '語') ?? `民族 #${c}` : '古い言葉');
+  const pol = (id: number) => h.polities[id]?.name ?? `国 #${id}`;
+  const lines: string[] = [];
+  const base = gz.features.find((x) => x.kind === 'city' && x.province === province)!;
+  lines.push(`最初の名: ${base.name}（${cul(base.culture)}。${fy[province]} 年の記録で最初に住んだ民族の言葉）`);
+  for (const r of at.renames) {
+    lines.push(
+      `${r.year} 年に${r.former}（${cul(r.formerCulture)}）から${r.name}（${cul(r.culture)}）へ付け直した: ${r.since} 年に${pol(r.polity)}（支配者の言葉 ${cul(r.culture)}）の領地になった時点の州の人口 ${manNin(r.p0)}（境目 ${R.capPop / 1e4} 万人未満）、` +
+        `その下で ${r.year - r.since} 年（${R.holdYears} 年以上）、${r.year} 年の人口 ${manNin(r.pop)} = 移った時点の ${r.p0 > 0 ? `${(r.pop / r.p0).toFixed(1)} 倍` : '0 人からの増加'}（${R.growth} 倍以上かつ ${R.minPop / 1e4} 万人以上）。参考: 州の静的な適合度 ${r.suit.toFixed(3)}（条件には使っていない）`,
+    );
+  }
+  const wk = walkCityNames(h, province, { culture: culture[province], year: fy[province] }, year);
+  const run = wk.run;
+  if (run) {
+    const held = wk.year - run.since;
+    const need = Math.max(R.growth * run.p0, R.minPop);
+    if (run.p0 >= R.capPop) {
+      lines.push(`${wk.year} 年の記録: ${run.since} 年に${pol(run.polity)}（支配者の言葉 ${cul(run.culture)}）の領地になった時点の州の人口 ${manNin(run.p0)} が境目 ${R.capPop / 1e4} 万人以上なので、名前を引き継ぐ（移った時点で既に大きかった町）`);
+    } else {
+      const lack = [held < R.holdYears ? `支配 ${held} 年（${R.holdYears} 年に満たない）` : `支配 ${held} 年（${R.holdYears} 年以上）`, wk.pop < need ? `人口 ${manNin(wk.pop)}（必要 ${manNin(need)} = 移った時点の ${R.growth} 倍と ${R.minPop / 1e4} 万人の大きい方、に満たない）` : `人口 ${manNin(wk.pop)}（必要 ${manNin(need)} 以上）`];
+      lines.push(`${wk.year} 年の記録: ${run.since} 年に${pol(run.polity)}（支配者の言葉 ${cul(run.culture)}）の領地になった時点の州の人口 ${manNin(run.p0)}（境目 ${R.capPop / 1e4} 万人未満）。${lack.join('、')}なので、まだ付け直していない`);
+    }
+  } else if (wk.nameCulture >= 0) {
+    lines.push(
+      wk.owner < 0 ? `${wk.year} 年の記録: どの国の領土でもない（付け直しは別の言葉の国の領地のときだけ）`
+        : wk.rulerCulture < 0 ? `${wk.year} 年の記録: 支配者の言葉（国の首都の州の民族）が記録されていないので、付け直しの対象ではない`
+          : `${wk.year} 年の記録: 支配者の言葉（${cul(wk.rulerCulture)}）が今の名の言葉と同じなので、付け直しの対象ではない`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * year の年の記録で国 polity の領内にある、付け直した都市（付け直しが year 以前のもの）。並びは最後の付け直しの新しい順・州の番号。
+ * 国の詳細の「付け直した都市」の欄に使う（首都でない都市の由来の説明を辿る入口）
+ */
+export function renamedCitiesOf(h: History, polity: number, displayYear: number): { province: number; at: CityNameAt }[] {
+  const s = snapshotAt(h, displayYear);
+  const gz = buildGazetteer(h);
+  const out: { province: number; at: CityNameAt }[] = [];
+  for (const f of gz.features) {
+    if (f.kind !== 'city' || !f.renames?.length || s.owner[f.province] !== polity) continue;
+    const at = cityNameOfFeature(f, s.year);
+    if (at.renames.length) out.push({ province: f.province, at });
+  }
+  return out.sort((a, b) => b.at.renames[b.at.renames.length - 1].year - a.at.renames[a.at.renames.length - 1].year || a.province - b.province);
 }

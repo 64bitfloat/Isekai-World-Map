@@ -1,8 +1,8 @@
 // 地図の見せ方のための分類（第 3 ラウンド §6・§7）。どちらも履歴のスナップショットから計算するだけで、歴史の計算には影響しない。
 import { HISTORY_STEP, STATE_POP, politiesAt, snapshotAt, type History } from './history';
 import { getGrid } from './sphere';
-import { ARID_NO_WATER, STATIC_PARTS, SUIT_WEIGHTS, staticSuitability } from './citySuitability';
-import { buildGazetteer } from './gazetteer';
+import { staticCityScore } from './citySuitability';
+import { buildGazetteer, cityNameAt } from './gazetteer';
 
 // ------------------------------------------------------------------ §6 空白地帯の内訳
 /**
@@ -171,18 +171,14 @@ export function placeCapitalLabel(sx: number, sy: number, r: number, width: numb
  * - 所有国がある州だけ。どの国の首都でもない州だけ（首都は首都名で書く）
  * - 1 国あたり上位 perPolity 州まで（静的な適合度の高い順、同点は州の番号の小さい方）
  * - 地図の縮尺 k ≥ scale のときだけ書く（首都名の主要国・中規模の国の段 1.8 より一段後。選んでいる国の都市は selected から）
- * - 名前は地誌（gazetteer）の都市名（首都名と同じ命名: 最初に住んだ民族の言葉の基層地名）。都市名のない州は書かない（乱数は引かない）
+ * - 名前は地誌（gazetteer）の都市名の表示年の名（首都名と同じ命名: 最初に住んだ民族の言葉の基層地名。規模で付け直した都市は付け直した年から支配者の言葉の名）。
+ *   都市名のない州は書かない（乱数は引かない）
  * - 優先順位は国名 ＞ 首都名 ＞ 都市名。首都名の後に置き、既に置いた文字と重なるなら省く（placeCapitalLabel と同じ置き方）
  */
 export const CITY_LABEL = { q: 0.75, perPolity: 3, scale: 2.4, selected: 1.8 } as const;
 
-/** 州の静的な適合度（政体の重みなし。0〜1） */
-export function staticCityScore(h: Pick<History, 'world' | 'map'>, i: number): number {
-  const st = staticSuitability(h.world, h.map)[i];
-  let sum = 0;
-  for (const k of STATIC_PARTS) sum += SUIT_WEIGHTS[k] * st.parts[k as keyof typeof st.parts];
-  return sum * (st.arid && !st.water.any ? ARID_NO_WATER : 1);
-}
+/** 州の静的な適合度（政体の重みなし。0〜1）。本体は citySuitability.ts（地誌の付け直しの説明でも使うため移した） */
+export { staticCityScore };
 
 const cityThresholdCache = new WeakMap<object, number>();
 /** 都市の候補の閾値（陸の州全体の静的な適合度の分位点 CITY_LABEL.q。地図ごとに一度） */
@@ -201,8 +197,9 @@ export interface CityLabel { province: number; polity: number; score: number; na
 export function cityLabels(h: History, year: number): CityLabel[] {
   const s = snapshotAt(h, year);
   const gz = buildGazetteer(h);
+  // 次の作業 15 周目: 名前は表示年の記録の時点の名（規模で付け直した都市は付け直した年から新しい名）
   const names = new Map<number, string>();
-  for (const f of gz.features) if (f.kind === 'city' && f.province !== undefined && !names.has(f.province)) names.set(f.province, f.name);
+  for (const f of gz.features) if (f.kind === 'city' && f.province !== undefined && !names.has(f.province)) names.set(f.province, cityNameAt(gz, f.province, s.year)!.name);
   const capitals = new Set<number>();
   for (const c of s.capital) if (c >= 0) capitals.add(c);
   const t = cityThreshold(h);

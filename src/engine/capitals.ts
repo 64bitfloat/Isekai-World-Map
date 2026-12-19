@@ -132,9 +132,12 @@ const ERA_TAG: Record<CapitalRuleEra, string> = {
   unknown: '（この歴史の記録には計算の版がなく、版 22 か版 21 以前かを記録から区別できない）',
 };
 
-/** 州の名前（都市名。名前がなければ州の番号） */
-export function provinceName(h: History, province: number): { name: string; etymology: string } {
-  const f = cityOf(buildGazetteer(h), province);
+/**
+ * 州の名前（都市名。名前がなければ州の番号）。year を渡すと、その年の記録（snapshotAt と同じ丸め）の時点の名前
+ * （次の作業 15 周目: 規模で付け直した都市は付け直した年から新しい名）。省くと最初の名（基層地名）
+ */
+export function provinceName(h: History, province: number, year?: number): { name: string; etymology: string } {
+  const f = cityOf(buildGazetteer(h), province, year === undefined ? undefined : snapshotAt(h, year).year);
   return f ? { name: f.name, etymology: f.etymology } : { name: `州 #${province}`, etymology: '最初に住んだ民族の記録がなく、名前がない' };
 }
 
@@ -185,7 +188,7 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
       const owner = s.owner[o];
       const lost = owner !== polity;
       const ref = { id: `capital:${polity}@${y}/founding-move`, target: `polity:${polity},province:${o},province:${c}`, year: y };
-      const oN = provinceName(h, o).name, cN = provinceName(h, c).name;
+      const oN = provinceName(h, o, y).name, cN = provinceName(h, c, y).name;
       const r = recorded(y - 1, y, c);
       const reasons: Claim[] = [
         claim('computed', 'earth', `${y} 年に${oN}を拠点に成立（国の記録の起源の州）。同じ ${y} 年の記録の首都は${cN}`, ref),
@@ -205,7 +208,7 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
       const owner = s.owner[prev];
       const lost = owner !== polity;
       const ref = { id: `capital:${polity}@${y}/move`, target: `polity:${polity},province:${prev},province:${c}`, year: y };
-      const oldN = provinceName(h, prev).name, newN = provinceName(h, c).name;
+      const oldN = provinceName(h, prev, y).name, newN = provinceName(h, c, y).name;
       const rest: number[] = [];
       for (let i = 0; i < s.owner.length; i++) if (s.owner[i] === polity) rest.push(i);
       const popRank = 1 + rest.filter((i) => s.population[i] > s.population[c]).length;
@@ -311,13 +314,13 @@ export function ruinsAt(h: History, year: number): Ruin[] {
         reused.push({ polity: id, year: y, after: since !== null, since, prior });
       }
     }
-    const nm = provinceName(h, cap);
+    const nm = provinceName(h, cap, seen);
     const reasons: Claim[] = [
       fellClaim,
       claim('computed', 'earth', `滅亡前に最後に記録された首都は${nm.name}（州 #${cap}。${seen} 年の記録）`, { id: `ruin:${p.id}/seen`, target: `polity:${p.id},province:${cap}`, year: seen }),
       claim('model', 'earth', `記録は 10 年ごと: ${seen} 年の記録から ${p.fell} 年の滅亡までの間に首都が移ったかは記録していないので、滅亡の時点の首都（最後の首都）とは断定しない`),
       claim('model', 'earth', 'モデル: 滅んだ国の、滅亡前に最後に記録された首都の州を遺跡の州とする（城壁・建物が残ったか、どこにあったかは計算していない）'),
-      claim('model', 'earth', `地名は最初に住んだ民族の言葉のまま残る（基層地名）: ${nm.etymology}`),
+      claim('model', 'earth', `地名は最初に住んだ民族の言葉で付き、支配者が変わっても残る（基層地名。ただし小さいうちに別の言葉の国に移り大きく育った町は付け直す）。${seen} 年の記録の名の語源: ${nm.etymology}`),
       // 後の首都化（ループ 8 の P1-4）: 後の首都の記録・前の根拠（成立か前の首都の記録）・結論を別々の根拠にする。
       // 結論は、滅亡・前の根拠・後の記録の 3 つに依存する（1 つの参照にまとめない）
       ...reused.flatMap((r) => reuseClaims(h, p.id, p.fell!, cap, r)),
@@ -348,7 +351,7 @@ function reuseClaims(h: History, x: number, fell: number, cap: number, r: Ruin['
     ? { ...claim('computed', 'earth', `${qn}の成立は ${pr.year} 年（${h.polities[x].name}の滅亡 ${fell} 年より後）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},polity:${x}`, year: pr.year }), deps: [`ruin:${x}/fell`] }
     : pr.kind === 'none'
       ? claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都の記録がない（首都なし: その国が記録にないか、首都を持たない）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity}`, year: pr.year })
-      : claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都は別の州（${provinceName(h, pr.province).name}、州 #${pr.province}）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},province:${pr.province}`, year: pr.year });
+      : claim('computed', 'earth', `${pr.year} 年の記録では、${qn}の首都は別の州（${provinceName(h, pr.province, pr.year).name}、州 #${pr.province}）`, { id: reuseRefId(x, r.polity, 'prior'), target: `polity:${r.polity},province:${pr.province}`, year: pr.year });
   const deps = [`ruin:${x}/fell`, reuseRefId(x, r.polity, 'prior'), reuseRefId(x, r.polity)];
   // 時期は記録の間で確定できる範囲だけ（ループ 9 の P1-4）: 区間内に少なくとも一度首都になった。最初の首都化の年・その後ずっと首都だったかは決めない
   const after = { ...claim('computed', 'earth', `→ 滅亡（${fell} 年）・${pr.kind === 'founded' ? `成立（${pr.year} 年）` : `${pr.year} 年の記録（${pr.kind === 'none' ? '首都なし' : '首都は別の州'}）`}・${r.year} 年の記録から、滅亡の後、${r.since}〜${r.year} 年の間に少なくとも一度この州が首都になった（記録は 10 年ごとなので、その間の最初の首都化の年や、首都であり続けたかは決めない）`,
@@ -422,7 +425,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
   const seat = foundingCapital(h, polity);
   const founding = moves.length === 0 && cap === seat;
   const era = capitalRuleEra(h);
-  const nm = provinceName(h, cap);
+  const nm = provinceName(h, cap, year);
   const irrigated = p.cells.some((c) => h.world.ecology.irrigable[c] === 1);
   const ref = (k: string) => ({ id: `capital:${polity}@${year}/${k}`, target: `polity:${polity},province:${cap}`, year });
   const facts: Claim[] = [
@@ -438,7 +441,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
     const fv = (pre: string) => (secEv.facts ?? []).find((f) => f.label.startsWith(pre));
     const fc = fv('独立後の首都の州の首都適合度'), fo = fv('独立の核の州の首都適合度'), fm = fv('独立した州');
     const deps = [fc, fo, fm].flatMap((f) => (f?.id ? [f.id] : []));
-    facts.push({ ...claim('computed', 'earth', `${pol.founded} 年の出来事「${secEv.title}」（年代記 #${secK}）: 独立した ${fm ? fm.value : '?'} 州のうち、新国の政体の重みで首都の適合度の最も高い${provinceName(h, secEv.capital).name}（州 #${secEv.capital}、${fc ? fc.value.toFixed(3) : '?'}）を首都に置いた。独立の核（建国の州）は${provinceName(h, pol.originProvince).name}（州 #${pol.originProvince}、${fo ? fo.value.toFixed(3) : '?'}）`, { id: `capital:${polity}@${year}/seat`, target: `polity:${polity},province:${secEv.capital},province:${pol.originProvince}`, year: pol.founded }), ...(deps.length ? { deps } : {}) });
+    facts.push({ ...claim('computed', 'earth', `${pol.founded} 年の出来事「${secEv.title}」（年代記 #${secK}）: 独立した ${fm ? fm.value : '?'} 州のうち、新国の政体の重みで首都の適合度の最も高い${provinceName(h, secEv.capital, pol.founded).name}（州 #${secEv.capital}、${fc ? fc.value.toFixed(3) : '?'}）を首都に置いた。独立の核（建国の州）は${provinceName(h, pol.originProvince, pol.founded).name}（州 #${pol.originProvince}、${fo ? fo.value.toFixed(3) : '?'}）`, { id: `capital:${polity}@${year}/seat`, target: `polity:${polity},province:${secEv.capital},province:${pol.originProvince}`, year: pol.founded }), ...(deps.length ? { deps } : {}) });
   }
   const site: string[] = [];
   if (p.riverMouth) site.push('大河の河口');
@@ -473,7 +476,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
       const others = scores.filter((x) => x.province !== cap).sort((a, b) => b.total - a.total || a.province - b.province);
       const wet = others.filter((x) => stAll[x.province].water.any);
       const ok = others.filter((x) => !(stAll[x.province].arid && !stAll[x.province].water.any));
-      const best = (xs: SuitScore[]) => (xs.length ? `。最も適合度の高い${provinceName(h, xs[0].province).name}（州 #${xs[0].province}、${xs[0].total.toFixed(3)}）` : '');
+      const best = (xs: SuitScore[]) => (xs.length ? `。最も適合度の高い${provinceName(h, xs[0].province, year).name}（州 #${xs[0].province}、${xs[0].total.toFixed(3)}）` : '');
       // 次の作業 11 周目: 水源の根拠のない乾燥気候の州は、水で人口収容力の上限が決まる（ecology.ts）。首都の人口が小さい理由を計算値で示す
       const aw = aridWater(h.world, p);
       if (aw.limited) {
@@ -488,7 +491,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
   }
   if (balance?.candidate) {
     const c = balance.candidate;
-    const cn = provinceName(h, c.score.province).name;
+    const cn = provinceName(h, c.score.province, year).name;
     const noChosen = era === 'v21' || era === 'unknown';
     const verdictText = balance.move
       ? `この年の値では遷都の条件を満たす（判定は 50 年ごとで、判定の時点の値で決まる${noChosen ? '。現行モデルならの値' : ''}）`

@@ -12,7 +12,7 @@ import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
 import { InfoTip, KeepScroll, SectionTitle, TabBar } from './ui';
-import { CapitalSection, PersonsSection, RuinSection } from './LoreSections';
+import { CapitalSection, PersonsSection, RenamedCitiesSection, RuinSection } from './LoreSections';
 import { polityNameOf, polityTitleOf } from './names';
 import { RenamePanel, type RenameTarget } from './RenamePanel';
 import { faithNotes } from '../engine/faithNotes';
@@ -287,6 +287,7 @@ export function NationPopup() {
           )}
         </div>
         {cur && <CapitalSection h={history} polity={polity} year={year} onRename={session ? (province, orig) => setRename({ kind: 'capital', polity, province, orig }) : undefined} />}
+        {cur && <RenamedCitiesSection h={history} polity={polity} year={year} />}
         <Composition h={history} snap={snap} id={polity} />
       </KeepScroll>
 

@@ -183,6 +183,11 @@ function EventChain({ e, h }: { e: HistEvent; h: History }) {
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
+  const setYear = useWorldStore((s) => s.setYear);
+  const setLayer = useWorldStore((s) => s.setLayer);
+  const setPoliticalMode = useWorldStore((s) => s.setPoliticalMode);
+  // 次の作業 15 周目（余裕分 1）: 航路の出来事から、その年・国家表示・その国を選んだ地図へ移る（帆走経路の線は 14 周目の表示がそのまま出る。表示だけ）
+  const voyageTarget = e.kind === 'voyage' && e.polities.length ? e.polities[0] : null;
   return (
     <details open={open} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
       <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
@@ -191,6 +196,17 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         <span className="truncate">{term(e.title)}</span>
         {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
       </summary>
+      {voyageTarget !== null && (
+        <button
+          type="button"
+          data-testid="voyage-jump"
+          onClick={() => { setLayer('political'); setPoliticalMode('nation'); setYear(e.year); selectPolity(voyageTarget); }}
+          className="mt-1 rounded border border-sky-800 px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-sky-950"
+          title="この出来事の年に移り、国家表示で関わった国を選んで、記録した航路の帆走経路の線を地図に出す"
+        >
+          地図で航路を見る（{e.year} 年・{h.polities[voyageTarget]?.name ?? `国 #${voyageTarget}`}を選ぶ）
+        </button>
+      )}
       {e.motives && (
         <div className="mt-1 flex flex-wrap gap-1">
           {e.motives.map((m, k) => {

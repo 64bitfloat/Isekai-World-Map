@@ -20,7 +20,7 @@ export function RenamePanel({ target, onClose }: { target: RenameTarget; onClose
   const [round, setRound] = useState(0);
   const [free, setFree] = useState('');
   const cands = useMemo(
-    () => (!history ? [] : target.kind === 'polity' ? polityNameCandidates(history, target.polity, year, round) : capitalNameCandidates(history, target.province, round)),
+    () => (!history ? [] : target.kind === 'polity' ? polityNameCandidates(history, target.polity, year, round) : capitalNameCandidates(history, target.province, round, 10, year)),
     [history, target, year, round],
   );
   if (!history) return null;

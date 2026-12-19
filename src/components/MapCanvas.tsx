@@ -886,7 +886,7 @@ export function MapCanvas() {
           ctx.fill();
           // 首都名: 拡大したときだけ丸印の傍に古書体の小さな字で（国名を先に置き、重なるなら首都名を省く）
           if (!capitalLabelShown({ mode, zoom: cam.zoom, scale: k, tier: tiers?.get(id), selected: selCap })) continue;
-          const name = cityNameOf(cap, provinceName(hist, cap).name);
+          const name = cityNameOf(cap, provinceName(hist, cap, yr).name);
           const size = Math.min(13, 9 + 1.2 * k);
           ctx.font = `italic 500 ${size.toFixed(1)}px ${FONT_OLDBOOK}`;
           const spacing = size * 0.06;
@@ -1523,7 +1523,7 @@ export function MapCanvas() {
           </div>
           {voyage.lines.map((L: VoyageLine) => (
             <div key={`${L.fromSea}>${L.toSea}`}>
-              {L.year}年 {L.stage === 'discover' ? '発見' : '植民'}: {cityNameOf(L.from, provinceName(history!, L.from).name)} → {cityNameOf(L.to, provinceName(history!, L.to).name)}
+              {L.year}年 {L.stage === 'discover' ? '発見' : '植民'}: {cityNameOf(L.from, provinceName(history!, L.from, L.year).name)} → {cityNameOf(L.to, provinceName(history!, L.to, L.year).name)}
               {' '}往路 {L.out ? `${L.out.days.toFixed(1)} 日・${Math.round(L.out.km / 100) * 100} km` : '経路を復元できず'} / 復路 {L.back ? `${L.back.days.toFixed(1)} 日・${Math.round(L.back.km / 100) * 100} km` : '経路を復元できず'}
             </div>
           ))}

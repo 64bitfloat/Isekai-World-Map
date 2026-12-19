@@ -3,9 +3,9 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { Pencil } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import type { History } from '../engine/history';
+import { snapshotAt, type History } from '../engine/history';
 import { BELIEVERS_NOTE, LINEAGE_NOTE, SPEAKERS_NOTE, languageDetail, languageRows, religionDetail, religionRows } from '../engine/overview';
-import { buildGazetteer } from '../engine/gazetteer';
+import { buildGazetteer, cityNameAt, cityNameBasis, renamedCitiesOf } from '../engine/gazetteer';
 import { capitalInfo, ruinsAt } from '../engine/capitals';
 import { personsOf, personsOfPolity, ROLE_NAME } from '../engine/persons';
 import { modelSummary, placeElementsText } from '../engine/languageModels';
@@ -25,6 +25,12 @@ const ROW = 'flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left tex
  */
 export function CapitalSection({ h, polity, year, onRename }: { h: History; polity: number; year: number; onRename?: (province: number, orig: string) => void }) {
   const info = useMemo(() => capitalInfo(h, polity, year), [h, polity, year, h.snapshots.length]);
+  // 次の作業 15 周目: 名前の由来（規模による付け直し・引き継ぎ）を計算値で辿る文と、表示年までの旧名
+  const origin = useMemo(() => {
+    if (!info) return null;
+    const at = cityNameAt(buildGazetteer(h), info.province, snapshotAt(h, year).year);
+    return { renames: at?.renames ?? [], basis: cityNameBasis(h, info.province, year) };
+  }, [h, info, year, h.snapshots.length]);
   if (!info) return null;
   const name = cityNameOf(info.province, info.name);
   const ety = splitMeta(info.etymology);
@@ -58,6 +64,17 @@ export function CapitalSection({ h, polity, year, onRename }: { h: History; poli
         </button>
       )}
       {name === info.name && <p className="text-[10px] text-slate-400">{ety.body || info.etymology}</p>}
+      {origin && origin.renames.length > 0 && (
+        <p className="text-[10px] text-slate-400" data-testid="city-former-names">
+          旧名: {origin.renames.map((r) => `${r.former}（${r.year} 年まで）`).join('、')}
+        </p>
+      )}
+      {origin && origin.basis.length > 0 && (
+        <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5" data-testid="city-name-basis">
+          <summary className="cursor-pointer text-[10px] text-sky-300">名前の由来（{origin.renames.length ? `付け直し ${origin.renames.length} 回` : '付け直しなし'}・計算値）</summary>
+          <ul className="mt-0.5 space-y-0.5 text-[10px] text-slate-300">{origin.basis.map((x, k) => <li key={k}>{x}</li>)}</ul>
+        </details>
+      )}
       <div className="mt-1 space-y-0.5">{info.facts.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
       {info.chain.length > 0 && (
         <details className="mt-1 rounded bg-slate-950/60 px-1.5 py-0.5">
@@ -65,6 +82,34 @@ export function CapitalSection({ h, polity, year, onRename }: { h: History; poli
           <div className="mt-0.5 space-y-0.5">{info.chain.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
         </details>
       )}
+    </div>
+  );
+}
+
+/**
+ * 付け直した都市（次の作業 15 周目）: 表示年の領内で、規模で支配者の言葉に付け直した都市。名前・旧名と、由来の計算値（移った年・P0・支配の年数・人口の伸び・境目）。
+ * 付け直した都市がなければ出さない
+ */
+export function RenamedCitiesSection({ h, polity, year }: { h: History; polity: number; year: number }) {
+  const list = useMemo(() => renamedCitiesOf(h, polity, year).map((x) => ({ ...x, basis: cityNameBasis(h, x.province, year) })), [h, polity, year, h.snapshots.length]);
+  if (!list.length) return null;
+  return (
+    <div data-testid="renamed-cities">
+      <SectionTitle info={<p className="text-slate-300">別の言葉の国に移った時点の州の人口が小さく、その国の下で大きく育った町は、支配者の言葉で付け直す（境目は計算値と並べて示す）。移った時点で既に大きかった町は名前を引き継ぐ。</p>}>
+        付け直した都市 {list.length}
+      </SectionTitle>
+      <ul className="space-y-0.5">
+        {list.map((x) => (
+          <li key={x.province}>
+            <details className="rounded bg-slate-950/60 px-1.5 py-0.5">
+              <summary className="cursor-pointer text-[11px] text-slate-200">
+                {cityNameOf(x.province, x.at.name)} <span className="text-[10px] text-slate-400">旧名 {x.at.former.join('・')}（{x.at.renames[x.at.renames.length - 1].year} 年に付け直し）</span>
+              </summary>
+              <ul className="mt-0.5 space-y-0.5 text-[10px] text-slate-300">{x.basis.map((t, k) => <li key={k}>{t}</li>)}</ul>
+            </details>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { polityTitle, snapshotAt, type History } from '../engine/history';
 import type { NameOverrides } from '../engine/historySession';
 import { applyElement, modelWord, placeElement, PLACE_SENSE_NAME, type ModelLanguage, type PlaceSense } from '../engine/languageModels';
 import { languageName, languageOf } from '../engine/language';
-import { buildGazetteer } from '../engine/gazetteer';
+import { buildGazetteer, cityOf } from '../engine/gazetteer';
 import { provinceName } from '../engine/capitals';
 import { Rng } from '../engine/random';
 import { useWorldStore } from '../store/useWorldStore';
@@ -133,9 +133,12 @@ function capitalSenses(h: History, province: number): PlaceSense[] {
   return xs;
 }
 
-/** 首都名の候補: その町に最初に住んだ民族の言語（地名の命名と同じ）の語根 1〜2 音節＋立地の地名要素。語義つき */
-export function capitalNameCandidates(h: History, province: number, round: number, n = 10): NameCandidate[] {
-  const city = buildGazetteer(h).features.find((f) => f.kind === 'city' && f.province === province);
+/**
+ * 首都名の候補: その町の今の名の言語（地名の命名と同じ。最初に住んだ民族の言語、規模で付け直した後は付け直した言語）の
+ * 語根 1〜2 音節＋立地の地名要素。語義つき。year を省くと最初の名の言語
+ */
+export function capitalNameCandidates(h: History, province: number, round: number, n = 10, year?: number): NameCandidate[] {
+  const city = cityOf(buildGazetteer(h), province, year === undefined ? undefined : snapshotAt(h, year).year);
   const cul = city?.culture ?? -1;
   const model = cul >= 0 ? languageOf(h, cul)?.model ?? null : null;
   if (!model) return [];
@@ -143,7 +146,7 @@ export function capitalNameCandidates(h: History, province: number, round: numbe
   const senses = capitalSenses(h, province).filter((s) => model.place[s]?.length);
   if (!senses.length) return [];
   const r = new Rng(`ui-rename|capital|${h.world.params.seed}|${province}|${round}`);
-  const seen = new Set<string>([provinceName(h, province).name]);
+  const seen = new Set<string>([provinceName(h, province, year).name]);
   const out: NameCandidate[] = [];
   for (let k = 0; k < n * 6 && out.length < n; k++) {
     const sense = senses[Math.floor(r.next() * senses.length) % senses.length];

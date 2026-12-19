@@ -228,3 +228,14 @@ export function topParts(s: SuitScore, n = 3): { part: SuitPart; contrib: number
     .slice(0, n);
 }
 
+
+/**
+ * 州の静的な適合度（政体の重みなし。0〜1）: 静的な要素の基本の重みの和 × 乾燥・水源なしの倍率。政体・人口・交易に依らない。
+ * 都市名の表示（mapStatus.ts の都市の候補）と、都市名の付け直しの説明（gazetteer.ts の参考値）で使う
+ */
+export function staticCityScore(h: { world: World; map: ProvinceMap }, i: number): number {
+  const st = staticSuitability(h.world, h.map)[i];
+  let sum = 0;
+  for (const k of STATIC_PARTS) sum += SUIT_WEIGHTS[k] * st.parts[k as keyof typeof st.parts];
+  return sum * (st.arid && !st.water.any ? ARID_NO_WATER : 1);
+}

@@ -249,7 +249,7 @@ describe('4. 首都', () => {
     for (const id of alive.slice(0, 20)) {
       const c = capitalInfo(h, id, Y)!;
       expect(c.province).toBe(s.capital[id]);
-      const city = cityOf(gz, c.province);
+      const city = cityOf(gz, c.province, s.year); // 次の作業 15 周目: 首都名は表示年の記録の時点の名
       if (city) expect(c.name).toBe(city.name);
     }
   });

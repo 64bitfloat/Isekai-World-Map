@@ -147,7 +147,8 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
         expect(caps.has(c.province)).toBe(false);
         expect(c.score).toBeGreaterThanOrEqual(t);
         expect(c.score).toBeCloseTo(staticCityScore(h, c.province), 12);
-        expect(c.name).toBe(cityOf(gz, c.province)!.name);
+        // 次の作業 15 周目: 名前は表示年の記録の時点の名（規模で付け直した都市は付け直した年から新しい名）
+        expect(c.name).toBe(cityOf(gz, c.province, s.year)!.name);
         per.set(c.polity, (per.get(c.polity) ?? 0) + 1);
       }
       for (const v of per.values()) expect(v).toBeLessThanOrEqual(CITY_LABEL.perPolity);
