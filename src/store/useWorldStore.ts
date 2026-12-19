@@ -54,6 +54,14 @@ interface WorldState {
   /** マナタブの流動の粒子のアニメーション（表示のみ。次の作業 14 周目。既定は海流と同じく「視差効果を減らす」設定がなければ動かす） */
   animateMana: boolean;
   setAnimateMana: (v: boolean) => void;
+  /** 民族・語族の表示に重ねる言語の移動の矢印 / 人類の移動（外洋の航路の発見・植民）の矢印（次の作業 16 周目。表示のみ。既定は描く） */
+  showLangMoves: boolean;
+  setShowLangMoves: (v: boolean) => void;
+  showPeopleMoves: boolean;
+  setShowPeopleMoves: (v: boolean) => void;
+  /** 移動の矢印の上を流れる粒子のアニメーション（既定は海流・マナと同じく「視差効果を減らす」設定がなければ動かす） */
+  animateMoves: boolean;
+  setAnimateMoves: (v: boolean) => void;
   /** 政治レイヤーの塗り分け: 国家 / 民族 / 宗教 */
   politicalMode: PoliticalMode;
   setPoliticalMode: (m: PoliticalMode) => void;
@@ -242,6 +250,9 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   showGoods: false,
   animateCurrents: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   animateMana: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  showLangMoves: true,
+  showPeopleMoves: true,
+  animateMoves: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
   deleteRecord: (cell) => {
@@ -277,6 +288,9 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setShowGoods: (showGoods) => set({ showGoods }),
   setAnimateCurrents: (animateCurrents) => set({ animateCurrents }),
   setAnimateMana: (animateMana) => set({ animateMana }),
+  setShowLangMoves: (showLangMoves) => set({ showLangMoves }),
+  setShowPeopleMoves: (showPeopleMoves) => set({ showPeopleMoves }),
+  setAnimateMoves: (animateMoves) => set({ animateMoves }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),
 

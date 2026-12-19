@@ -44,6 +44,7 @@ import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
 import { MANA_FLOW, airLossAt, airVelocityAt, airVelocityCell, ambientLevel, manaFlowField, spawnCell } from '../renderer/manaFlow';
 import { pathPolylines, voyageLines, type VoyageLine } from '../renderer/voyageRoutes';
+import { ARROW_STYLE, LANG_LABEL, MOVE_ARROWS, MOVE_ANIM, PEOPLE_LABEL, arrowAlpha, arrowGeom, movesAt, pointOn, type LangMoveKind, type PeopleMoveKind } from '../renderer/migrationArrows';
 
 /**
  * 地図の文字の書体。和文（国名は片仮名＋漢字）は明朝（Shippori Mincho B1）。英字・数字だけ、
@@ -120,6 +121,23 @@ function effectiveLayer(l: LayerId): LayerId {
   return def && def.phase === null ? l : 'atlas';
 }
 
+/** 移動の矢印の凡例のボタン（凡例は pointer-events-none なのでボタンだけ押せるようにする） */
+const MOVE_BTN = 'pointer-events-auto rounded-full border border-[#a08660] px-2 py-0.5 text-[10px] text-[#3a2814] hover:bg-[#e8d8b0]';
+
+/** 移動の矢印の凡例の見本（地図と同じ ARROW_STYLE: 線種・矢じり・起点の印・直線か弧か） */
+function MoveSample({ k }: { k: `${'language' | 'people'}:${string}` }) {
+  const s = ARROW_STYLE[k];
+  const col = `rgb(${s.rgb})`;
+  return (
+    <svg width="26" height="12" aria-hidden="true" className="shrink-0">
+      <path d={s.arc ? 'M2 10 Q10 1 19 6' : 'M2 6 L19 6'} fill="none" stroke={col} strokeWidth={s.width} strokeDasharray={s.dash.length ? s.dash.join(' ') : undefined} />
+      {s.head === 'filled' ? <path d="M18 2.5 L24.5 6 L18 9.5 Z" fill={col} /> : <path d="M18 2.5 L24.5 6 L18 9.5" fill="none" stroke={col} strokeWidth="1.3" />}
+      {s.start === 'circle' && <circle cx="3" cy="6" r="2.3" fill="#f4e8cc" stroke={col} strokeWidth="1.1" />}
+      {s.start === 'square' && <rect x="1" y="4" width="4" height="4" fill={col} />}
+    </svg>
+  );
+}
+
 export function MapCanvas() {
   const world = useWorldStore((s) => s.world);
   const layer = useWorldStore((s) => s.layer);
@@ -167,6 +185,14 @@ export function MapCanvas() {
   const setAnimateCurrents = useWorldStore((s) => s.setAnimateCurrents);
   const animateMana = useWorldStore((s) => s.animateMana);
   const setAnimateMana = useWorldStore((s) => s.setAnimateMana);
+  // 移動の矢印の出し隠し・動きと凡例（次の作業 16 周目。民族・語族の表示のときだけ。地図の矢印と同じ一覧: renderer/migrationArrows.ts）
+  const showLangMoves = useWorldStore((s) => s.showLangMoves);
+  const setShowLangMoves = useWorldStore((s) => s.setShowLangMoves);
+  const showPeopleMoves = useWorldStore((s) => s.showPeopleMoves);
+  const setShowPeopleMoves = useWorldStore((s) => s.setShowPeopleMoves);
+  const animateMoves = useWorldStore((s) => s.animateMoves);
+  const setAnimateMoves = useWorldStore((s) => s.setAnimateMoves);
+  const moves = layer === 'political' && (politicalMode === 'culture' || politicalMode === 'family') && history && history.world === world && history.snapshots.length ? movesAt(history, year) : null;
   // 帆走経路の凡例（国家表示で国を選んだときだけ。地図の線と同じ一覧: renderer/voyageRoutes.ts）
   const voyage = layer === 'political' && politicalMode === 'nation' && polity !== null && history && history.world === world ? voyageLines(history, year, polity) : null;
 
@@ -825,6 +851,81 @@ export function MapCanvas() {
       ctx.lineCap = 'butt';
     }
 
+    // 言語・人類の移動の矢印（次の作業 16 周目。表示専用: renderer/migrationArrows.ts）: 民族・語族の表示のとき、表示年の記録から
+    // 言語は MOVE_ARROWS.langWindow 年・人類は peopleWindow 年さかのぼった記録の変化を描く（新しいほど濃い。静止画でも読めるよう粒子とは別に常に描く）。
+    // 種類は線種・矢じり（塗り / 開き）・起点の印（丸 / 四角）・直線か弧か（人類は弧）で分ける（色だけに頼らない）。語族の祖は二重丸（矢印なし）
+    if (lyr === 'political' && hist && (modeRef.current === 'culture' || modeRef.current === 'family') && hist.snapshots.length && (st.showLangMoves || st.showPeopleMoves)) {
+      const mv = movesAt(hist, yearRef.current);
+      const zk = Math.max(1, Math.sqrt(tw / RENDER_W));
+      const offs = [tiles[0] - tw, ...tiles, tiles[tiles.length - 1] + tw];
+      const list = [...(st.showPeopleMoves ? mv.people : []), ...(st.showLangMoves ? mv.lang : [])].sort((a, b) => a.year - b.year);
+      // 線の設定はこの区間だけ（後の国名・首都の描画の線の設定を変えない）
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const a of list) {
+        if (a.from === a.to) continue;
+        const sty = ARROW_STYLE[`${a.layer}:${a.kind}`];
+        const g = arrowGeom(hist, a);
+        const al = arrowAlpha(mv.year - a.year, a.layer === 'language' ? MOVE_ARROWS.langWindow : MOVE_ARROWS.peopleWindow);
+        for (const x0 of offs) {
+          const ax = x0 + g.ax * tw, ay = top + g.ay * th, bx = x0 + g.bx * tw, by = top + g.by * th, cx = x0 + g.cx * tw, cy = top + g.cy * th;
+          if (Math.max(ax, bx, cx) < -20 || Math.min(ax, bx, cx) > w + 20) continue;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.quadraticCurveTo(cx, cy, bx, by);
+          // 下地の淡い縁取り（民族の塗りの上でも読めるように）→ 種類の線
+          ctx.setLineDash([]);
+          ctx.lineWidth = sty.width * zk + 2.4;
+          ctx.strokeStyle = `rgba(250,244,228,${(0.65 * al).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash(sty.dash.map((d) => d * zk));
+          ctx.lineWidth = sty.width * zk;
+          ctx.strokeStyle = `rgba(${sty.rgb},${(0.95 * al).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle;
+          // 矢じり（終点の向き = 制御点 → 終点）
+          const ang = Math.atan2(by - cy, bx - cx), hl = (5 + 1.5 * sty.width) * zk;
+          ctx.beginPath();
+          ctx.moveTo(bx - hl * Math.cos(ang - 0.5), by - hl * Math.sin(ang - 0.5));
+          ctx.lineTo(bx, by);
+          ctx.lineTo(bx - hl * Math.cos(ang + 0.5), by - hl * Math.sin(ang + 0.5));
+          if (sty.head === 'filled') { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+          // 起点の印: 分化 = 丸（元の民族の故地）、植民で持ち込まれた言葉 = 四角（港の州）
+          if (sty.start === 'circle') {
+            ctx.beginPath();
+            ctx.arc(ax, ay, 2.6 * zk, 0, Math.PI * 2);
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+          } else if (sty.start === 'square') {
+            const r = 2.4 * zk;
+            ctx.fillRect(ax - r, ay - r, 2 * r, 2 * r);
+          }
+        }
+      }
+      if (st.showLangMoves) {
+        ctx.lineWidth = 1.4;
+        for (const r of mv.roots) {
+          const c = hist.map.provinces[r.province]?.center;
+          if (c === undefined) continue;
+          const al = arrowAlpha(mv.year - r.year, MOVE_ARROWS.langWindow);
+          const gx = c % grid.W, gy = (c - gx) / grid.W;
+          ctx.strokeStyle = `rgba(60,30,10,${(0.9 * al).toFixed(3)})`;
+          for (const x0 of tiles) {
+            const sx = x0 + ((gx + 0.5) / grid.W) * tw, sy = top + ((gy + 0.5) / grid.H) * th;
+            if (sx < -10 || sx > w + 10) continue;
+            for (const rr of [3, 6]) {
+              ctx.beginPath();
+              ctx.arc(sx, sy, rr * zk, 0, Math.PI * 2);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+      ctx.restore();
+    }
+
     // 国名と首都
     if (lyr === 'political' && hist) {
       const yr = yearRef.current;
@@ -1047,7 +1148,7 @@ export function MapCanvas() {
   const sessionRev = useWorldStore((s) => s.sessionRev);
   const focus = useWorldStore((s) => s.focus);
   const highlight = useWorldStore((s) => s.highlight);
-  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, requestDraw]);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, showLangMoves, showPeopleMoves, requestDraw]);
   // 「対象地域を見る」: その地点を中心に拡大する
   useEffect(() => {
     if (!focus) return;
@@ -1278,6 +1379,78 @@ export function MapCanvas() {
       clear();
     };
   }, [world, layer, animateMana]);
+
+  // 言語・人類の移動の矢印の上を流れる粒子（次の作業 16 周目）: 地図に描いた矢印（movesAt。表示年の窓の中の記録の変化）と同じ一覧の
+  // 起点 → 終点を MOVE_ANIM.periodMs で 1 周する点（言語 = 丸、人類 = 菱形）。表示のみ（乱数は使わない。位相は州の番号で決める）。
+  // 表示年は毎コマ読み直すので、再生・年送り・年の直接指定のどれでもその年の矢印に切り替わる。海流・マナの粒子と同じ層を使うが、
+  // タブが排他（政治タブの民族・語族の表示のときだけ動く）なので重ならない。止めるときは凡例のボタン（既定は「視差効果を減らす」設定に従う）
+  useEffect(() => {
+    const cv = overlayRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const clear = () => {
+      const { w, h, dpr } = sizeRef.current;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.max(1, Math.round(w * dpr));
+        cv.height = Math.max(1, Math.round(h * dpr));
+        cv.style.width = `${w}px`;
+        cv.style.height = `${h}px`;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    };
+    const wld = world;
+    if (!wld || layer !== 'political' || !animateMoves || (politicalMode !== 'culture' && politicalMode !== 'family') || (!showLangMoves && !showPeopleMoves)) return;
+    clearParticlesRef.current = clear;
+    clear();
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < MOVE_ANIM.frameMs) return;
+      last = now;
+      clear();
+      const vw = viewRef.current;
+      const hist = historyRef.current;
+      if (!vw || !hist || hist.world !== wld || !hist.snapshots.length) return;
+      const { tiles, top, tw, th, w, h, dpr, zoom } = vw;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const mv = movesAt(hist, yearRef.current);
+      const zk = Math.min(1.8, Math.sqrt(zoom));
+      const offs = [tiles[0] - tw, ...tiles, tiles[tiles.length - 1] + tw];
+      const list = [...(showPeopleMoves ? mv.people : []), ...(showLangMoves ? mv.lang : [])];
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(250,244,228,0.9)';
+      for (const a of list) {
+        if (a.from === a.to) continue;
+        const sty = ARROW_STYLE[`${a.layer}:${a.kind}`];
+        const g = arrowGeom(hist, a);
+        const t = (now / MOVE_ANIM.periodMs + ((a.from * 37 + a.to * 101) % 97) / 97) % 1;
+        const [px, py] = pointOn(g, t);
+        const al = arrowAlpha(mv.year - a.year, a.layer === 'language' ? MOVE_ARROWS.langWindow : MOVE_ARROWS.peopleWindow);
+        ctx.fillStyle = `rgba(${sty.rgb},${al.toFixed(3)})`;
+        for (const x0 of offs) {
+          const sx = x0 + px * tw, sy = top + py * th;
+          if (sx < -6 || sx > w + 6 || sy < -6 || sy > h + 6) continue;
+          ctx.beginPath();
+          if (a.layer === 'people') {
+            const r = 3.4 * zk;
+            ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); ctx.closePath();
+          } else {
+            ctx.arc(sx, sy, 2.2 * zk, 0, Math.PI * 2);
+          }
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      clear();
+    };
+  }, [world, layer, animateMoves, politicalMode, showLangMoves, showPeopleMoves]);
 
   // 地図の文字の書体（ウェブフォント）が読み込めたら描き直す。Canvas は CSS と違って書体の到着で自動では描き直さないので、
   // 先に読み込みを頼み、読み込みが終わるたび（和文は字の範囲ごとに分けて届く）に描き直す
@@ -1532,6 +1705,54 @@ export function MapCanvas() {
           </div>
           {voyage.omitted > 0 && <div className="text-[#6a5238]">ほかに {voyage.omitted} 組（線は省略）</div>}
           {voyage.legacy > 0 && <div className="text-[#6a5238]">組が記録されていない古い版の記録 {voyage.legacy} 件は線を描かない</div>}
+        </div>
+      )}
+      {moves && (
+        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="moves-legend">
+          <div className="font-semibold">言語と人の移動（{moves.year} 年の記録まで）</div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={MOVE_BTN} aria-pressed={showLangMoves} onClick={() => setShowLangMoves(!showLangMoves)}>
+              {showLangMoves ? '言語の移動を隠す' : '言語の移動を出す'}
+            </button>
+            <button type="button" className={MOVE_BTN} aria-pressed={showPeopleMoves} onClick={() => setShowPeopleMoves(!showPeopleMoves)}>
+              {showPeopleMoves ? '人の移動を隠す' : '人の移動を出す'}
+            </button>
+          </div>
+          {showLangMoves && (
+            <>
+              <div className="mt-1 border-t border-[#c8b48c] pt-1 font-semibold">言語（州の民族の 10 年ごとの記録の変化。{MOVE_ARROWS.langWindow} 年前まで）</div>
+              {(Object.keys(LANG_LABEL) as LangMoveKind[]).map((k) => (
+                <div key={k} className="flex items-center gap-1.5"><MoveSample k={`language:${k}`} />{LANG_LABEL[k]}</div>
+              ))}
+              <div className="flex items-center gap-1.5">
+                <svg width="26" height="12" aria-hidden="true" className="shrink-0"><circle cx="12" cy="6" r="2.5" fill="none" stroke="#3c1e0a" strokeWidth="1.2" /><circle cx="12" cy="6" r="5" fill="none" stroke="#3c1e0a" strokeWidth="1.2" /></svg>
+                語族の祖が現れた州（祖なので由来の記録はない。矢印なし）
+              </div>
+              <div className="text-[#6a5238]">
+                矢印 {moves.lang.length} 本{moves.langTotal > moves.lang.length ? `（ほかに ${moves.langTotal - moves.lang.length} 本は省略。新しい順に ${MOVE_ARROWS.maxLang} 本まで）` : ''}。
+                由来を記録で辿れない変化 {moves.unknown} 件は矢印を引かない{moves.splitMembers > 0 ? `。分化で一緒に新しい民族になった隣の州 ${moves.splitMembers} 州は建国の州への矢印に含める` : ''}
+              </div>
+              <div className="text-[#6a5238]">
+                農耕の伝播・同化は、どの隣の州から伝わったかを記録していないので、条件を満たす隣の州から決まった順で 1 つ選んで引く（農耕: 始まりが最も早い州、同化: 同じ国 → 人口の多い州 → 番号の小さい州）
+              </div>
+            </>
+          )}
+          {showPeopleMoves && (
+            <>
+              <div className="mt-1 border-t border-[#c8b48c] pt-1 font-semibold">人（外洋の航路の記録。{MOVE_ARROWS.peopleWindow} 年前まで）</div>
+              {(Object.keys(PEOPLE_LABEL) as PeopleMoveKind[]).map((k) => (
+                <div key={k} className="flex items-center gap-1.5"><MoveSample k={`people:${k}`} />{PEOPLE_LABEL[k]}</div>
+              ))}
+              <div className="text-[#6a5238]">
+                矢印 {moves.people.length} 本{moves.peopleTotal > moves.people.length ? `（ほかに ${moves.peopleTotal - moves.people.length} 本は省略）` : ''}。
+                州の間で人口を動かす計算はないので、人の移動として描くのは外洋の航路の記録（発見・植民）だけ。移った人数は計算していない。線は港と到着の州を結ぶ弧で、実際の帆走の経路は国家表示で国を選ぶと出る
+              </div>
+            </>
+          )}
+          <div className="text-[#6a5238]">新しい記録ほど濃く、窓の端ほど薄い。動きは矢印の起点から終点へ流れる点（言語 = 丸、人 = 菱形）</div>
+          <button type="button" className={MOVE_BTN} aria-pressed={animateMoves} onClick={() => setAnimateMoves(!animateMoves)}>
+            {animateMoves ? '移動の動きを止める' : '移動を動かす'}
+          </button>
         </div>
       )}
       {world && <ControlBar />}
