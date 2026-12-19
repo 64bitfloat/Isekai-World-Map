@@ -90,6 +90,11 @@ describe('往復は同じ出発・到着の地点の組でだけ成立する（P
     // 航続日数を 8.5 日にすると A ↔ B（8・8）だけが残る。8 日未満なら成り立つ組はない
     expect(roundTripAt(pf, [B, C], 8.5).trip).toMatchObject({ fromSea: A, toSea: B });
     expect(roundTripAt(pf, [B, C], 7.5).trip).toBeNull();
+    // 入力が未整列でも同点の扱いは同じ（番号の小さい組。Codex 13周目レビュー別件）
+    const pf2 = synthetic([D, A], [C, B],
+      { [`${A}>${B}`]: 8, [`${D}>${C}`]: 6, [`${A}>${C}`]: 7 },
+      { [`${A}>${B}`]: 8, [`${D}>${C}`]: 10, [`${A}>${C}`]: 9 });
+    expect(roundTripAt(pf2, [C, B], 30).trip).toMatchObject({ fromSea: A, toSea: B });
   });
 });
 

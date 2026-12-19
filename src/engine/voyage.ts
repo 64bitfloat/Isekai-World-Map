@@ -264,12 +264,15 @@ export interface RoundTrip {
  * 成り立つ組のうち往路＋復路の日数が最小のもの（同点は出発の海岸セル・到着の海岸セルの番号の小さい方）を trip に返す。
  * outReach: 往路だけなら range 日以内で着ける組がある（trip が null でこれが true なら、一方通行か、往路と復路が別の組でしか成り立たない先）
  */
-export function roundTripAt(pf: PortFields, cells: readonly number[], range: number): { trip: RoundTrip | null; outReach: boolean } {
+export function roundTripAt(pf: PortFields, cellsIn: readonly number[], range: number): { trip: RoundTrip | null; outReach: boolean } {
+  // 同点の扱い（番号の小さい組）を入力の並びによらず守るため、走査は番号順にする（Codex 13周目レビュー別件）
+  const cells = [...cellsIn].sort((a, b) => a - b);
+  const sources = pf.sources.map((s, k) => ({ s, k })).sort((a, b) => a.s - b.s);
   let trip: RoundTrip | null = null, bestSum = Infinity, outReach = false;
   let any = false;
   for (const c of cells) { const sl = pf.idx.slot[c]; if (sl >= 0 && pf.anyOut[sl] <= range) { any = true; break; } }
   if (!any) return { trip, outReach };
-  for (let k = 0; k < pf.sources.length; k++) {
+  for (const { k } of sources) {
     const od = pf.outDays[k], bd = pf.backDays[k];
     for (const c of cells) {
       const sl = pf.idx.slot[c];
