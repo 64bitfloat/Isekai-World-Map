@@ -19,7 +19,7 @@ import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
-import { COLONY, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastSeaCells, fieldAt, linkComponents, navigation, oceanField, type OceanField } from './voyage';
+import { COLONY, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, linkComponents, navigation, portFields, roundTripAt, type PortFields, type RoundTrip } from './voyage';
 
 /**
  * 年代記の連鎖の 1 段。生成する箇所で主張の型（性質・対象の由来）を決める（文章を検索して型を決めない）。
@@ -742,7 +742,8 @@ export interface History {
   /** 州 → 農耕の始まった年（未到達は NaN） */
   agricultureYear: Float32Array;
   /**
-   * 外洋の航路（次の作業 12 周目、版 26 以降）: 陸路と近海の海路でつながらない州のまとまりの間で、往復とも航続日数以内に成り立った航路。
+   * 外洋の航路（次の作業 12 周目、版 26 以降）: 陸路と近海の海路でつながらない州のまとまりの間で、往復とも航続日数以内に成り立った航路
+   * （版 27 以降は同じ出発・到着の海岸セルの組で往復とも。版 26 は往路と復路を別々に最小化していた）。
    * 発見・交易・植民の出来事（kind = 'voyage'）と同じ記録。古い歴史にはない
    */
   oceanRoutes?: OceanRoute[];
@@ -774,12 +775,18 @@ export interface OceanRoute {
   backDays: number;
   outKm: number;
   backKm: number;
+  /**
+   * 往路・復路の日数が指す組（版 27 以降）: 港の州の海岸セル fromSea（出発 = 帰着）と、到着の州の海岸セル toSea（到着 = 復路の出発）。
+   * 往路は fromSea → toSea、復路は toSea → fromSea。版 26 以前の記録にはない（往路と復路を別々に最小化していたので組がない）
+   */
+  fromSea?: number;
+  toSea?: number;
   /** 発見の時の発見した国の外洋の航続日数 */
   range: number;
   /** 航路に交易の流れが初めて出た年（なければ null） */
   tradeYear: number | null;
-  /** 植民（年・州・植民した国） */
-  colonies: { year: number; province: number; polity: number }[];
+  /** 植民（年・州・植民した国。版 27 以降は往復の組の海岸セルと、その組の往路・復路の日数も） */
+  colonies: { year: number; province: number; polity: number; fromSea?: number; toSea?: number; outDays?: number; backDays?: number }[];
 }
 
 /** 興亡の詰まりどころを測るための関門の通過数 */
@@ -803,7 +810,10 @@ export interface HistoryDiag {
   /** 首都の陥落（残る州のある国） → 中央の崩壊（地方政権の分立） */
   capitalLost: number;
   collapse: number;
-  /** 外洋: 往路は航続日数以内だが復路が成り立たない（一方通行の漂着。航路として記録しない）先を見つけた回数（版 26 以降） */
+  /**
+   * 外洋: 往路は航続日数以内だが復路が成り立たない（一方通行の漂着。航路として記録しない）先を見つけた回数（版 26 以降）。
+   * 版 27 以降は「往路が航続日数以内の組はあるが、同じ組で復路も航続日数以内の組がない」先（往路と復路が別の海岸の組でしか成り立たない先を含む）
+   */
   oceanOneWay?: number;
   /** 勢いのある国への小国の服属 */
   submit: number;
@@ -992,8 +1002,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 26（次の作業 12 周目）: 陸路・近海でつながらない大きなまとまりに独立の農耕の起源を置き、外洋の航路（voyage.ts。外洋航海の能力 → 発見 → 交易 → 植民、
  *   往路・復路の日数は海流と卓越風で別に計算）を足した。乾燥気候で水源の根拠がない州は、独立の候補になる人口の基準を ÷ ARID_NO_WATER にした（secessionPopThreshold）。
  *   乱数は新たに引かない（乱数の版は 3 のまま）が、農耕の伝播・国家形成・独立の候補が変わり乱数を引く位置がずれるので、接触と関係のない地域を含めて歴史の結果が変わる
+ * 27（次の作業 13 周目、Codex 12 周目レビューの P1）: 外洋の航路の発見・植民で、往路と復路を別々に最小化するのをやめ、港の州の海岸セル s と
+ *   到着の州の海岸セル c の同じ組で往路 s → c・復路 c → s がともに航続日数以内のときだけ成立とした（voyage.ts roundTripAt。組の海岸セルを
+ *   OceanRoute.fromSea / toSea と植民の記録に残す）。oceanField は航続日数の上限を超える値を場に書かないようにした（上限以内の値は同じ）。
+ *   判定の規則が変わるので、測った世界で歴史が変わらなくても版を上げる（版 26 の保存は saveMismatch で版の違いを示す）。乱数は新たに引かない（乱数の版は 3 のまま）
  */
-export const HISTORY_ENGINE_VERSION = 26;
+export const HISTORY_ENGINE_VERSION = 27;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1949,12 +1963,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // ---- 外洋の航路の探索・交易・植民（次の作業 12 周目、版 26）: NAV.every 年ごと（交易網の更新の後）。乱数は使わない
   /** 州 → 州に接する帆走できる海のセル（海岸の外側） */
   const coastSea = P.map((p) => coastSeaCells(world, p));
-  /** 港の州 → 往路（出発）・復路（帰着）の日数の場（世界だけで決まるので一度だけ計算する） */
-  const fieldCache = new Map<number, { out: OceanField; back: OceanField }>();
+  const coastIdx = coastIndex(coastSea);
+  /**
+   * 港の州 → 港の海岸セルごとの往路・復路の日数の場（世界だけで決まるので一度だけ計算する。版 27）。
+   * 往復の成立は roundTripAt で、同じ出発の海岸セル・同じ到着の海岸セルの組についてだけ判定する
+   */
+  const fieldCache = new Map<number, PortFields>();
   const fieldsOf = (port: number) => {
     let f = fieldCache.get(port);
     if (!f) {
-      f = { out: oceanField(world, coastSea[port], false, NAV.rangeDays), back: oceanField(world, coastSea[port], true, NAV.rangeDays) };
+      f = portFields(world, coastSea[port], coastIdx, NAV.rangeDays);
       fieldCache.set(port, f);
     }
     return f;
@@ -2015,21 +2033,22 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const nav = navigation(year, coastalPop, home >= 0);
       if (!nav.capable || home < 0) continue;
       const f = fieldsOf(home);
-      let best = -1, bestOut = { days: Infinity, km: Infinity }, bestBack = { days: Infinity, km: Infinity };
+      let best = -1, bestTrip: RoundTrip | null = null;
       for (let t = 0; t < n; t++) {
         if (!P[t].coastal || landGroup[t] === landGroup[home] || P[t].capacity <= 0 || contacted.has(pairKey(landGroup[home], landGroup[t]))) continue;
-        const out = fieldAt(f.out, coastSea[t]);
-        if (out.days > nav.range) continue;
-        const back = fieldAt(f.back, coastSea[t]);
-        if (back.days > nav.range) { diag.oceanOneWay = (diag.oceanOneWay ?? 0) + 1; continue; }
-        if (out.days + back.days < bestOut.days + bestBack.days) { best = t; bestOut = out; bestBack = back; }
+        // 往路・復路は同じ組（港の海岸セル s → 到着の海岸セル c → s）でだけ照合する（版 27）
+        const { trip, outReach } = roundTripAt(f, coastSea[t], nav.range);
+        if (!trip) { if (outReach) diag.oceanOneWay = (diag.oceanOneWay ?? 0) + 1; continue; }
+        if (!bestTrip || trip.out.days + trip.back.days < bestTrip.out.days + bestTrip.back.days) { best = t; bestTrip = trip; }
       }
-      if (best < 0) continue;
+      if (best < 0 || !bestTrip) continue;
       const t = best;
+      const bestOut = bestTrip.out, bestBack = bestTrip.back;
       const rid = oceanRoutes.length;
       const route: OceanRoute = {
         id: rid, year, polity: id, from: home, to: t, fromGroup: landGroup[home], toGroup: landGroup[t],
-        outDays: bestOut.days, backDays: bestBack.days, outKm: bestOut.km, backKm: bestBack.km, range: nav.range, tradeYear: null, colonies: [],
+        outDays: bestOut.days, backDays: bestBack.days, outKm: bestOut.km, backKm: bestBack.km, fromSea: bestTrip.fromSea, toSea: bestTrip.toSea,
+        range: nav.range, tradeYear: null, colonies: [],
       };
       oceanRoutes.push(route);
       contacted.add(pairKey(landGroup[home], landGroup[t]));
@@ -2058,7 +2077,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           mE(`→ モデルの規則: 外洋の航続日数 = ${NAV.rangeDays} 日 × 時代の進み（${NAV.eraStart} 年から ${NAV.eraFull} 年にかけて 0 → 1）× min(1, 沿岸の州の人口 / ${NAV.coastalPopFull.toLocaleString('en-US')} 人)。港と沿岸の州の人口 ${NAV.coastalPopMin.toLocaleString('en-US')} 人以上が要る（仮置き）`),
           cE(qt`→ ${regionName(t)}まで往路 ${q(fOut, 'fixed', 1)} 日・復路 ${q(fBack, 'fixed', 1)} 日（どちらも航続日数 ${q(fOut, 'fixed', 1, { role: 'threshold' })} 日以内）`, fBack),
           cE(qt`→ 往路の経路の距離は約 ${q(fKm, 'int', -2)} km（海流と風がなければ ${q(fBase, 'fixed', 1)} 日）`),
-          mE(`→ モデルの規則: 区間の日数 = 距離 ÷（帆走の速さ ${SAIL.shipKmPerDay} km/日 ×（1 + ${SAIL.windGain} × 卓越風の追い成分）＋ 表層海流の追い成分 × ${SAIL.currentMs} m/s）。往復とも航続日数以内の先だけを航路として記録し、復路が成り立たない先（一方通行の漂着）は記録しない（係数は仮置き）`),
+          mE(`→ モデルの規則: 区間の日数 = 距離 ÷（帆走の速さ ${SAIL.shipKmPerDay} km/日 ×（1 + ${SAIL.windGain} × 卓越風の追い成分）＋ 表層海流の追い成分 × ${SAIL.currentMs} m/s）。港の海岸の同じ地点から出て到着の州の海岸の同じ地点との間を往復する組で、往路・復路とも航続日数以内の先だけを航路として記録し、復路が成り立たない先（一方通行の漂着）や往路と復路が別の海岸の組でしか成り立たない先は記録しない（係数は仮置き）`),
           cE(qt`${regionName(t)}は、港と陸路・近海の海路でつながらない州のまとまり（${q(fGroup, 'int')} 州・国 ${q(fStates, 'int')} か国・人口 ${q(fPeople, 'pop')}）にある`, fSame),
           mE('→ モデルの規則: 以後、この航路を交易網と農耕の伝播に使い、植民した州の統治の経路にも使う（戦争の攻め先・服属には使わない。病気の伝播は計算していない）'),
         ],
@@ -2080,18 +2099,18 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (gs.states > 0 && r.tradeYear === null) continue;
       const f = fieldsOf(r.from);
       const foodMin = STATE_POP * COLONY.foodShare;
-      let best = -1, bestOut = { days: Infinity, km: Infinity }, bestBack = { days: Infinity, km: Infinity };
+      let best = -1, bestTrip: RoundTrip | null = null;
       for (let t = 0; t < n; t++) {
         if (landGroup[t] !== r.toGroup || !P[t].coastal || owner[t] >= 0) continue;
         if (P[t].capacity * farmFracAt(year) < foodMin) continue;
-        const out = fieldAt(f.out, coastSea[t]);
-        if (out.days > nav.range) continue;
-        const back = fieldAt(f.back, coastSea[t]);
-        if (back.days > nav.range) continue;
-        if (best < 0 || P[t].capacity > P[best].capacity) { best = t; bestOut = out; bestBack = back; }
+        // 往路・復路は同じ組（港の海岸セル s → 植民先の海岸セル c → s）でだけ照合する（版 27）
+        const { trip } = roundTripAt(f, coastSea[t], nav.range);
+        if (!trip) continue;
+        if (best < 0 || P[t].capacity > P[best].capacity) { best = t; bestTrip = trip; }
       }
-      if (best < 0) continue;
+      if (best < 0 || !bestTrip) continue;
       const t = best;
+      const bestOut = bestTrip.out, bestBack = bestTrip.back;
       const moves: ProvinceMove[] = [];
       moveTo(moves, t, col);
       const broughtFarming = Number.isNaN(agri[t]) || agri[t] > year;
@@ -2100,7 +2119,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (newCul) cultureOf[t] = cultureOf[r.from];
       addOceanLink(r.from, t, bestOut.days, r.id);
       addOceanLink(t, r.from, bestBack.days, r.id);
-      r.colonies.push({ year, province: t, polity: col });
+      r.colonies.push({ year, province: t, polity: col, fromSea: bestTrip.fromSea, toSea: bestTrip.toSea, outDays: bestOut.days, backDays: bestBack.days });
       const pn = polities[col].name;
       const fPort = withMeta(fact('航路の港の州を持つ', 1, '= 1', true), { target: polityRef(col) });
       const fFrom = withMeta(fact('航路の港', 1, '= 1', true), { target: provinceRef(r.from) });
@@ -2125,7 +2144,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         chain.push(cE(qt`→ 植民先のまとまりには国がない（${q(fStates, 'int')} か国）`));
       }
       chain.push(
-        mE(`→ モデルの規則: 植民は、発見から ${COLONY.delay} 年以上・同じ航路の前の植民から ${COLONY.every} 年以上たち、港の国が外洋航海の能力を保つときに、航路の先のまとまりで往復とも航続日数以内の無主の州のうち、収容力が最大の州に置く。国のあるまとまりでは航路に交易の流れが出た後だけ（係数は仮置き）`),
+        mE(`→ モデルの規則: 植民は、発見から ${COLONY.delay} 年以上・同じ航路の前の植民から ${COLONY.every} 年以上たち、港の国が外洋航海の能力を保つときに、航路の先のまとまりで（港の海岸の同じ地点と植民先の海岸の同じ地点の間の組で）往復とも航続日数以内の無主の州のうち、収容力が最大の州に置く。国のあるまとまりでは航路に交易の流れが出た後だけ（係数は仮置き）`),
         mE(`→ モデルの仮定: 植民者は農耕を持ち込み${broughtFarming ? '（この州の農耕はこの年から）' : ''}、州に民族がなければ港の州の民族になる${newCul ? '（この州はそうなった）' : ''}。移住した人数は計算していない`),
       );
       record({

@@ -30,10 +30,10 @@ const SEEDS = ['isekai', 'alpha', 'delta'];
 const firstContact = (h: History, grp: number) => Math.min(Infinity, ...(h.oceanRoutes ?? []).filter((r) => r.fromGroup === grp || r.toGroup === grp).map((r) => r.year));
 
 describe('版と定数', () => {
-  it('歴史エンジン版 26・乱数版 3（航路の判定は乱数を使わない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(26);
+  it('歴史エンジン版 26 以上・乱数版 3（航路の判定は乱数を使わない）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(26); // 次の作業 13 周目で 27（nextP13.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(3);
-    expect(hist('isekai').engineVersion).toBe(26);
+    expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
   it('外洋航海の能力: 時代の始まりの前・港がない・沿岸人口が基準未満なら航続日数 0。時代と人口が満ちれば最大', () => {
     expect(navigation(NAV.eraStart, 1e7, true).capable).toBe(false);

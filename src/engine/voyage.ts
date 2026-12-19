@@ -3,7 +3,8 @@
 //     風は気候の卓越風（climate.windU/V）、海流は気候の表層海流（climate.currentU/V）をそのまま使う（表示専用の別計算はしない）。
 //     往路と復路は別に計算する（順流・追い風の向きで安く、逆流・向かい風で高い）。海氷（年平均気温 −2°C 以下の海。州の海路と同じ）は通れない
 //  2. 外洋航海の能力: 時代（年）・港（海に面し、河口があるか交易量が多い州）・沿岸の州の人口から決める。近海（州の海路 = 海 6 セル以内）は
-//     従来どおり年によらず通れる（州の区切りの海路。provinces.ts）。外洋の航続日数を超える航路は、往復とも成り立つときだけ記録する
+//     従来どおり年によらず通れる（州の区切りの海路。provinces.ts）。外洋の航路は、同じ出発の海岸セルと同じ到着の海岸セルの組で
+//     往路・復路とも航続日数以内のときだけ記録する（次の作業 13 周目、roundTripAt）
 //  3. 陸路と近海の海路でつながる州のまとまり（連結成分）: これをまたぐ移動は、外洋の航路が記録されるまで起きない
 // 係数はすべて仮置き（docs/fix-report.md 次の作業 12 周目の仮置き一覧）。
 import type { World } from '../types/world';
@@ -141,7 +142,10 @@ function sailTable(world: World): SailTable {
 
 /**
  * 海のセルの集合 sources から、各海のセルへ行く最短の日数（reverse = false）か、各海のセルから sources へ戻る最短の日数（reverse = true）。
- * maxDays を超える先は探さない（Infinity のまま）。区間の日数は sailStep（表に前計算）
+ * 場の値の意味（次の作業 13 周目に実装をこのコメントに合わせた）: maxDays 以内で着けるセルは最短の日数とその経路の距離、
+ * それより遠いセルは Infinity（日数も距離も）。maxDays を超える値は場に書かない（緩和の時点で捨てる）。
+ * 区間の日数は正なので、maxDays 以内の最短経路は途中のセルもすべて maxDays 以内であり、捨てたセルを経由して短くなることはない
+ * （maxDays 以内のセルの日数・距離は、上限を設けない探索と同じ）。区間の日数は sailStep（表に前計算）
  */
 export function oceanField(world: World, sources: readonly number[], reverse: boolean, maxDays: number): OceanField {
   const g = getGrid();
@@ -173,7 +177,7 @@ export function oceanField(world: World, sources: readonly number[], reverse: bo
         for (let r = 0; r < 8; r++) if (T.nb[j * 8 + r] === c) { d = T.days[j * 8 + r]; k = T.km[j * 8 + r]; break; }
       }
       const nd = days[c] + d;
-      if (nd < days[j]) {
+      if (nd <= maxDays && nd < days[j]) {
         days[j] = nd;
         km[j] = km[c] + k;
         heap.push(nd, j);
@@ -196,11 +200,90 @@ export function coastSeaCells(world: World, p: Pick<Province, 'cells' | 'coastal
   return [...out].sort((a, b) => a - b);
 }
 
-/** 場の中で、州の海岸のセルへ着く最短の日数とその経路の距離 */
-export function fieldAt(f: OceanField, cells: readonly number[]): { days: number; km: number } {
-  let best = Infinity, km = Infinity;
-  for (const c of cells) if (f.days[c] < best) { best = f.days[c]; km = f.km[c]; }
-  return { days: best, km };
+// ---- 往復の組（次の作業 13 周目、版 27。Codex 12 周目レビューの P1 の是正）
+// 版 26 は、港の州の海岸セル全体からの往路の場と、海岸セル全体へ戻る復路の場を別々に作り、到着の州の海岸セルで別々に最小を取っていた。
+// そのため往路「出発 A → 到着 B」と復路「到着 C → 帰着 D」が別の組（州が複数の海に面し、B と C、A と D が海路でつながらない場合を含む）でも
+// 往復成立と記録され得た。版 27 は出発の海岸セル s ごとに往路・復路の場を作り、同じ s と同じ到着の海岸セル c の組で
+// 往路 s → c と復路 c → s がともに航続日数以内のときだけ成立とする（総当たりなので、組ごとの最小でない組も見落とさない）。
+// 独立に最小化した往路・復路の日数を組み合わせる関数は置かない（fieldAt は廃止）。
+
+/** 全州の海岸セル（州に接する帆走できる海のセル）の通し番号: slot[セル] = 列の番号（海岸セルでなければ -1） */
+export interface CoastIndex {
+  slot: Int32Array;
+  cells: number[];
+}
+
+export function coastIndex(coastSea: readonly (readonly number[])[]): CoastIndex {
+  const slot = new Int32Array(getGrid().N).fill(-1);
+  const cells: number[] = [];
+  for (const cs of coastSea) for (const c of cs) if (slot[c] < 0) { slot[c] = cells.length; cells.push(c); }
+  return { slot, cells };
+}
+
+/**
+ * 港の往復の場: 港の州の海岸セル sources[k] ごとの往路（sources[k] → 海岸セル）・復路（海岸セル → sources[k]）の日数と経路の距離を、
+ * 海岸セルの列（CoastIndex の slot）だけ残したもの。値の意味は oceanField と同じ（maxDays を超えるなら Infinity）
+ */
+export interface PortFields {
+  sources: number[];
+  idx: CoastIndex;
+  outDays: Float32Array[];
+  outKm: Float32Array[];
+  backDays: Float32Array[];
+  backKm: Float32Array[];
+  /** 列ごとの往路の日数の最小（出発の海岸セルを問わない）。往路だけで着けない先を早く除くための絞り込みで、成立の判定には使わない */
+  anyOut: Float32Array;
+}
+
+export function portFields(world: World, sources: readonly number[], idx: CoastIndex, maxDays: number): PortFields {
+  const K = idx.cells.length;
+  const pf: PortFields = { sources: [...sources], idx, outDays: [], outKm: [], backDays: [], backKm: [], anyOut: new Float32Array(K).fill(Infinity) };
+  for (const s of pf.sources) {
+    const o = oceanField(world, [s], false, maxDays), b = oceanField(world, [s], true, maxDays);
+    const od = new Float32Array(K), ok = new Float32Array(K), bd = new Float32Array(K), bk = new Float32Array(K);
+    for (let k = 0; k < K; k++) {
+      const c = idx.cells[k];
+      od[k] = o.days[c]; ok[k] = o.km[c]; bd[k] = b.days[c]; bk[k] = b.km[c];
+      if (od[k] < pf.anyOut[k]) pf.anyOut[k] = od[k];
+    }
+    pf.outDays.push(od); pf.outKm.push(ok); pf.backDays.push(bd); pf.backKm.push(bk);
+  }
+  return pf;
+}
+
+/** 往復が成り立った組: 出発（＝帰着）の海岸セル fromSea と到着（＝復路の出発）の海岸セル toSea、その組の往路・復路の日数と距離 */
+export interface RoundTrip {
+  fromSea: number;
+  toSea: number;
+  out: { days: number; km: number };
+  back: { days: number; km: number };
+}
+
+/**
+ * 港の往復の場で、到着の州の海岸セル cells のどれかへ、同じ組で往路・復路とも range 日以内に行って帰れるか。
+ * 成り立つ組のうち往路＋復路の日数が最小のもの（同点は出発の海岸セル・到着の海岸セルの番号の小さい方）を trip に返す。
+ * outReach: 往路だけなら range 日以内で着ける組がある（trip が null でこれが true なら、一方通行か、往路と復路が別の組でしか成り立たない先）
+ */
+export function roundTripAt(pf: PortFields, cells: readonly number[], range: number): { trip: RoundTrip | null; outReach: boolean } {
+  let trip: RoundTrip | null = null, bestSum = Infinity, outReach = false;
+  let any = false;
+  for (const c of cells) { const sl = pf.idx.slot[c]; if (sl >= 0 && pf.anyOut[sl] <= range) { any = true; break; } }
+  if (!any) return { trip, outReach };
+  for (let k = 0; k < pf.sources.length; k++) {
+    const od = pf.outDays[k], bd = pf.backDays[k];
+    for (const c of cells) {
+      const sl = pf.idx.slot[c];
+      if (sl < 0) continue;
+      const o = od[sl];
+      if (!(o <= range)) continue;
+      outReach = true;
+      const b = bd[sl];
+      if (!(b <= range) || o + b >= bestSum) continue;
+      bestSum = o + b;
+      trip = { fromSea: pf.sources[k], toSea: c, out: { days: o, km: pf.outKm[k][sl] }, back: { days: b, km: pf.backKm[k][sl] } };
+    }
+  }
+  return { trip, outReach };
 }
 
 /** 陸路と近海の海路（州の隣接 links）でつながる州のまとまり（連結成分）の番号。番号は州の番号の小さい順に振る */
