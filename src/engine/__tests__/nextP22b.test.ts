@@ -61,7 +61,7 @@ function confirmedRelocations(h: History) {
 
 describe('4. 版 29・乱数版 4、移動の既定オン', () => {
   it('歴史エンジン版 29・乱数版 4（移動は乱数を引かない）。既定の歴史は移動を計算し、明示の false だけが計算しない', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(29);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(29); // 次の作業 23 周目で 30（nextP23.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
     const src = readFileSync(new URL('../history.ts', import.meta.url), 'utf8');
     expect(src).toContain("const useMigration = options.migration !== false;");
@@ -72,7 +72,7 @@ describe('4. 版 29・乱数版 4、移動の既定オン', () => {
 
   it('isekai の既定の歴史は移動の記録を持ち、滅亡・講和の後の併合の出来事は失った首都の州（lostCapital）を持つ', () => {
     const h = hist('isekai');
-    expect(h.engineVersion).toBe(29);
+    expect(h.engineVersion).toBe(HISTORY_ENGINE_VERSION);
     expect(h.migration).toBe(true);
     expect(h.migrations!.length).toBeGreaterThan(0);
     let n = 0, traced = 0;

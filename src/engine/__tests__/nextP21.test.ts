@@ -32,6 +32,11 @@ const CAP_CONV_P20: Record<string, { total: number; other: number }> = {
   isekai: { total: 22, other: 2 }, alpha: { total: 34, other: 3 }, bravo: { total: 72, other: 2 },
   charlie: { total: 45, other: 2 }, delta: { total: 59, other: 7 }, echo: { total: 46, other: 3 },
 };
+/**
+ * 次の作業 23 周目（版 30）: 出来事が比べる前のターンの首都・宗教をターンの終わりで控える形にしたため、宗教の段より後に首都が動いた
+ * 次のターンの首都の改宗にも出来事が出るようになり、件数だけ増えた（スナップショット・乱数・記録は同じ。交易路でない件数 other は 20 周目と同じ）
+ */
+const CAP_CONV_TOTAL_V30: Record<string, number> = { isekai: 24, alpha: 35, bravo: 74, charlie: 48, delta: 59, echo: 46 };
 const strip = (h: History): History => ({ ...h, faithOrigins: undefined, farmingOrigins: undefined });
 const isCapConv = (e: HistEvent) => e.kind === 'convert' && e.about?.variant === 'capitalConverts';
 const withEvent = (h: History, k: number, ev: HistEvent): History => ({ ...h, events: h.events.map((x, j) => (j === k ? ev : x)) });
@@ -99,8 +104,8 @@ describe('首都の改宗の連鎖の最初の段は記録で書き分け、す�
       // 既存の段の検査（解釈の段に数値など）は緩めずに通る
       expect(auditEvent(h, k, nameOf(h))).toEqual([]);
     });
-    // 20 周目と同じ歴史: 件数・交易路でない件数が同じ（歴史の結果は変わらない）
-    expect(n).toBe(CAP_CONV_P20[seed].total);
+    // 20 周目と同じ歴史（スナップショット）: 交易路でない件数は同じ。件数は版 30 で首都が動いた次のターンの出来事が増えた分だけ多い（CAP_CONV_TOTAL_V30）
+    expect(n).toBe(CAP_CONV_TOTAL_V30[seed]);
     expect(other).toBe(CAP_CONV_P20[seed].other);
     expect(verified).toBe(n);
     expect(legacyText).toBe(0);
@@ -221,7 +226,7 @@ describe('記録がない写しは照合できない（推測として扱う）'
       expect(b.grade).toBe('legacy');
       expect(b.problems.join(' ')).toMatch(/従来の推測の文/);
     });
-    expect(n).toBe(CAP_CONV_P20[seed].total);
+    expect(n).toBe(CAP_CONV_TOTAL_V30[seed]); // 23 周目: 版 30 の件数
     console.log(`[nextP21 測定] ${seed} 記録を落とした写し: 首都の改宗 ${n} 件がすべて照合できない（legacy・推測として扱う）`);
   }, 600_000);
 });

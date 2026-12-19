@@ -1161,8 +1161,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   候補の集合の決め方は変わらないので乱数版は 4 のまま（歴史が変われば引く回数は変わるが、それは版 29 で示す）。
  *   同じ周に、滅亡・講和の後の併合の出来事に「失った首都の州」（HistEvent.lostCapital）を記録として足した（判定・乱数には使わない。
  *   同じターンの前の遷都の遷都先を監査が辿るため。claimAudit.ts）。移動を計算しない歴史（migration: false）は、この記録の追加を除き版 28 と同じ
+ * 30（次の作業 23 周目）: 国教化・首都の改宗の出来事が比べる「前のターンの首都と国の宗教」を、宗教の段ではなくターンの終わりで控える形にした。
+ *   宗教の段より後に首都が動いた（遷都・中央崩壊・独立・建国）次のターンに、国家の選択（adopt の記録）や首都の改宗があっても出来事が出なかった穴の修正
+ *   （監査 C63 の echo 2240 年）。スナップショット（領土・首都・宗教・人口ほか）と乱数を引く順は変わらない（6 シードで一致を確認）が、
+ *   出来事が増え（6 シードで国教化 +6・首都の改宗 +15）年代記と出来事の番号が変わるので版を上げた。乱数版は 4 のまま
  */
-export const HISTORY_ENGINE_VERSION = 29;
+export const HISTORY_ENGINE_VERSION = 30;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -3164,9 +3168,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       for (const pol of polities) {
         if (pol.fell !== null) continue;
         const now = stateReligion(pol.id);
+        // 次の作業 23 周目: 比べる相手は前のターンの終わりの首都とその宗教（ターンの終わりで控える。下の snapshots.push の直前）。
+        // 以前は宗教の段で控えていたため、宗教の段より後に首都が動いた（遷都・中央崩壊・独立・建国）次のターンは首都が違うとみなされ、
+        // 国家の選択（adopt の記録）や首都の改宗があっても出来事が出なかった（監査 C63 の echo 2240 年）
         const before = stateRelPrev[pol.id] ?? -1;
         const sameCapital = stateCapPrev[pol.id] === capital[pol.id];
-        stateCapPrev[pol.id] = capital[pol.id];
         if (now >= 0 && now !== before && sameCapital && year > pol.founded) {
           const rel = religions[now];
           const ad = adoptedAt.get(pol.id);
@@ -3210,7 +3216,6 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
                 polities: [pol.id], province: capital[pol.id],
               });
         }
-        stateRelPrev[pol.id] = now;
       }
     }
 
@@ -4317,6 +4322,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     for (let id = 0; id < polities.length; id++) {
       const c = polities[id].fell === null ? capital[id] : -1;
       if (capSnap[id] !== c) { capSnap[id] = c; capSince[id] = year; }
+    }
+    // 国教化・首都の改宗の出来事が比べる「前のターンの終わり」の首都と国の宗教（次の作業 23 周目。宗教は宗教の段でしか変わらないので、
+    // ここで控える値は宗教の段の後の値と同じで、首都だけがその後の遷都・中央崩壊・独立・建国を反映する。読むだけで乱数・判定には使わない）
+    for (const pol of polities) {
+      if (pol.fell !== null) continue;
+      stateCapPrev[pol.id] = capital[pol.id];
+      stateRelPrev[pol.id] = stateReligion(pol.id);
     }
     snapshots.push({
       year,

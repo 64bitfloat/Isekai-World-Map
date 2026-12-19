@@ -155,6 +155,42 @@ function traceText(h: History, c: Pick<OriginClaim, 'topic' | 'trace' | 'traceEn
   return `。記録を ${hops} 段さかのぼった先（${last.year}年の${provinceText(h, last.province)}）より前は記録で辿れない`;
 }
 
+/**
+ * 同じターンの中で首都の宗教が一度変わって戻る形（次の作業 23 周目、監査 C58・C63 の実形）。宗教の段は
+ * 交易路の伝播 → 国教の影響 → 国家の選択（adopt）の順なので、交易路の伝播で首都が新しい宗教に変わると、そのターンの国教の影響は
+ * その新しい宗教を広め、続く国家の選択が首都を領内の多数派（= ターンの初めの宗教）に戻すことがある。ターンの終わりの首都の宗教は
+ * 前のターンと同じなので、国教化の出来事（前のターンの終わりからの国教の変化に対して出す）は出ない。記録の並び（書き換えの順）だけから決める。
+ */
+export interface FaithSameTurn {
+  /** adopt の記録: 同じターンの先の書き換えで変わっていた宗教をターンの初めの宗教に戻した。先の書き換えのうち最初の記録の番号 */
+  restoredFrom?: number;
+  /** state の記録: 起点の首都の宗教がこの後の同じターンの書き換えで変わった。その最後の記録の番号 */
+  capitalLater?: number;
+}
+export function faithSameTurn(recs: readonly FaithOriginRecord[], k: number): FaithSameTurn {
+  const r = recs[k];
+  if (!r) return {};
+  if (r.kind === 'adopt') {
+    let first = -1;
+    for (let m = k - 1; m >= 0 && recs[m].year === r.year; m--) if (recs[m].province === r.province) first = m;
+    return first >= 0 && recs[first].fromReligion === r.religion ? { restoredFrom: first } : {};
+  }
+  if (r.kind === 'state' && r.from >= 0) {
+    let last = -1;
+    for (let m = k + 1; m < recs.length && recs[m].year === r.year; m++) if (recs[m].province === r.from) last = m;
+    return last >= 0 && recs[last].religion !== r.religion ? { capitalLater: last } : {};
+  }
+  return {};
+}
+/** 記録 k の時点（書き換えの直前）の州 p の宗教: その年の先の記録（成立・改革派の記録を含む）の最後、なければ前のターンの終わりの宗教 */
+export function faithBeforeRecord(h: History, k: number, p: number): number {
+  const recs = h.faithOrigins ?? [];
+  const r = recs[k];
+  if (!r) return -1;
+  for (let m = k - 1; m >= 0 && recs[m].year === r.year; m--) if (recs[m].province === p) return recs[m].religion;
+  return r.year - HISTORY_STEP >= (h.snapshots[0]?.year ?? Infinity) ? snapshotAt(h, r.year - HISTORY_STEP).religion[p] : -1;
+}
+
 /** 主張の文（構造化した値から作る） */
 export function originText(h: History, c: Omit<OriginClaim, 'text' | 'nature' | 'id'>): string {
   const P = provinceText(h, c.province);
@@ -172,12 +208,24 @@ export function originText(h: History, c: Omit<OriginClaim, 'text' | 'nature' | 
   const tail = traceText(h, c);
   if (c.topic === 'faith') {
     const rel = religionText(h, c.religion), before = religionText(h, c.fromReligion);
+    const recs = h.faithOrigins ?? [];
+    const st = c.record >= 0 ? faithSameTurn(recs, c.record) : {};
     switch (c.via) {
       case 'trade': return `${P}の宗教は${c.year}年に${F}から交易路の伝播で${rel}に変わった（直前は${before}）${tail}`;
-      case 'state': return `${P}の宗教は${c.year}年に${polityText(h, c.polity)}の国教の影響で${rel}に変わった（起点は首都の${F}。直前は${before}）${tail}`;
+      case 'state': {
+        // 次の作業 23 周目: 首都の宗教が同じターンの後の書き換えで変わった場合は、広めたのがその時点の首都の宗教だったことを書く
+        const later = st.capitalLater !== undefined ? recs[st.capitalLater] : null;
+        const note = later ? `。首都の${F}の宗教はこの後、同じ ${c.year} 年のターンの${VIA_NAME[later.kind]}で${religionText(h, later.religion)}に変わった（${rel}は書き換えの時点の首都の宗教）` : '';
+        return `${P}の宗教は${c.year}年に${polityText(h, c.polity)}の国教の影響で${rel}に変わった（起点は首都の${F}。直前は${before}${note}）${tail}`;
+      }
       case 'founded': return `${P}で${c.year}年に${rel}が成立した（起点なし: ほかの州からの伝播ではない。直前は${before}）`;
       case 'reform': return `${P}で${c.year}年に${rel}が改革派として成立した（起点なし: ほかの州からの伝播ではない。直前は${before}）`;
-      case 'adopt': return `${c.year}年に${polityText(h, c.polity)}が国家の選択で国教を改め、首都の${P}の宗教が${rel}に変わった（起点なし: 領内の多数派の信仰に合わせた選択で、特定の州からの伝播ではない。直前は${before}）`;
+      case 'adopt': {
+        // 次の作業 23 周目: 同じターンの先の書き換えで変わっていた首都を、ターンの初めの宗教に戻した形（国教化の出来事は出ない）
+        const first = st.restoredFrom !== undefined ? recs[st.restoredFrom] : null;
+        if (first) return `${c.year}年に${polityText(h, c.polity)}が国家の選択で、同じターンの先の書き換え（${VIA_NAME[first.kind]}）で${before}に変わっていた首都の${P}の宗教を、領内の多数派の${rel}に戻した（起点なし: 領内の多数派の信仰に合わせた選択で、特定の州からの伝播ではない。首都の宗教はターンの初めと同じになったので、国教化の出来事はない）`;
+        return `${c.year}年に${polityText(h, c.polity)}が国家の選択で国教を改め、首都の${P}の宗教が${rel}に変わった（起点なし: 領内の多数派の信仰に合わせた選択で、特定の州からの伝播ではない。直前は${before}）`;
+      }
     }
   } else {
     switch (c.via) {

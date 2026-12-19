@@ -303,7 +303,7 @@ describe('3. 反例: 記録と食い違う文・記録は照合で落ちる', ()
 // ------------------------------------------------------------------ 4. 既定の歴史・版・乱数
 describe('4. 版 29（22 周目追補）: 既定で移動を計算し、移動なし（migration: false）の歴史は 21 周目と同じ', () => {
   it('版 29・乱数版 4。既定の歴史は移動ありの歴史と同じで、移動なしの歴史に移動の項目はなく、戦争の数は 17〜21 周目と同じ', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(29);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(29); // 次の作業 23 周目で 30（nextP23.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
     for (const seed of SEEDS) {
       // 既定（options なし）は移動を計算する（キャッシュは既定の設定の歴史を共有する）
