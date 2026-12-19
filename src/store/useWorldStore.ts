@@ -59,6 +59,9 @@ interface WorldState {
   setShowLangMoves: (v: boolean) => void;
   showPeopleMoves: boolean;
   setShowPeopleMoves: (v: boolean) => void;
+  /** 宗教の表示に重ねる宗教の伝播の矢印（次の作業 18 周目。表示のみ。既定は描く。言語・人の矢印とは別に出し隠しする） */
+  showFaithMoves: boolean;
+  setShowFaithMoves: (v: boolean) => void;
   /** 移動の矢印の上を流れる粒子のアニメーション（既定は海流・マナと同じく「視差効果を減らす」設定がなければ動かす） */
   animateMoves: boolean;
   setAnimateMoves: (v: boolean) => void;
@@ -252,6 +255,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   animateMana: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   showLangMoves: true,
   showPeopleMoves: true,
+  showFaithMoves: true,
   animateMoves: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
@@ -290,6 +294,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setAnimateMana: (animateMana) => set({ animateMana }),
   setShowLangMoves: (showLangMoves) => set({ showLangMoves }),
   setShowPeopleMoves: (showPeopleMoves) => set({ showPeopleMoves }),
+  setShowFaithMoves: (showFaithMoves) => set({ showFaithMoves }),
   setAnimateMoves: (animateMoves) => set({ animateMoves }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),

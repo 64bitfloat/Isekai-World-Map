@@ -44,7 +44,7 @@ import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
 import { MANA_FLOW, airLossAt, airVelocityAt, airVelocityCell, ambientLevel, manaFlowField, spawnCell } from '../renderer/manaFlow';
 import { pathPolylines, voyageLines, type VoyageLine } from '../renderer/voyageRoutes';
-import { ARROW_STYLE, LANG_LABEL, MOVE_ARROWS, MOVE_ANIM, PEOPLE_LABEL, arrowAlpha, arrowGeom, movesAt, pointOn, type LangMoveKind, type PeopleMoveKind } from '../renderer/migrationArrows';
+import { ARROW_STYLE, FAITH_ARROWS, FAITH_LABEL, FAITH_MARK_LABEL, LANG_LABEL, MOVE_ARROWS, MOVE_ANIM, PEOPLE_LABEL, arrowAlpha, arrowGeom, faithAt, movesAt, pointOn, type FaithMarkKind, type FaithMoveKind, type LangMoveKind, type PeopleMoveKind } from '../renderer/migrationArrows';
 
 /**
  * 地図の文字の書体。和文（国名は片仮名＋漢字）は明朝（Shippori Mincho B1）。英字・数字だけ、
@@ -125,7 +125,7 @@ function effectiveLayer(l: LayerId): LayerId {
 const MOVE_BTN = 'pointer-events-auto rounded-full border border-[#a08660] px-2 py-0.5 text-[10px] text-[#3a2814] hover:bg-[#e8d8b0]';
 
 /** 移動の矢印の凡例の見本（地図と同じ ARROW_STYLE: 線種・矢じり・起点の印・直線か弧か） */
-function MoveSample({ k }: { k: `${'language' | 'people'}:${string}` }) {
+function MoveSample({ k }: { k: `${'language' | 'people' | 'faith'}:${string}` }) {
   const s = ARROW_STYLE[k];
   const col = `rgb(${s.rgb})`;
   return (
@@ -134,6 +134,17 @@ function MoveSample({ k }: { k: `${'language' | 'people'}:${string}` }) {
       {s.head === 'filled' ? <path d="M18 2.5 L24.5 6 L18 9.5 Z" fill={col} /> : <path d="M18 2.5 L24.5 6 L18 9.5" fill="none" stroke={col} strokeWidth="1.3" />}
       {s.start === 'circle' && <circle cx="3" cy="6" r="2.3" fill="#f4e8cc" stroke={col} strokeWidth="1.1" />}
       {s.start === 'square' && <rect x="1" y="4" width="4" height="4" fill={col} />}
+      {(s.start === 'diamond' || s.start === 'diamondOpen') && <path d="M3.5 2.5 L7 6 L3.5 9.5 L0 6 Z" fill={s.start === 'diamond' ? col : '#f4e8cc'} stroke={col} strokeWidth="1.1" />}
+    </svg>
+  );
+}
+
+/** 宗教の印の見本（地図の印と同じ形: 成立 = 塗りの三角、改革派 = 白抜きの三角、国教化 = 白抜きの四角） */
+function FaithMarkSample({ k }: { k: FaithMarkKind }) {
+  const col = '#3c1e0a';
+  return (
+    <svg width="26" height="12" aria-hidden="true" className="shrink-0">
+      {k === 'adopt' ? <rect x="8" y="1.5" width="9" height="9" fill="none" stroke={col} strokeWidth="1.3" /> : <path d="M12.5 1 L18 11 L7 11 Z" fill={k === 'founded' ? col : 'none'} stroke={col} strokeWidth="1.2" />}
     </svg>
   );
 }
@@ -193,6 +204,10 @@ export function MapCanvas() {
   const animateMoves = useWorldStore((s) => s.animateMoves);
   const setAnimateMoves = useWorldStore((s) => s.setAnimateMoves);
   const moves = layer === 'political' && (politicalMode === 'culture' || politicalMode === 'family') && history && history.world === world && history.snapshots.length ? movesAt(history, year) : null;
+  // 宗教の伝播の矢印（次の作業 18 周目。宗教の表示のときだけ。言語・人の矢印とは場面を分け、出し隠しも別: renderer/migrationArrows.ts faithAt）
+  const showFaithMoves = useWorldStore((s) => s.showFaithMoves);
+  const setShowFaithMoves = useWorldStore((s) => s.setShowFaithMoves);
+  const faith = layer === 'political' && politicalMode === 'religion' && history && history.world === world && history.snapshots.length ? faithAt(history, year) : null;
   // 帆走経路の凡例（国家表示で国を選んだときだけ。地図の線と同じ一覧: renderer/voyageRoutes.ts）
   const voyage = layer === 'political' && politicalMode === 'nation' && polity !== null && history && history.world === world ? voyageLines(history, year, polity) : null;
 
@@ -926,6 +941,75 @@ export function MapCanvas() {
       ctx.restore();
     }
 
+    // 宗教の伝播の矢印（次の作業 18 周目。表示専用: renderer/migrationArrows.ts faithAt）: 宗教の表示のとき、表示年の記録から FAITH_ARROWS.window 年
+    // さかのぼった州の代表宗教の変化を描く（新しいほど濃い。粒子とは別に常に描く）。種類は線種・矢じり・起点の菱形（白抜き / 塗り）で分ける。
+    // 成立は三角（改革派は白抜き）、国教化は首都の白抜きの四角（どちらも矢印なし）
+    if (lyr === 'political' && hist && modeRef.current === 'religion' && hist.snapshots.length && st.showFaithMoves) {
+      const fa = faithAt(hist, yearRef.current);
+      const zk = Math.max(1, Math.sqrt(tw / RENDER_W));
+      const offs = [tiles[0] - tw, ...tiles, tiles[tiles.length - 1] + tw];
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const a of [...fa.arrows].sort((x, y) => x.year - y.year)) {
+        if (a.from === a.to) continue;
+        const sty = ARROW_STYLE[`faith:${a.kind}`];
+        const g = arrowGeom(hist, a);
+        const al = arrowAlpha(fa.year - a.year, FAITH_ARROWS.window);
+        for (const x0 of offs) {
+          const ax = x0 + g.ax * tw, ay = top + g.ay * th, bx = x0 + g.bx * tw, by = top + g.by * th;
+          if (Math.max(ax, bx) < -20 || Math.min(ax, bx) > w + 20) continue;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay);
+          ctx.lineTo(bx, by);
+          ctx.setLineDash([]);
+          ctx.lineWidth = sty.width * zk + 2.4;
+          ctx.strokeStyle = `rgba(250,244,228,${(0.65 * al).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash(sty.dash.map((d) => d * zk));
+          ctx.lineWidth = sty.width * zk;
+          ctx.strokeStyle = `rgba(${sty.rgb},${(0.95 * al).toFixed(3)})`;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle;
+          const ang = Math.atan2(by - ay, bx - ax), hl = (5 + 1.5 * sty.width) * zk;
+          ctx.beginPath();
+          ctx.moveTo(bx - hl * Math.cos(ang - 0.5), by - hl * Math.sin(ang - 0.5));
+          ctx.lineTo(bx, by);
+          ctx.lineTo(bx - hl * Math.cos(ang + 0.5), by - hl * Math.sin(ang + 0.5));
+          if (sty.head === 'filled') { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+          // 起点の菱形: 交易路 = 白抜き（隣の州）、国教・植民地 = 塗り（首都の州）
+          const r = 3 * zk;
+          ctx.beginPath();
+          ctx.moveTo(ax, ay - r); ctx.lineTo(ax + r, ay); ctx.lineTo(ax, ay + r); ctx.lineTo(ax - r, ay); ctx.closePath();
+          ctx.lineWidth = 1.2;
+          if (sty.start === 'diamond') ctx.fill();
+          else { ctx.fillStyle = `rgba(244,232,204,${al.toFixed(3)})`; ctx.fill(); }
+          ctx.stroke();
+        }
+      }
+      ctx.lineWidth = 1.4;
+      for (const m of fa.marks) {
+        const c = hist.map.provinces[m.province]?.center;
+        if (c === undefined) continue;
+        const al = arrowAlpha(fa.year - m.year, FAITH_ARROWS.window);
+        const gx = c % grid.W, gy = (c - gx) / grid.W;
+        ctx.strokeStyle = `rgba(60,30,10,${(0.9 * al).toFixed(3)})`;
+        ctx.fillStyle = ctx.strokeStyle;
+        for (const x0 of tiles) {
+          const sx = x0 + ((gx + 0.5) / grid.W) * tw, sy = top + ((gy + 0.5) / grid.H) * th;
+          if (sx < -10 || sx > w + 10) continue;
+          const s2 = 6 * zk;
+          ctx.beginPath();
+          if (m.kind === 'adopt') ctx.rect(sx - s2 * 0.75, sy - s2 * 0.75, s2 * 1.5, s2 * 1.5);
+          else { ctx.moveTo(sx, sy - s2); ctx.lineTo(sx + s2 * 0.9, sy + s2 * 0.7); ctx.lineTo(sx - s2 * 0.9, sy + s2 * 0.7); ctx.closePath(); }
+          if (m.kind === 'founded') ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
     // 国名と首都
     if (lyr === 'political' && hist) {
       const yr = yearRef.current;
@@ -1148,7 +1232,7 @@ export function MapCanvas() {
   const sessionRev = useWorldStore((s) => s.sessionRev);
   const focus = useWorldStore((s) => s.focus);
   const highlight = useWorldStore((s) => s.highlight);
-  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, showLangMoves, showPeopleMoves, requestDraw]);
+  useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, showLangMoves, showPeopleMoves, showFaithMoves, requestDraw]);
   // 「対象地域を見る」: その地点を中心に拡大する
   useEffect(() => {
     if (!focus) return;
@@ -1401,7 +1485,10 @@ export function MapCanvas() {
       ctx.clearRect(0, 0, cv.width, cv.height);
     };
     const wld = world;
-    if (!wld || layer !== 'political' || !animateMoves || (politicalMode !== 'culture' && politicalMode !== 'family') || (!showLangMoves && !showPeopleMoves)) return;
+    // 宗教の表示（18 周目）では宗教の矢印の粒子（小さな四角）を、民族・語族の表示では言語・人の粒子を流す（場面が排他なので重ならない）
+    const faithMode = politicalMode === 'religion';
+    if (!wld || layer !== 'political' || !animateMoves) return;
+    if (faithMode ? !showFaithMoves : (politicalMode !== 'culture' && politicalMode !== 'family') || (!showLangMoves && !showPeopleMoves)) return;
     clearParticlesRef.current = clear;
     clear();
     let raf = 0;
@@ -1416,10 +1503,19 @@ export function MapCanvas() {
       if (!vw || !hist || hist.world !== wld || !hist.snapshots.length) return;
       const { tiles, top, tw, th, w, h, dpr, zoom } = vw;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const mv = movesAt(hist, yearRef.current);
       const zk = Math.min(1.8, Math.sqrt(zoom));
       const offs = [tiles[0] - tw, ...tiles, tiles[tiles.length - 1] + tw];
-      const list = [...(showPeopleMoves ? mv.people : []), ...(showLangMoves ? mv.lang : [])];
+      let mvYear: number;
+      let list: (ReturnType<typeof movesAt>['lang'][number] | ReturnType<typeof movesAt>['people'][number] | ReturnType<typeof faithAt>['arrows'][number])[];
+      if (faithMode) {
+        const fa = faithAt(hist, yearRef.current);
+        mvYear = fa.year;
+        list = fa.arrows;
+      } else {
+        const mv = movesAt(hist, yearRef.current);
+        mvYear = mv.year;
+        list = [...(showPeopleMoves ? mv.people : []), ...(showLangMoves ? mv.lang : [])];
+      }
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(250,244,228,0.9)';
       for (const a of list) {
@@ -1428,7 +1524,7 @@ export function MapCanvas() {
         const g = arrowGeom(hist, a);
         const t = (now / MOVE_ANIM.periodMs + ((a.from * 37 + a.to * 101) % 97) / 97) % 1;
         const [px, py] = pointOn(g, t);
-        const al = arrowAlpha(mv.year - a.year, a.layer === 'language' ? MOVE_ARROWS.langWindow : MOVE_ARROWS.peopleWindow);
+        const al = arrowAlpha(mvYear - a.year, a.layer === 'faith' ? FAITH_ARROWS.window : a.layer === 'language' ? MOVE_ARROWS.langWindow : MOVE_ARROWS.peopleWindow);
         ctx.fillStyle = `rgba(${sty.rgb},${al.toFixed(3)})`;
         for (const x0 of offs) {
           const sx = x0 + px * tw, sy = top + py * th;
@@ -1437,6 +1533,9 @@ export function MapCanvas() {
           if (a.layer === 'people') {
             const r = 3.4 * zk;
             ctx.moveTo(sx, sy - r); ctx.lineTo(sx + r, sy); ctx.lineTo(sx, sy + r); ctx.lineTo(sx - r, sy); ctx.closePath();
+          } else if (a.layer === 'faith') {
+            const r = 2.2 * zk;
+            ctx.rect(sx - r, sy - r, 2 * r, 2 * r);
           } else {
             ctx.arc(sx, sy, 2.2 * zk, 0, Math.PI * 2);
           }
@@ -1450,7 +1549,7 @@ export function MapCanvas() {
       cancelAnimationFrame(raf);
       clear();
     };
-  }, [world, layer, animateMoves, politicalMode, showLangMoves, showPeopleMoves]);
+  }, [world, layer, animateMoves, politicalMode, showLangMoves, showPeopleMoves, showFaithMoves]);
 
   // 地図の文字の書体（ウェブフォント）が読み込めたら描き直す。Canvas は CSS と違って書体の到着で自動では描き直さないので、
   // 先に読み込みを頼み、読み込みが終わるたび（和文は字の範囲ごとに分けて届く）に描き直す
@@ -1758,6 +1857,37 @@ export function MapCanvas() {
           <button type="button" className={MOVE_BTN} aria-pressed={animateMoves} onClick={() => setAnimateMoves(!animateMoves)}>
             {animateMoves ? '移動の動きを止める' : '移動を動かす'}
           </button>
+        </div>
+      )}
+      {faith && (
+        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="faith-legend">
+          <div className="font-semibold">宗教の伝播（州の代表宗教の 10 年ごとの記録の変化。{faith.year} 年の記録から {FAITH_ARROWS.window} 年前まで）</div>
+          <button type="button" className={MOVE_BTN} aria-pressed={showFaithMoves} onClick={() => setShowFaithMoves(!showFaithMoves)}>
+            {showFaithMoves ? '宗教の伝播を隠す' : '宗教の伝播を出す'}
+          </button>
+          {showFaithMoves && (
+            <>
+              {(Object.keys(FAITH_LABEL) as FaithMoveKind[]).map((k) => (
+                <div key={k} className="flex items-center gap-1.5"><MoveSample k={`faith:${k}`} />{FAITH_LABEL[k]}</div>
+              ))}
+              {(Object.keys(FAITH_MARK_LABEL) as FaithMarkKind[]).map((k) => (
+                <div key={k} className="flex items-center gap-1.5"><FaithMarkSample k={k} />{FAITH_MARK_LABEL[k]}</div>
+              ))}
+              <div className="text-[#6a5238]">
+                矢印 {faith.arrows.length} 本{faith.total > faith.arrows.length ? `（ほかに ${faith.total - faith.arrows.length} 本は省略。新しい順に ${FAITH_ARROWS.max} 本まで）` : ''}。
+                由来を記録で辿れない変化 {faith.unknown} 件は矢印を引かない
+              </div>
+              <div className="text-[#6a5238]">
+                交易路の伝播は、どの隣の州から伝わったかを記録していないので、条件を満たす隣の州から決まった順で 1 つ選んで引く（境の障壁が低い州 → 人口の多い州 → 番号の小さい州）。
+                {faith.alsoState > 0 ? `うち ${faith.alsoState} 本は国教の条件も満たす（交易路と国教のどちらで変わったかは記録にないので、交易路として引く）。` : ''}
+                記録は州ごとの代表宗教だけで、信徒や宣教師の人数、改宗の進み具合は計算していない
+              </div>
+              <div className="text-[#6a5238]">新しい記録ほど濃く、窓の端ほど薄い。動きは矢印の起点から終点へ流れる点（宗教 = 小さな四角）</div>
+              <button type="button" className={MOVE_BTN} aria-pressed={animateMoves} onClick={() => setAnimateMoves(!animateMoves)}>
+                {animateMoves ? '移動の動きを止める' : '移動を動かす'}
+              </button>
+            </>
+          )}
         </div>
       )}
       {world && <ControlBar />}

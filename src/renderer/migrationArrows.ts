@@ -268,12 +268,281 @@ export function movesAt(h: History, year: number): MovesAt {
   return res;
 }
 
+// ============================================================================================================
+// 宗教の伝播の矢印（次の作業 18 周目。表示専用: 歴史の計算・乱数・保存の形には触れない）
+//
+// 州の代表宗教の 10 年ごとの記録 Snapshot.religion の変化を、同じ記録から由来を辿れる順に分類する。
+// history.ts で州の宗教（relOf）が書き換わるのは次の 4 か所だけ（「文化の同化と宗教」の区間。1 ターン = 1 記録の中でこの順に起きる）:
+//   1. 宗教の成立（newReligion）: 成立の州（Religion.origin・founded・出来事 kind = 'religion'）が新しい宗教になる。
+//      改革派（Religion.parent ≥ 0）は元の信仰の州そのもので生まれる（元の信仰の分布から別の州へ移る記録はない）→ どちらも矢印は引かず印だけ
+//   2. 交易路の伝播: そのターンの初め（成立の後）の宗教 prevRel を、その年に使える近海・陸の隣接（nearLinks）で隣の州へ運ぶ
+//      → 前の記録 + そのターンに成立した宗教の聖都 で prevRel を作り直し、隣の州のうち新しい宗教だった州を候補にする
+//        （どの隣から伝わったかは記録にない。候補のうち境の障壁が低い州 → 人口の多い州 → 番号の小さい州の順で 1 つ選び、候補の数を残す）
+//   3. 国教の影響: 州の持ち主の国の首都の州の宗教（国教）が、隣接によらず領内の州に広がる → 起点は首都の州（記録の持ち主・首都で照合）
+//      植民地（外洋の航路の植民の記録で、植民した国 = 持ち主）に広がったものは「植民地に国教が広がった」と分ける。
+//      植民者が信仰を運ぶ計算はない（植民の時に宗教は書き換えない）ので、港の州の宗教との一致は分類に使わない（件数だけ測る）
+//   4. 国教化（国家の選択）: 首都の州だけが領内の多数派の信仰に変わる → 出来事 convert（variant stateFaith）で照合。
+//      起点は「領内の多数派」で 1 つの州ではないので、矢印は引かず首都に印だけ
+// 首都の改宗（出来事 convert・variant capitalConverts）は 2 の交易路の伝播で首都が変わったもの → 交易路の矢印にその旨を残す。
+// 2 と 3 の両方の条件を満たす変化は、どちらで変わったかが記録にないので交易路として引き、「両方の条件」を数える（凡例に出す）。
+// どれにも当たらない変化（記録で由来を辿れない）は矢印を引かず「由来不明」として数だけ返す（16 周目と同じ: 捏造しない・隠さない）。
+// 信徒の人数・宣教師の人数・改宗の速さの段階は計算していない（州単位の代表宗教が変わったことだけが記録）。
+
+/** 宗教の矢印の表示の係数（仮置き。docs/fix-report.md 18 周目の窓・上限の項） */
+export const FAITH_ARROWS = {
+  /** 表示年の前の年数（この年数の記録の変化を出す。表示年の記録を含む） */
+  window: 50,
+  /** 矢印の上限（新しい変化から。超えた分は数だけ） */
+  max: 300,
+};
+
+export type FaithMoveKind = 'trade' | 'state' | 'colony';
+export type FaithMarkKind = 'founded' | 'reform' | 'adopt';
+
+/** 宗教の矢印 1 本 */
+export interface FaithArrow {
+  layer: 'faith';
+  kind: FaithMoveKind;
+  /** 変化を見つけた記録の年 */
+  year: number;
+  /** 由来の州（交易路: 隣の州、国教・植民地: 首都の州）→ 変わった州 */
+  from: number;
+  to: number;
+  /** 新しい宗教 / 変わる前の宗教（−1 = 祖霊・精霊信仰） */
+  religion: number;
+  fromReligion: number;
+  /** 由来の州の候補の数（交易路だけ。記録にない「どの隣か」を選んだことを示す） */
+  candidates?: number;
+  /** 国教の条件も満たしていた（交易路を優先した。どちらで変わったかは記録にない） */
+  alsoState?: boolean;
+  /** 首都の改宗の出来事（convert・capitalConverts）と照合できた */
+  capitalConverts?: boolean;
+  /** 国教・植民地: 持ち主の国 */
+  polity?: number;
+  /** 植民地: 植民の航路の番号 */
+  route?: number;
+}
+
+/** 宗教の印（矢印なし）: 成立・改革派の成立・国教化 */
+export interface FaithMark { kind: FaithMarkKind; year: number; province: number; religion: number; changed: boolean }
+export interface UnknownFaithChange { year: number; province: number; religion: number; fromReligion: number }
+
+/** 記録 1 つ分（k−1 → k）の宗教の変化の分類 */
+export interface FaithStep {
+  year: number;
+  arrows: FaithArrow[];
+  /** 成立・改革派・国教化の印（changed = その州の記録の宗教が変わった。成立の後に同じターンで上書きされた聖都は false） */
+  marks: FaithMark[];
+  unknown: UnknownFaithChange[];
+  /** 記録の宗教が変わった州の数（矢印 + 印（changed）+ 由来不明 と一致する） */
+  changes: number;
+}
+
+const rel = (s: Snapshot, i: number) => (s.religion && i >= 0 && i < s.religion.length ? s.religion[i] : -1);
+const capOf = (s: Snapshot, o: number) => (o >= 0 && o < s.capital.length ? s.capital[o] : -1);
+
+const faithCache = new WeakMap<Snapshot, FaithStep>();
+
+/**
+ * 記録 k（k ≥ 1）の宗教の変化の分類。前後の記録・出来事・航路だけを読む（キャッシュは記録の object ごと）。
+ * k = 0 は前の記録がないので変化を出さない（成立の印だけ）
+ */
+export function faithStep(h: History, k: number): FaithStep {
+  const cur = h.snapshots[k];
+  const hit = faithCache.get(cur);
+  if (hit) return hit;
+  const year = cur.year;
+  const prevYear = k > 0 ? h.snapshots[k - 1].year : -Infinity;
+  const out: FaithStep = { year, arrows: [], marks: [], unknown: [], changes: 0 };
+  const founded = h.religions.filter((r) => r.founded > prevYear && r.founded <= year);
+  const markKind = (r: (typeof founded)[number]): FaithMarkKind => ((r.parent ?? -1) >= 0 ? 'reform' : 'founded');
+  if (k === 0) {
+    for (const r of founded) out.marks.push({ kind: markKind(r), year: r.founded, province: r.origin, religion: r.id, changed: false });
+    faithCache.set(cur, out);
+    return out;
+  }
+  const prev = h.snapshots[k - 1];
+  const P = h.map.provinces;
+  const n = P.length;
+  // そのターンの交易路の伝播の元（前の記録 + そのターンに成立した宗教の聖都）
+  const base = Int16Array.from({ length: n }, (_, i) => rel(prev, i));
+  for (const r of founded) if (r.origin >= 0 && r.origin < n) base[r.origin] = r.id;
+  // この年の国教化・首都の改宗の出来事（州 → 宗教）
+  const adopt = new Map<number, number>(), capConv = new Map<number, number>();
+  for (const e of h.events) {
+    if (e.year !== year || e.kind !== 'convert' || e.about?.religion === undefined) continue;
+    if (e.about.variant === 'stateFaith') adopt.set(e.province, e.about.religion);
+    else if (e.about.variant === 'capitalConverts') capConv.set(e.province, e.about.religion);
+  }
+  // 植民の記録（州 → 植民した国・航路。この年までのもの: 未来の記録は引かない）
+  const colonyOf = new Map<number, { polity: number; route: number }[]>();
+  for (const r of h.oceanRoutes ?? []) for (const c of r.colonies) {
+    if (c.year > year) continue;
+    if (!colonyOf.has(c.province)) colonyOf.set(c.province, []);
+    colonyOf.get(c.province)!.push({ polity: c.polity, route: r.id });
+  }
+  const open = (l: ProvinceLink) => (h.engineVersion ?? 0) < 28 || linkOpenAt(l, year);
+  // 成立の印（聖都の記録の宗教が成立した宗教になっていれば changed）
+  const foundedAt = new Map<number, number>();
+  for (const r of founded) {
+    const changed = rel(cur, r.origin) === r.id && rel(prev, r.origin) !== r.id;
+    out.marks.push({ kind: markKind(r), year: r.founded, province: r.origin, religion: r.id, changed });
+    if (changed) foundedAt.set(r.origin, r.id);
+  }
+  for (let i = 0; i < n; i++) {
+    const r0 = rel(prev, i), r1 = rel(cur, i);
+    if (r0 === r1) continue;
+    out.changes++;
+    // 1. 成立（印は上で数えた）
+    if (foundedAt.get(i) === r1) continue;
+    if (r1 < 0) { out.unknown.push({ year, province: i, religion: r1, fromReligion: r0 }); continue; }
+    // 4. 国教化: 首都の州が、この年の国教化の出来事の宗教になった（印だけ）
+    if (adopt.get(i) === r1) { out.marks.push({ kind: 'adopt', year, province: i, religion: r1, changed: true }); continue; }
+    const fa = { layer: 'faith' as const, year, to: i, religion: r1, fromReligion: r0 };
+    // 3 の条件（交易路と両方満たすかを数えるため先に調べる）: 持ち主（前後の記録）の首都の州の宗教が r1
+    let state: { polity: number; cap: number } | null = null;
+    for (const o of [...new Set([prev.owner[i], cur.owner[i]])]) {
+      if (o < 0) continue;
+      // 宗教の区間の時点の首都: 前の記録の首都（そのターンに建った国は今の記録の首都）。遷都・内戦・戦争はこの区間の後
+      const pc = capOf(prev, o);
+      const cap = pc >= 0 ? pc : capOf(cur, o);
+      if (cap < 0 || cap === i) continue;
+      // 国教 = 宗教の区間の時点の首都の州の宗教。その年に国教化した首都は、改める前の宗教（伝播の元）で照合する
+      const sr = adopt.has(cap) ? base[cap] : rel(cur, cap);
+      if (sr === r1) { state = { polity: o, cap }; break; }
+    }
+    // 2. 交易路の伝播: その年に使える隣接で接し、伝播の元（base）が r1 の州（収容力のない州には伝わらない）
+    if (P[i].capacity > 0) {
+      let best = -1, bestBar = Infinity, cands = 0;
+      const popOf = (j: number) => cur.population[j] ?? 0;
+      for (const l0 of P[i].links) {
+        const j = l0.to;
+        if (base[j] !== r1) continue;
+        const l = P[j].links.find((x) => x.to === i);
+        if (!l || !open(l)) continue;
+        cands++;
+        if (best < 0 || l.barrier < bestBar || (l.barrier === bestBar && (popOf(j) > popOf(best) || (popOf(j) === popOf(best) && j < best)))) { best = j; bestBar = l.barrier; }
+      }
+      if (best >= 0) {
+        out.arrows.push({ ...fa, kind: 'trade', from: best, candidates: cands, ...(state ? { alsoState: true } : {}), ...(capConv.get(i) === r1 ? { capitalConverts: true } : {}) });
+        continue;
+      }
+    }
+    // 3. 国教の影響（植民地は分ける）
+    if (state) {
+      const st = state;
+      const col = colonyOf.get(i)?.find((c) => c.polity === st.polity);
+      out.arrows.push({ ...fa, kind: col ? 'colony' : 'state', from: st.cap, polity: st.polity, ...(col ? { route: col.route } : {}) });
+      continue;
+    }
+    // 由来不明
+    out.unknown.push({ year, province: i, religion: r1, fromReligion: r0 });
+  }
+  faithCache.set(cur, out);
+  return out;
+}
+
+/** 表示年の宗教の矢印（窓・上限を適用したもの）と数 */
+export interface FaithAt {
+  year: number;
+  arrows: FaithArrow[];
+  marks: FaithMark[];
+  /** 窓の中の矢印の数（上限で省く前）・由来不明の変化の数 */
+  total: number;
+  unknown: number;
+  /** 窓の中で交易路と国教の両方の条件を満たした変化（交易路として引いた）の数 */
+  alsoState: number;
+}
+const faithAtCache = new WeakMap<Snapshot, FaithAt>();
+
+/** 表示年 year の宗教の矢印。表示年の記録から FAITH_ARROWS.window 年前まで（新しい順に上限まで） */
+export function faithAt(h: History, year: number): FaithAt {
+  const k = snapshotIndex(h, year);
+  const y = h.snapshots[k].year;
+  const hit = faithAtCache.get(h.snapshots[k]);
+  if (hit) return hit;
+  const arrows: FaithArrow[] = [];
+  const marks: FaithMark[] = [];
+  let unknown = 0;
+  for (let j = k; j >= 0 && h.snapshots[j].year > y - FAITH_ARROWS.window; j--) {
+    const s = faithStep(h, j);
+    arrows.push(...s.arrows);
+    marks.push(...s.marks);
+    unknown += s.unknown.length;
+  }
+  const res: FaithAt = { year: y, arrows: arrows.slice(0, FAITH_ARROWS.max), marks, total: arrows.length, unknown, alsoState: arrows.filter((a) => a.alsoState).length };
+  faithAtCache.set(h.snapshots[k], res);
+  return res;
+}
+
+/** 件数の集計（窓・上限の根拠の測定用。表示には使わない） */
+export interface FaithStats {
+  changes: number;
+  byKind: Record<FaithMoveKind, number>;
+  marks: Record<FaithMarkKind, number>;
+  /** 印のうち、記録の宗教の変化に当たるもの（成立の後に同じターンで上書きされた聖都を除く） */
+  markChanges: number;
+  unknown: number;
+  alsoState: number;
+  capitalConverts: number;
+  /** 交易路の矢印の候補の数の分布（1 / 2 / 3 以上） */
+  tradeCands: [number, number, number];
+  /** 植民地の矢印のうち、港の州の宗教（前の記録）が新しい宗教と一致したもの（分類には使わない） */
+  colonyPortMatch: number;
+  window: { max: number; p95: number; maxYear: number };
+}
+export function faithStats(h: History): FaithStats {
+  const byKind: Record<FaithMoveKind, number> = { trade: 0, state: 0, colony: 0 };
+  const marks: Record<FaithMarkKind, number> = { founded: 0, reform: 0, adopt: 0 };
+  let changes = 0, markChanges = 0, unknown = 0, alsoState = 0, capitalConverts = 0, colonyPortMatch = 0;
+  const tradeCands: [number, number, number] = [0, 0, 0];
+  const portOf = new Map<number, number>();
+  for (const r of h.oceanRoutes ?? []) portOf.set(r.id, r.from);
+  for (let k = 0; k < h.snapshots.length; k++) {
+    const s = faithStep(h, k);
+    changes += s.changes;
+    for (const a of s.arrows) {
+      byKind[a.kind]++;
+      if (a.alsoState) alsoState++;
+      if (a.capitalConverts) capitalConverts++;
+      if (a.kind === 'trade') tradeCands[Math.min(2, (a.candidates ?? 1) - 1)]++;
+      if (a.kind === 'colony' && k > 0 && rel(h.snapshots[k - 1], portOf.get(a.route!) ?? -1) === a.religion) colonyPortMatch++;
+    }
+    for (const m of s.marks) { marks[m.kind]++; if (m.changed) markChanges++; }
+    unknown += s.unknown.length;
+  }
+  const w: [number, number][] = [];
+  for (let k = 0; k < h.snapshots.length; k++) {
+    const m = faithAt(h, h.snapshots[k].year);
+    w.push([m.total, m.year]);
+  }
+  const sorted = w.map((x) => x[0]).sort((a, b) => a - b);
+  const top = w.reduce((a, b) => (b[0] > a[0] ? b : a), [0, 0]);
+  return {
+    changes, byKind, marks, markChanges, unknown, alsoState, capitalConverts, tradeCands, colonyPortMatch,
+    window: { max: top[0], p95: sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] : 0, maxYear: top[1] },
+  };
+}
+
+/** 宗教の矢印・印の凡例の文言（地図の凡例とテストで共有。計算していないこと（信徒・宣教師の人数、改宗の速さ）を断定しない） */
+export const FAITH_LABEL: Record<FaithMoveKind, string> = {
+  trade: '交易路の伝播: 州の代表宗教が隣の州の宗教になった（その年に使える陸・近海の隣接で接する、その宗教だった州から）',
+  state: '国教の影響: 州の代表宗教が持ち主の国の国教（首都の州の宗教）になった（首都の州から）',
+  colony: '植民地に国教が広がった（植民した国の首都の州から。植民者が信仰を運ぶ計算はない）',
+};
+export const FAITH_MARK_LABEL: Record<FaithMarkKind, string> = {
+  founded: '宗教が成立した州（聖都。成立には由来の記録がないので矢印なし）',
+  reform: '改革派が成立した州（元の信仰の州で生まれる。矢印なし）',
+  adopt: '国家が国教を改めた首都（領内の多数派の信仰に合わせた。起点は 1 つの州ではないので矢印なし）',
+};
+
 /**
  * 矢印の形（地図の幅を 1・高さを 1 とした座標。x は日付変更線をまたぐとき 0..1 の外に出る）。
- * 起点・終点は州の中心のセル（Province.center）の中心。人類の矢印は進む向きの左へふくらむ弧（言語の直線と形で区別する）。c は 2 次ベジエの制御点（直線は中点）
+ * 起点・終点は州の中心のセル（Province.center）の中心。人類の矢印は進む向きの左へふくらむ弧（言語の直線と形で区別する）。c は 2 次ベジエの制御点（直線は中点）。
+ * 宗教の矢印は直線
  */
 export interface ArrowGeom { ax: number; ay: number; bx: number; by: number; cx: number; cy: number }
-export function arrowGeom(h: History, a: { from: number; to: number; layer: 'language' | 'people' }): ArrowGeom {
+export function arrowGeom(h: History, a: { from: number; to: number; layer: 'language' | 'people' | 'faith' }): ArrowGeom {
   const W = h.world.width, H = h.world.height;
   const pos = (p: number): [number, number] => {
     const c = h.map.provinces[p].center;
@@ -359,8 +628,14 @@ export const PEOPLE_LABEL: Record<PeopleMoveKind, string> = {
   colony: '植民（港の州 → 植民先の州）',
 };
 
-/** 矢印の線の形（地図・凡例・粒子で共有。色だけで区別しない: 線種・矢じり・起点の印・直線か弧か） */
-export const ARROW_STYLE: Record<`${'language' | 'people'}:${string}`, { rgb: string; dash: number[]; width: number; head: 'filled' | 'open'; start: 'none' | 'circle' | 'square'; arc: boolean }> = {
+/**
+ * 矢印の線の形（地図・凡例・粒子で共有。色だけで区別しない: 線種・矢じり・起点の印・直線か弧か）。
+ * 宗教（18 周目）は起点に菱形（交易路は白抜き・国教と植民地は塗り）を付け、言語・人の矢印の起点（なし・丸・四角）と形で分ける
+ */
+export const ARROW_STYLE: Record<`${'language' | 'people' | 'faith'}:${string}`, { rgb: string; dash: number[]; width: number; head: 'filled' | 'open'; start: 'none' | 'circle' | 'square' | 'diamond' | 'diamondOpen'; arc: boolean }> = {
+  'faith:trade': { rgb: '140,20,70', dash: [5, 2, 1.5, 2], width: 1.6, head: 'filled', start: 'diamondOpen', arc: false },
+  'faith:state': { rgb: '70,40,120', dash: [], width: 1.4, head: 'open', start: 'diamond', arc: false },
+  'faith:colony': { rgb: '70,40,120', dash: [7, 4], width: 2.0, head: 'filled', start: 'diamond', arc: false },
   'language:farming': { rgb: '150,82,0', dash: [], width: 1.6, head: 'filled', start: 'none', arc: false },
   'language:assimilation': { rgb: '105,35,145', dash: [1.5, 3], width: 1.6, head: 'open', start: 'none', arc: false },
   'language:split': { rgb: '0,105,95', dash: [8, 3, 2, 3], width: 1.5, head: 'open', start: 'circle', arc: false },

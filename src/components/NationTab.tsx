@@ -60,11 +60,13 @@ import { CELL_NOTE, term } from './terms';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
 import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, splitMeta } from './ui';
-import { polityNameOf, polityTitleOf } from './names';
+import { cityNameOf, polityNameOf, polityTitleOf } from './names';
 import { personsOf } from '../engine/persons';
 import { ARID_WATER_NOTE, DRINKABLE_NOTE, nationWaterText } from '../engine/water';
 import { modelSummary } from '../engine/languageModels';
 import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithNotes';
+import { SEA_WAR_NOTE, seaWar, seaWarLines } from '../engine/footholdWars';
+import { provinceName } from '../engine/capitals';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -180,6 +182,34 @@ function EventChain({ e, h }: { e: HistEvent; h: History }) {
   );
 }
 
+/**
+ * 海を越えた戦争の植民・足場の段（次の作業 18 周目。表示専用: engine/footholdWars.ts）。出来事の連鎖（主張／根拠の検査の対象）とは分けて、
+ * 記録から組み立てた段であることを見出しに書く。AI の文脈には出さない（検査で照合する連鎖の段ではないため）
+ */
+function SeaWarSteps({ e, h }: { e: HistEvent; h: History }) {
+  if (e.kind !== 'war') return null;
+  const idx = h.events.indexOf(e);
+  const f = idx >= 0 ? seaWar(h, idx) : null;
+  if (!f) return null;
+  const lines = seaWarLines(f, {
+    province: (p) => cityNameOf(p, provinceName(h, p, e.year).name),
+    polity: (id) => (h.polities[id] ? polityNameOf(h, id) : `国 #${id}`),
+    event: (k) => term(h.events[k]?.title ?? `出来事 #${k}`),
+  });
+  return (
+    <div className="mt-1 rounded border border-sky-900/60 bg-sky-950/20 px-1.5 py-1" data-testid="sea-war-steps">
+      <div className="text-[10px] text-sky-300">
+        <InfoTip label="海を越えた戦争の植民・足場の段">
+          <p className="text-slate-300">{SEA_WAR_NOTE}</p>
+        </InfoTip>
+      </div>
+      <ol className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
+        {lines.map((l, k) => <li key={k} className={l.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>{l}</li>)}
+      </ol>
+    </div>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -251,6 +281,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         ) : null;
       })()}
       <EventChain e={e} h={h} />
+      <SeaWarSteps e={e} h={h} />
       {(e.facts || e.evidence) && (
         <div className="mt-1 text-[10px] text-slate-500">
           <InfoTip label="この記録の根拠">

@@ -257,7 +257,8 @@ describe('16 周目: 止める・動かす', () => {
     const eff = map.slice(map.indexOf('// 言語・人類の移動の矢印の上を流れる粒子'), map.indexOf('// 地図の文字の書体'));
     expect(eff).toMatch(/!animateMoves/);
     expect(eff).toMatch(/movesAt\(hist, yearRef\.current\)/);
-    expect(eff).toMatch(/\[world, layer, animateMoves, politicalMode, showLangMoves, showPeopleMoves\]/);
+    // 18 周目: 宗教の矢印の出し隠し（showFaithMoves）も同じ効果の依存に入る
+    expect(eff).toMatch(/\[world, layer, animateMoves, politicalMode, showLangMoves, showPeopleMoves, showFaithMoves\]/);
     // 凡例のボタン（aria-pressed）
     expect(map).toMatch(/aria-pressed=\{animateMoves\}/);
     expect(map).toMatch(/aria-pressed=\{showLangMoves\}/);
