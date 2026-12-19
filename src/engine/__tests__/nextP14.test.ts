@@ -132,6 +132,14 @@ describe('帆走経路の線の準備', () => {
     expect(v.pairs).toHaveLength(0);
     expect(v.legacy).toBeGreaterThan(0);
   });
+  it('組は年順に並ぶ（上限で切るとき古い記録から残る。航路の並びを逆にしても同じ）', () => {
+    const h = hist('alpha');
+    const reversed: History = { ...h, oceanRoutes: [...h.oceanRoutes!].reverse() };
+    for (const hh of [h, reversed]) for (const r of hh.oceanRoutes!) {
+      const years = voyagePairs(hh, 3000, r.polity).pairs.map((p) => p.year);
+      expect(years).toEqual([...years].sort((a, b) => a - b));
+    }
+  });
   it('経路の復元は歴史の記録を変えない（復元の前後で航路の記録が同じ）', () => {
     const h = hist('alpha');
     const before = JSON.stringify(h.oceanRoutes);

@@ -66,6 +66,9 @@ export function voyagePairs(h: History, year: number, polity: number): { pairs: 
       push({ route: r.id, stage: 'colony', year: c.year, from: r.from, to: c.province, fromSea: c.fromSea, toSea: c.toSea, recorded: { outDays: c.outDays ?? NaN, backDays: c.backDays ?? NaN } });
     }
   }
+  // 年順（同年は発見 → 植民、次に航路の番号）に並べる: 上限 MAX_VOYAGE_LINES で切るとき「古い記録から」が保証される
+  // （航路ごとに発見と植民を続けて足すので、そのままでは後年の植民が他航路の古い発見より先に並び得る。Codex 14周目レビューP2）
+  pairs.sort((a, b) => a.year - b.year || (a.stage === b.stage ? a.route - b.route : a.stage === 'discover' ? -1 : 1));
   return { pairs, legacy };
 }
 
