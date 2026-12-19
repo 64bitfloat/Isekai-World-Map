@@ -205,7 +205,10 @@ describe('R8 P1-2 計算済みの歴史: 段と題を fact・対象・時点に�
     expect(endedSameTurn.length).toBeLessThanOrEqual(3);
     expect(movedAgainSameTurn.length).toBeLessThanOrEqual(3);
     expect(sameName.length).toBeLessThanOrEqual(5);
-    expect(ungrounded.length).toBeLessThanOrEqual(10);
+    // 次の作業 22 周目: 上限は緩めない。超えたときに切り分けられるよう、照合できない段の一覧を失敗の文に出す（版 28 の isekai で 11 件の既存の失敗）。
+    // 22 周目追補: 11 件の原因（同じターンの途中の首都で決めた戦争の動機の民族・国教 8 件、同じターンの後で首都を失った遷都の分岐の巻き添え 3 件）に、
+    // 記録の根拠（claimAudit.ts capitalAtEvent・nextCapitalLoss、滅亡・併合の lostCapital）を足した。上限・検査の条件は変えていない（nextP22b.test.ts）
+    expect(ungrounded.length, `照合できない段（差し込み値）:\n${ungrounded.join('\n')}`).toBeLessThanOrEqual(10);
     expect(computed).toBeGreaterThan(1000);
     expect(interp).toBeGreaterThan(1000);
   });
@@ -350,7 +353,22 @@ describe('R8 P1-3 条件の監査: 等号の境界・複数の国の役割・州
 // ------------------------------------------------------------------ 優先 2-4: 遺跡の根拠を別々に
 describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根拠にし、首都なしと別の州を区別する', () => {
   const ruins = ruinsAt(h, Y);
-  const pick = ruins.flatMap((r) => r.reused.filter((u) => u.after && u.prior?.kind === 'other').map((u) => ({ r, u })))[0];
+  // 次の作業 22 周目: 反例に使う「滅亡前の首都の記録が別の州で、後に首都になった遺跡」は歴史（シード）による。
+  // isekai の歴史に例がないとき（版 28 で既存の失敗 3 件。上限や検査は変えていない）は、同じ条件の例を固定の順のシードから探して使う。
+  // 照合の内容（前の記録を −1 にした反例・首都の詳細の参照の分け方）は例のある歴史でそのまま確かめる
+  const PICK_SEEDS = ['alpha', 'bravo', 'charlie', 'delta', 'echo'];
+  const reusePick = (hh: History) => ruinsAt(hh, Y).flatMap((r) => r.reused.filter((u) => u.after && u.prior?.kind === 'other').map((u) => ({ r, u, hh })))[0];
+  let pickMemo: ReturnType<typeof reusePick> | null | undefined;
+  const findPick = () => {
+    if (pickMemo !== undefined) return pickMemo;
+    pickMemo = reusePick(h) ?? null;
+    for (const seed of PICK_SEEDS) {
+      if (pickMemo) break;
+      pickMemo = reusePick(simulateHistory(generateWorld({ seed }))) ?? null;
+    }
+    if (pickMemo && pickMemo.hh !== h) console.info(`[loopR8] 遺跡の反例: isekai に例がないため ${pickMemo.hh.world.params.seed} の歴史の例を使う（${pickMemo.hh.polities[pickMemo.r.polity]?.name} → ${pickMemo.hh.polities[pickMemo.u.polity]?.name}、${pickMemo.u.year} 年）`);
+    return pickMemo;
+  };
 
   it('後の首都化の結論は、滅亡・前の根拠・後の記録の 3 つの別の根拠（対象・年）に依存する', () => {
     let n = 0;
@@ -371,14 +389,14 @@ describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根
       expect(late.text).not.toContain('首都になった（');
     }
     expect(n).toBeGreaterThan(0);
-    expect(pick).toBeTruthy();
-  });
+    expect(findPick(), `isekai と ${PICK_SEEDS.join('・')} のどの歴史にも、滅亡前の首都の記録が別の州で後に首都になった遺跡がない`).toBeTruthy();
+  }, 600_000);
 
   it('反例: 前の記録の首都を −1（首都なし）にすると「首都の記録がない」と書き、「別の州」とは書かない', () => {
-    const { r, u } = pick;
+    const { r, u, hh } = findPick()!;
     const py = u.prior!.year;
-    const snaps: Snapshot[] = h.snapshots.map((s) => (s.year === py ? { ...s, capital: Int32Array.from(s.capital, (c, id) => (id === u.polity ? -1 : c)) } : s));
-    const r2 = ruinsAt({ ...h, snapshots: snaps }, Y).find((x) => x.polity === r.polity)!;
+    const snaps: Snapshot[] = hh.snapshots.map((s) => (s.year === py ? { ...s, capital: Int32Array.from(s.capital, (c, id) => (id === u.polity ? -1 : c)) } : s));
+    const r2 = ruinsAt({ ...hh, snapshots: snaps }, Y).find((x) => x.polity === r.polity)!;
     const u2 = r2.reused.find((x) => x.polity === u.polity)!;
     expect(u2.prior).toEqual({ kind: 'none', year: py });
     const prior = r2.reasons.find((c) => c.ref?.id === reuseRefId(r.polity, u.polity, 'prior'))!;
@@ -390,11 +408,11 @@ describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根
     const prior0 = r.reasons.find((c) => c.ref?.id === reuseRefId(r.polity, u.polity, 'prior'))!;
     expect(prior0.text).toContain('別の州');
     expect(prior0.ref!.target).toBe(`polity:${u.polity},province:${(u.prior as { province: number }).province}`);
-  });
+  }, 600_000);
 
   it('首都の詳細（capitalInfo）も、滅亡・滅亡前の首都の記録・後の記録・前の根拠を別々の参照で示す（1 つの参照にまとめない）', () => {
-    const { r, u } = pick;
-    const info = capitalInfo(h, u.polity, u.year)!;
+    const { r, u, hh } = findPick()!;
+    const info = capitalInfo(hh, u.polity, u.year)!;
     expect(info.ruin?.polity).toBe(r.polity);
     const ids = info.facts.map((c) => c.ref?.id);
     for (const id of [`ruin:${r.polity}/fell`, `ruin:${r.polity}/seen`, reuseRefId(r.polity, u.polity), reuseRefId(r.polity, u.polity, 'prior'), reuseRefId(r.polity, u.polity, 'after')]) expect(ids).toContain(id);
@@ -402,7 +420,7 @@ describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根
     expect(years.size).toBeGreaterThanOrEqual(3);
     // 複数の年を含む旧形式の 1 文（滅亡年・観測年・後の記録年を 1 つの参照で）は出さない
     expect(info.facts.some((c) => c.text.includes('滅亡前に最後に記録された首都（') && c.text.includes('年の記録で一致'))).toBe(false);
-  });
+  }, 600_000);
 });
 
 // ------------------------------------------------------------------ 優先 2-5: 架空要素・地球の知見と仮定・中世上限

@@ -4,6 +4,7 @@ import { generateWorld } from '../../engine/world';
 import { getGrid } from '../../engine/sphere';
 import { HISTORY_YEARS, simulateHistory, snapshotAt } from '../../engine/history';
 import { KOPPEN_INFO } from '../../engine/climate';
+import { auditCapitalConvertChain, capitalConvertChainGradeLabel } from '../../engine/claimAudit';
 import { buildPointContext, contextToText } from '../context';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../records';
 import { AiError, askClaude, checkProposals, systemPrompt } from '../claude';
@@ -49,7 +50,14 @@ describe('環境データ（AI に渡す地点の情報）', () => {
     expect(ctx.evidence.some((e) => e.group === '因果' && e.label.startsWith('成り立ち:'))).toBe(true);
     expect(ctx.evidence.some((e) => e.label.startsWith('国の成り立ち:'))).toBe(true);
     const evs = history.events.filter((x) => x.province === best && x.year <= year);
-    if (evs.length) expect(ctx.evidence.some((e) => e.label === `この州の出来事: ${evs[evs.length - 1].year}年 ${evs[evs.length - 1].title}`)).toBe(true);
+    // 次の作業22周目追補2: 21 周目から、首都の改宗の連鎖の出来事はラベルの末尾に連鎖の最初の段の格付けが付く（context.ts の chainGrade）。
+    // 移動の既定オン（版 29）で isekai の最大人口の州の最後の出来事がこの種類になったので、期待するラベルも同じ関数で作る（付かない出来事では空）
+    if (evs.length) {
+      const last = evs[evs.length - 1];
+      const a = auditCapitalConvertChain(history, history.events.indexOf(last));
+      const grade = a ? `（首都の改宗の起点の段: ${capitalConvertChainGradeLabel(a)}）` : '';
+      expect(ctx.evidence.some((e) => e.label === `この州の出来事: ${last.year}年 ${last.title}${grade}`)).toBe(true);
+    }
   });
 
   it('根拠 ID は E1 からの連番で重複がなく、テキストにすべて現れる', () => {

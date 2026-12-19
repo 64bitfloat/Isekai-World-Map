@@ -20,10 +20,12 @@ import { getGrid } from '../sphere';
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  // 次の作業 22 周目追補: 版 29 で陸の人の移動が既定になった。この試験の固定値は版 28 の歴史（移動なし）の実測なので、
+  // 移動なし（migration: false）の歴史で確かめる（移動なしの歴史は版 28 と同じ。移動ありの既定の歴史は nextP22・nextP22b）
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { migration: false }));
   return histories.get(seed)!;
 };
-/** 17〜20 周目と同じ歴史（版 28）の戦争の数 */
+/** 17〜20 周目と同じ歴史（版 28。版 29 以降は移動なしの歴史）の戦争の数 */
 const WARS: Record<string, number> = { isekai: 711, alpha: 778, bravo: 1020, charlie: 971, delta: 1021, echo: 756 };
 /** 20 周目の測定（docs/fix-report.md 次の作業 20 周目 §4）: 首都の改宗の件数と、記録の経路が交易路でない件数（従来の推測の文と食い違っていたもの） */
 const CAP_CONV_P20: Record<string, { total: number; other: number }> = {
@@ -40,8 +42,9 @@ const ASSERTS_SOURCE = /から交易路の伝播で|から伝わった|国教の
 const nameOf = (h: History) => (p: number) => h.polities[p]?.name ?? '';
 
 describe('版', () => {
-  it('歴史エンジン版 28・乱数版 4 のまま（連鎖の文の組み立て方だけを変える）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(28);
+  it('歴史エンジン版 28 以上・乱数版 4（連鎖の文の組み立て方だけを変える）', () => {
+    // 次の作業 22 周目追補で 29（移動の既定オン）。今の版の固定は nextP22b.test.ts
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(28);
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 });

@@ -923,8 +923,16 @@ function branchIssuesRaw(e: HistEvent, byId: Map<string, Fact>, nameOf: (p: numb
     const after = snapshotAt(h, e.year);
     const idx = h.events.findIndex((x) => x === e || (e.id !== undefined && x.id === e.id));
     const later = h.events.some((x, k) => k > idx && x.year === e.year && x.polities.includes(b) && (x.kind === 'relocate' || x.kind === 'collapse' || x.kind === 'fall' || x.kind === 'annex'));
+    // 次の作業 22 周目追補: 同じターンの次に首都を失わせた出来事の記録（遷都・中央崩壊の占領の計算値の州、滅亡・併合の lostCapital）が
+    // この遷都先を首都として失ったと示し、同じターンの移転の記録で遷都先がこの国からその占領した国へ移っていれば、
+    // 遷都先が次に首都を失うまで首都だったことを記録で照合できる（この年の記録の首都が後の出来事で変わっていても）
+    const nx = after.year === e.year && after.capital[b] !== e.province && idx >= 0 ? nextCapitalLoss(h, idx, b) : null;
+    const confirmedByNext = !!nx && nx.province === e.province && !!tm && tm.some((m) => m.p === e.province && m.from === b && m.to === nx.winner);
     if (after.year !== e.year) unv(dest, '遷都: この年の記録がない');
-    else if (after.capital[b] !== e.province) {
+    else if (after.capital[b] !== e.province && confirmedByNext) {
+      // 照合済み（遷都先 = 次に失った首都）。この年の記録の首都が後の出来事の遷都先・中央崩壊の首都か、国がなくなって首都がないことは、
+      // 後の出来事の側（その遷都・中央崩壊の照合、滅亡の年）で確かめる
+    } else if (after.capital[b] !== e.province) {
       // 次の作業 6 周目: 同じターンの後の出来事（併合・滅亡）で国がなくなった場合は、この年の記録に首都がない。
       // そのときも、遷都先がその後の移転の記録で遷都した国から出ていったこと（遷都の後も国の州だった）と、国の滅亡の年は照合する
       const ended = h.polities[b]?.fell === e.year && !(after.capital[b] >= 0);
@@ -1210,7 +1218,7 @@ export function templateMatch(h: History, e: HistEvent, c: Pick<Claim, 'text' | 
  * 年ごとの記録、宗教・民族・国の一覧、出来事の構造化記録、計算に使った条件の計算値の ident）のどれと照合したかを記録する。
  * どれとも照合できない差し込み値は、照合できない（unverifiable）として段を歴史の枠から外す
  */
-export type SlotGround = 'record' | 'religionList' | 'cultureList' | 'polityList' | 'snapshot' | 'deposit' | 'border';
+export type SlotGround = 'record' | 'religionList' | 'cultureList' | 'polityList' | 'snapshot' | 'deposit' | 'border' | 'capitalTrace';
 export const SLOT_GROUND_NAME: Record<SlotGround, string> = {
   record: '出来事の構造化記録（動機・宗教・民族の about）',
   religionList: '宗教の一覧（教義・成立した州）',
@@ -1219,7 +1227,65 @@ export const SLOT_GROUND_NAME: Record<SlotGround, string> = {
   snapshot: '年ごとの記録（州の宗教・民族、国の首都）',
   deposit: '地図の鉱床と、計算に使った鉱床の条件の計算値（ident）・前のターンの記録の領土',
   border: '地図の境の種類と障壁、計算に使った障壁の計算値（ident）・前のターンの記録の領土',
+  capitalTrace: '出来事の時点の首都（前のターンの記録の首都か国の一覧の成立の州に、同じターンの前の遷都・中央崩壊の出来事を順に当てたもの）',
 };
+
+/**
+ * 出来事の時点（同じターンの途中）の国 p の首都を、記録から辿る（次の作業 22 周目追補）。
+ * 年ごとの記録（snapshots）はターンの終わりの首都しか持たないので、同じターンの前の戦争で首都を失って遷都した国や、
+ * このターンに成立した国（前のターンの記録に首都がない）の、出来事の時点の首都は記録の首都では決まらない。そこで:
+ *  - 始まり = 前のターンの記録の首都。その国がこのターンに成立した（前のターンの記録に国がない）なら、国の一覧の起源の州（成立時の首都）
+ *  - そこへ、同じターンで出来事より前に記録された、p の首都を動かした出来事（遷都 = 出来事の州、中央崩壊 = 出来事の州の新しい首都）を順に当てる
+ * 同じターンの前の出来事で p が滅んだ・併合された、始まりの首都がない場合は null（辿れない）。
+ * 首都が動くのは遷都・中央崩壊・滅亡・併合の出来事だけ（内戦は元の国の首都を変えない。独立・慣性つきの遷都はターンの後半）という歴史の計算の順に依る
+ */
+export function capitalAtEvent(h: History, index: number, p: number): { province: number; via: string[] } | null {
+  const e = h.events[index];
+  const pol = h.polities[p];
+  if (!e || !pol) return null;
+  const before = snapshotAt(h, e.year - HISTORY_STEP);
+  const hasBefore = before.year === e.year - HISTORY_STEP;
+  const b0 = hasBefore ? before.capital[p] : undefined;
+  const via: string[] = [];
+  let cap: number;
+  if (b0 !== undefined && b0 >= 0) { cap = b0; via.push(`${before.year} 年の記録の首都 province:${b0}`); }
+  else if (hasBefore && b0 === undefined && pol.founded === e.year && pol.originProvince >= 0) { cap = pol.originProvince; via.push(`国の一覧の成立（${pol.founded} 年・起源の州 province:${cap}）`); }
+  else return null;
+  for (let k = 0; k < index; k++) {
+    const x = h.events[k];
+    if (x.year !== e.year) continue;
+    if (x.kind === 'relocate' && x.polities[0] === p) { cap = x.province; via.push(`#${k} 遷都（province:${cap}）`); }
+    else if (x.kind === 'collapse' && x.split?.from === p) { cap = x.province; via.push(`#${k} 中央崩壊（province:${cap}）`); }
+    else if ((x.kind === 'fall' || x.kind === 'annex') && x.outcome?.loser === p) return null;
+  }
+  return { province: cap, via };
+}
+
+/**
+ * 同じターンで index より後に、国 p の首都を失わせた最初の出来事と、その記録が示す失った首都の州（次の作業 22 周目追補）。
+ * 首都を失った遷都・中央崩壊は「首都（…）を…が占領」の計算値の対象の州、滅亡・講和の後の併合は記録 lostCapital（版 29 以降）。
+ * 占領した国（winner）は遷都・中央崩壊は出来事の 2 番目の国、滅亡・併合は outcome.winner。記録が示さなければ province = null
+ */
+export function nextCapitalLoss(h: History, index: number, p: number): { k: number; province: number | null; winner: number } | null {
+  const e = h.events[index];
+  if (!e) return null;
+  const capOf = (x: HistEvent) => {
+    const f = (x.facts ?? []).find((y) => y.label.startsWith('首都（') && y.met === true);
+    const t = (f?.target ?? '').split(',').find((r) => r.startsWith('province:'));
+    return t ? Number(t.slice(9)) : null;
+  };
+  for (let k = index + 1; k < h.events.length; k++) {
+    const x = h.events[k];
+    if (x.year !== e.year) continue;
+    if (x.kind === 'relocate' && x.relocation !== 'chosen' && x.polities[0] === p) return { k, province: capOf(x), winner: x.polities[1] ?? -1 };
+    if (x.kind === 'collapse' && x.split?.from === p) return { k, province: capOf(x), winner: x.polities[1] ?? -1 };
+    if ((x.kind === 'fall' || x.kind === 'annex') && x.outcome?.loser === p) {
+      // 服属（submit）は首都の州の記録を持たない
+      return { k, province: x.outcome.how === 'fall' || x.outcome.how === 'peaceAnnex' ? x.lostCapital ?? null : null, winner: x.outcome.winner };
+    }
+  }
+  return null;
+}
 /** 同じ年の記録（ターンの終わり）が、出来事の時点の州の宗教・民族と同じになる出来事の種類（宗教・民族はターンの前半で決まり、後半で変わらない） */
 const SAME_YEAR_SNAPSHOT_KINDS = new Set(['war', 'secession', 'convert']);
 
@@ -1336,6 +1402,8 @@ export function groundSlot(h: History, e: HistEvent, c: Pick<Claim, 'deps'>, x: 
       let provs: number[] = [];
       /** 同じターンに首都が移った（前のターンの記録とこの年の記録で首都が違う・どちらかにない）: 出来事の時点の首都を記録から一意に決められない */
       let capitalMoved = false;
+      /** 次の作業 22 周目追補: 首都が移ったとき、出来事の時点の首都を記録から辿ったもの（capitalAtEvent） */
+      let traced: { province: number; via: string[] } | null = null;
       if (x.about.startsWith('province:')) provs = [Number(x.about.slice(9))];
       else if (x.about.startsWith('polity:')) {
         const p = Number(x.about.slice(7));
@@ -1347,14 +1415,24 @@ export function groundSlot(h: History, e: HistEvent, c: Pick<Claim, 'deps'>, x: 
           const b0 = hasBefore ? before.capital[p] : undefined, a0 = snap.capital[p];
           capitalMoved = b0 === undefined || b0 < 0 || a0 === undefined || a0 < 0 || b0 !== a0;
           provs = [...new Set([b0, a0].filter((v): v is number => v !== undefined && v >= 0))];
+          // 次の作業 22 周目追補: 戦争は攻撃側ごとに順に判定し、動機はその時点の首都で決まる。同じターンの前の戦争で首都を失って遷都した国・
+          // このターンに成立した国は、前のターン・この年の記録の首都のどちらとも違う首都で動機を決めることがある。
+          // 前のターンの記録（か国の成立）と同じターンの前の遷都・中央崩壊の出来事から、出来事の時点の首都を辿る（capitalAtEvent）
+          if (capitalMoved) {
+            const idx = h.events.findIndex((y) => y === e || (e.id !== undefined && y.id === e.id));
+            if (idx >= 0) traced = capitalAtEvent(h, idx, p);
+          }
         }
       }
       provs = provs.filter((i) => i >= 0);
-      if (provs.length) {
+      if (provs.length || traced) {
         snapshotChecked++;
-        const vs = provs.map((i) => `${kind}:${kind === 'religion' ? snap.religion[i] : snap.culture[i]}`);
+        const valOf = (i: number) => `${kind}:${kind === 'religion' ? snap.religion[i] : snap.culture[i]}`;
+        const vs = provs.map(valOf);
         if (vs.includes(x.ref)) grounds.push('snapshot');
-        else if (capitalMoved) unverifiable.push(`${at}: 同じターンに首都が移るか滅び（前のターンとこの年の記録の首都: ${provs.map((i) => `province:${i}`).join('・') || 'なし'}）、出来事の時点の首都を記録から一意に決められず、記録の首都の${kind === 'religion' ? '宗教' : '民族'}（${vs.join('・')}）とも違う`);
+        // 辿った首都の、この年の記録の宗教・民族（宗教・民族はターンの前半で決まり、戦争で変わらない）と一致すれば、記録と辿った首都の 2 つで照合した
+        else if (traced && valOf(traced.province) === x.ref) grounds.push('snapshot', 'capitalTrace');
+        else if (capitalMoved) unverifiable.push(`${at}: 同じターンに首都が移るか滅び（前のターンとこの年の記録の首都: ${provs.map((i) => `province:${i}`).join('・') || 'なし'}${traced ? `、記録から辿った出来事の時点の首都: province:${traced.province}（${traced.via.join(' → ')}）の${valOf(traced.province)}` : '、出来事の時点の首都を記録から辿れない'}）、出来事の時点の首都を記録から一意に決められず、記録の首都の${kind === 'religion' ? '宗教' : '民族'}（${vs.join('・') || 'なし'}）とも違う`);
         else problems.push(`${at} が、${f.year} 年の記録（province:${provs[0]} の${kind === 'religion' ? '宗教' : '民族'} ${vs[0]}）と違う`);
       }
     }

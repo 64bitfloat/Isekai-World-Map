@@ -16,9 +16,10 @@ import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
-import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
+import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticCityScore, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { capitalConvertLead } from './capitalConvertChain';
+import { attractionOf, migrationStep, type MigrationCause, type MigrationRecord, type MigrationTurn } from './migration';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 import { COLONY, CONTACT_SHOCK, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, contactIsolation, linkComponents, navigation, oneWayAt, portFields, roundTripAt, type ContactStage, type OneWay, type PortFields, type RoundTrip } from './voyage';
 
@@ -460,6 +461,12 @@ export interface HistEvent {
    * 出来事の州（province）は独立の核の州で、首都と違うことがある。版 22 以前の記録にはない（首都 = 核の州）
    */
   capital?: number;
+  /**
+   * 滅亡・講和の後の併合（戦争で全土を失った国。outcome.how = fall / peaceAnnex）: 失った首都の州（次の作業 22 周目追補、版 29 以降）。
+   * 首都を失った判定（首都の州の持ち主が変わった）に使った州の記録で、判定・乱数には使わない。同じターンの前の遷都の遷都先が、
+   * 滅亡の時点まで首都だったことを監査が辿るために使う（claimAudit.ts branchIssues の relocate）。版 28 以前の記録にはない
+   */
+  lostCapital?: number;
   /** 戦争: 攻撃側・防衛側・争う州・加勢した国（polities の並びに頼らず、個別の対象として持つ） */
   roles?: { attacker: number; defender: number; province: number; allies: number[] };
   /**
@@ -712,6 +719,13 @@ export interface HistoryOptions {
    * 省略・空文字なら世界のシードを使う（歴史用シードを導入する前と同じ乱数。既存の保存はこれで再生される）
    */
   historySeed?: string;
+  /**
+   * 陸の人の移動（州間人口移動。次の作業 22 周目、migration.ts）を計算するか。既定は計算する（版 29、次の作業 22 周目追補）。
+   * 明示的に false のときだけ計算しない（版 28 と同じ人口の推移。比較・試験用）。
+   * 計算すると人口の推移が変わり、兵力・国家形成・戦争を通じて歴史の結果が変わる（乱数の引き方は変わらない）。
+   * 計算した歴史には History.migration = true と記録（migrations・migrationTurns）が付く
+   */
+  migration?: boolean;
 }
 
 /** 実際に使う歴史用シード: 指定がなければ（空文字も）世界のシード */
@@ -773,6 +787,14 @@ export interface History {
    * 乱数・判定には使わない。古い歴史・記録を欠いた写しにはない（そのときの表示は従来の候補選びに戻る）
    */
   farmingOrigins?: FarmingOriginRecord[];
+  /**
+   * 陸の人の移動を計算した歴史か（HistoryOptions.migration。次の作業 22 周目）。ない・false の歴史は移動を計算していない（記録もない）
+   */
+  migration?: boolean;
+  /** 陸の人の移動の記録（年の順。1 件 = 1 ターンの州 → 州の移動と主因。migration.ts）。移動を計算した歴史だけ */
+  migrations?: MigrationRecord[];
+  /** ターンごとの移動の集計と飢饉の死亡（別勘定）。移動を計算した歴史だけ */
+  migrationTurns?: MigrationTurn[];
   /** 計測: 開戦・独立などの関門をいくつ通ったか（結果には影響しない） */
   diag: HistoryDiag;
 }
@@ -1130,8 +1152,17 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   版は「同じシードなら同じ歴史」の印で、記録は書き換えの傍らで控えるだけ（乱数を引かず、判定・確率・候補の集合に使わない）なので歴史は変わらない。
  *   保存は世界の設定と選択だけを持ち歴史は読み込み時に計算し直す（historySession.ts）ので、記録は保存の形に触れない。
  *   記録の有無は表示側が項目の有無で見分ける（ない歴史は従来の候補選び）
+ * 次の作業 22 周目: 陸の人の移動（migration.ts）を HistoryOptions.migration で選べるようにした。既定は計算しない（false）ので、
+ *   既定の歴史は 21 周目と同じで版は 28 のまま（足した foughtAt・目標人口の控え・飢饉の死亡の集計は読むだけで、判定・乱数に使わない）。
+ *   移動を計算した歴史は人口の推移が変わり歴史の結果も変わる（History.migration = true で見分ける）。乱数は新たに引かず引く順も変わらないので、
+ *   既定を「計算する」に変えるときは版 29・乱数版 4 のままにする（推奨。理由は docs/fix-report.md 次の作業 22 周目）
+ * 29（次の作業 22 周目追補）: 陸の人の移動を既定で計算する（HistoryOptions.migration が明示的に false のときだけ計算しない）。
+ *   人口の推移が変わり、兵力・国家形成・戦争を通じて歴史の結果が変わるので版を上げた。移動は乱数を引かず、年ごとの fork と各判定の引く順・
+ *   候補の集合の決め方は変わらないので乱数版は 4 のまま（歴史が変われば引く回数は変わるが、それは版 29 で示す）。
+ *   同じ周に、滅亡・講和の後の併合の出来事に「失った首都の州」（HistEvent.lostCapital）を記録として足した（判定・乱数には使わない。
+ *   同じターンの前の遷都の遷都先を監査が辿るため。claimAudit.ts）。移動を計算しない歴史（migration: false）は、この記録の追加を除き版 28 と同じ
  */
-export const HISTORY_ENGINE_VERSION = 28;
+export const HISTORY_ENGINE_VERSION = 29;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1303,7 +1334,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1426,6 +1457,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const glory: number[] = [];
   /** 州 → 力で奪われた年（征服地。なければ −∞） */
   const conqueredAt = new Float32Array(n).fill(-1e9);
+  /** 州 → 戦争の講和で奪われ人口が減った年（陸の人の移動の避難・入植の主因。判定には使わない。なければ −∞） */
+  const foughtAt = new Float32Array(n).fill(-1e9);
+  /** 州 → その講和で奪った国（foughtAt と同じ時に書く。判定には使わない。なければ −1） */
+  const foughtBy = new Int16Array(n).fill(-1);
   const famineUntil = new Float32Array(n);
   /** 州 → ターンの終わりの記録での持ち主と、その持ち主になった記録の年（保有年数。記録から同じ値を作り直せるように、ターンの終わりで更新する） */
   const heldOwner = new Int16Array(n).fill(-1);
@@ -2013,6 +2048,14 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     return seats;
   };
   const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins };
+  // 陸の人の移動（次の作業 22 周目）: 計算するときだけ項目を付ける（計算しない歴史の形は 21 周目と同じ）。
+  // 版 29（22 周目追補）から既定で計算する。明示的に false のときだけ計算しない
+  const useMigration = options.migration !== false;
+  const migrations: MigrationRecord[] = [];
+  const migrationTurns: MigrationTurn[] = [];
+  if (useMigration) { history.migration = true; history.migrations = migrations; history.migrationTurns = migrationTurns; }
+  const targetYr = new Float64Array(n);
+  let migStatic: { city: Float64Array; closed: Uint8Array; threat: number[]; basin: number[] } | undefined;
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -2857,13 +2900,53 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
 
     // ---- 2. 人口: 収容力 × 農法の水準 に向かって増える。干ばつの年は目標が下がり飢饉になる
     const drought = droughtAt(trng);
+    let famineDecline = 0;
     for (let i = 0; i < n; i++) {
       const farming = !Number.isNaN(agri[i]) && agri[i] <= year;
       // 魔導産業（魔道具による揚水・土壌の賦活・治癒）が農耕の生産性を上げる
       const target = P[i].capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
+      targetYr[i] = target;
       if (pop[i] > target * 1.08 && farming && drought[i] > 0.25) famineUntil[i] = year + HISTORY_STEP;
+      const before = pop[i];
       pop[i] += (target - pop[i]) * (pop[i] < target ? 0.18 : 0.5);
       pop[i] = Math.max(pop[i], 0);
+      // 飢饉の死亡（別勘定）: このターンに凶作になった州の人口の更新での減少
+      if (famineUntil[i] === year + HISTORY_STEP && pop[i] < before) famineDecline += before - pop[i];
+    }
+    // ---- 2b. 陸の人の移動（次の作業 22 周目。HistoryOptions.migration のときだけ。乱数は引かない）
+    if (useMigration) {
+      const first = migrations.length;
+      let popBefore = 0;
+      for (let i = 0; i < n; i++) popBefore += pop[i];
+      // 世界だけで決まる値（都市の静的な適合度・移り先にしない州・魔物の脅威・流域）は最初のターンに一度だけ作る
+      const ms = (migStatic ??= {
+        city: Float64Array.from({ length: n }, (_, i) => staticCityScore({ world, map }, i)),
+        closed: Uint8Array.from({ length: n }, (_, i) => (P[i].capacity <= 0 || aridWithoutWater(world, map, i) ? 1 : 0)),
+        threat: P.map((p) => p.threat),
+        basin: P.map((p) => p.basin),
+      });
+      // 交易の通行量は前の交易の更新（このターンの更新は人口の後）の値。記録 History.trade の、この年より前の最後の項目と同じ
+      const attraction = Float64Array.from({ length: n }, (_, i) => attractionOf(ms.city[i], traffic[i]));
+      const faminePlaces: number[] = [];
+      for (let i = 0; i < n; i++) if (famineUntil[i] === year + HISTORY_STEP) faminePlaces.push(i);
+      const recs = migrationStep({
+        year, pop, target: targetYr, step: HISTORY_STEP,
+        links: (i) => linksOf(i),
+        km: kmBetween,
+        threat: ms.threat,
+        basin: ms.basin,
+        closed: (i) => ms.closed[i] === 1,
+        farming: (i) => !Number.isNaN(agri[i]) && agri[i] <= year,
+        agricultureYear: agri,
+        famineNow: (i) => famineUntil[i] === year + HISTORY_STEP,
+        foughtAt, foughtBy, conqueredAt, owner, attraction,
+      });
+      const byCause: Record<MigrationCause, number> = { pressure: 0, famine: 0, war: 0, attraction: 0 };
+      let moved = 0;
+      for (const r of recs) { migrations.push(r); byCause[r.cause] += r.amount; moved += r.amount; }
+      let popAfter = 0, minAfter = Infinity;
+      for (let i = 0; i < n; i++) { popAfter += pop[i]; if (pop[i] < minAfter) minAfter = pop[i]; }
+      migrationTurns.push({ year, moved, byCause, first, count: recs.length, famineDecline, faminePlaces, popBefore, popAfter, minAfter });
     }
 
     // ---- 魔石: 採掘（採掘能力 × 絞り込み）→ 備蓄 → 産業・軍事への配分。在庫は年間供給で回復する
@@ -3666,7 +3749,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const warMoves: ProvinceMove[] = [];
       if (win) {
         terms = peaceTerms(a, b, t, ratio, goal);
-        for (const i of terms.taken) { moveTo(warMoves, i, a); taken.push(i); conqueredAt[i] = year; pop[i] *= i === t ? 0.85 : 0.92; }
+        for (const i of terms.taken) { moveTo(warMoves, i, a); taken.push(i); conqueredAt[i] = year; foughtAt[i] = year; foughtBy[i] = a; pop[i] *= i === t ? 0.85 : 0.92; }
         const bLeft = ownedBy(b);
         if (ratio > 2.2 && bLeft.length > 0 && (bLeft.length <= ANNEX_MAX_PROVINCES || power.get(b)! < power.get(a)! * 0.25)) {
           // 併合: 抗戦をあきらめた支配層が臣従し、全土が編入される
@@ -3850,6 +3933,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (owner[capital[b]] !== b) {
         const rest = ownedBy(b);
         if (rest.length === 0) {
+          // 版 29: 失った首都の州を出来事に記録する（判定・乱数には使わない。HistEvent.lostCapital）
+          const lostCapital = capital[b];
           polities[b].fell = year;
           capital[b] = -1;
           // 滅びた国の魔石の備蓄は、首都を落とした国が奪う
@@ -3874,13 +3959,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               ], facts: [fRatio, tfA.peace, tfA.annex, tfA.total, fRest, fPow], polities: [a, b], province: t,
                 outcome: { winner: a, loser: b, gained: [...terms.taken, ...annexList], how: 'peaceAnnex' },
                 // 同じ年の戦争の講和の移転の二重記録（ループ 9 の P0: 年・題・州の類似ではなく ID で結ぶ）
-                transferOf: warEventId }
+                transferOf: warEventId, lostCapital }
             : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [
                 // ループ 7 の P1-3: 段ごとに主語（対象）を書き、条件の計算値の対象と合わせる（占領 = 負けた側と勝った側、残りの領土 = 負けた側）
                 cE(`${polities[b].name}は${polities[a].name}に首都を奪われる`, fCapBy),
                 cE(`→ ${polities[b].name}には残る領土がない`, fLeft),
               ], facts: [fCapBy, fLeft], polities: [b, a], province: t,
-                outcome: { winner: a, loser: b, gained: [], how: 'fall' } });
+                outcome: { winner: a, loser: b, gained: [], how: 'fall' }, lostCapital });
         } else {
           diag.capitalLost++;
           // 次の作業 8 周目: 残る州で首都の適合度の最も高い州へ移す（版 21 までは人口の最も多い州）
@@ -4035,7 +4120,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         // 満たしていても核の州が通らなかった分岐（人口が足りないなど）の条件は、文が主張しない参考値として印を付ける
         const fDist = withMeta(fact('首都からの距離', dCore, `> ${thrText(rp * SECESSION_FAR, dCore)}（到達範囲の ${SECESSION_FAR} 倍。遠すぎる州の基準）`, dCore > rp * SECESSION_FAR, '日'), { target: OC, ...(farMet ? {} : { branchUnused: true as const }) });
         const fEthnic = withMeta(fact('民族も信仰も支配層と異なる', ethnic ? 1 : 0, `= 1 なら、距離 > 到達範囲の ${SECESSION_ALIEN} 倍で候補`, ethnic), { target: OC, ...(alienMet ? {} : { branchUnused: true as const }) });
-        const fAlienDist = ethnic ? withMeta(fact('首都からの距離（異民族・異教の基準）', dCore, `> ${thrText(rp * SECESSION_ALIEN, dCore)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日'), { target: OC }) : null;
+        // 次の作業22周目追補2: 異民族・異教の分岐の距離も、分岐を通らなかったとき（距離は満たしたが州の人口が独立の基準に届かず、
+        // 征服地の反乱の分岐で独立した核の州）は fEthnic と同じく文が使わない分岐の参考値にする（版 29 の isekai 1450 年 #834 で、
+        // この印だけが欠けて満たした条件がどの段の依存にもない形になっていた。判定・乱数・文は変わらない）
+        const fAlienDist = ethnic ? withMeta(fact('首都からの距離（異民族・異教の基準）', dCore, `> ${thrText(rp * SECESSION_ALIEN, dCore)}（到達範囲の ${SECESSION_ALIEN} 倍）`, dCore > rp * SECESSION_ALIEN, '日'), { target: OC, ...(alienMet ? {} : { branchUnused: true as const }) }) : null;
         const fReach = withMeta(fact('統治の到達範囲', rp, undefined, undefined, '日'), { target: OLD });
         // 年数は「核の州が旧支配国に奪われてから」なので、対象は旧支配国と核の州（文はどちらの名前も書く）
         const fYears = rebel ? withMeta(fact(`力で奪われてからの年数`, year - conqueredAt[core], `< ${CONQUEST_MEMORY}`, year - conqueredAt[core] < CONQUEST_MEMORY, '年'), { target: OC }) : null;

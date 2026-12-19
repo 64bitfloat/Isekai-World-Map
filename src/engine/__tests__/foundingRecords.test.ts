@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, foundingCapital, simulateHistory, snapshotAt, type HistEvent, type History } from '../history';
-import { branchIssues, expectedTitle, verifyEventRecord } from '../claimAudit';
+import { branchIssues, expectedTitle, nextCapitalLoss, verifyEventRecord } from '../claimAudit';
 import { CLAIM_TEMPLATES } from '../claimTemplates';
 import { TEMPLATE_SUPPORT } from '../claimTemplateSupport';
 import { capitalMoves } from '../capitals';
@@ -56,15 +56,28 @@ describe('C14 遷都の記録（relocate）', () => {
     expect(rel.every((x) => x.e.relocation === 'lost')).toBe(true);
     expect(rel.length).toBe(h.diag.capitalLost - h.diag.collapse);
     expect(rel.length).toBeGreaterThan(5);
-    let ended = 0, movedAgain = 0;
+    let ended = 0, movedAgain = 0, byNext = 0;
     for (const { e, k } of rel) {
       expect(expectedTitle(h, e)).toBe(e.title);
       const v = verifyEventRecord(h, k);
       expect(v.titleProblem, e.title).toBeNull();
+      const b = e.polities[0];
+      // 次の作業 22 周目追補: 同じターンの次に首都を失わせた出来事の記録（遷都・中央崩壊の占領の計算値の州、滅亡・併合の lostCapital。版 29）が
+      // この遷都先を示し、同じターンの移転で遷都先がこの国から占領した国へ移っていれば、遷都先は照合済み。
+      // このとき段はすべて照合され（照合できない段 0、分岐の巻き添えもなし）、遷都先の段は計算済みの歴史に入る
+      const nx = snapshotAt(h, e.year).capital[b] !== e.province ? nextCapitalLoss(h, k, b) : null;
+      if (nx && nx.province === e.province) {
+        byNext++;
+        expect(v.unverified, e.title).toEqual([]);
+        expect(v.computed.some((t) => t.endsWith('に遷都する')), e.title).toBe(true);
+        const br = branchIssues(e, byIdOf(e), (p) => h.polities[p]?.name ?? '', h)!;
+        expect(br.checked).toBe(true);
+        expect(br.problems).toEqual([]);
+        continue;
+      }
       // 次の作業 6 周目: 遷都した国が同じターンの後の出来事（併合・滅亡）でなくなった場合は、この年の記録に首都がなく、遷都先の段は照合できない段に分かれる
       // （isekai の地形モデル 3 の調整後の歴史で 2 件）。前提（国の滅亡の年がこの年・この年の記録に首都がない・後に併合・滅亡の出来事がある）を確かめ、
       // それ以外の照合できない段は 0 のまま
-      const b = e.polities[0];
       if (h.polities[b].fell === e.year && !(snapshotAt(h, e.year).capital[b] >= 0)) {
         ended++;
         expect(h.events.some((x, j) => j > k && x.year === e.year && (x.kind === 'annex' || x.kind === 'fall') && x.outcome?.loser === b), e.title).toBe(true);
@@ -106,6 +119,7 @@ describe('C14 遷都の記録（relocate）', () => {
     }
     expect(ended).toBeLessThanOrEqual(3);
     expect(movedAgain).toBeLessThanOrEqual(3);
+    console.info(`[foundingRecords] 首都を失った遷都 ${rel.length} 件: 次の首都の喪失の記録で照合 ${byNext}・国がなくなり照合できない ${ended}・また首都が動き照合できない ${movedAgain}`);
   });
 
   it('定型文の一覧と意味の対応に、遷都の 7 つの段がある（すべて record で主張ごとの検査つき）', () => {
@@ -175,7 +189,11 @@ describe('C01/C26・C03 の表示説明', () => {
   // 次の作業 9 周目: 独立の首都の選び方（版 23）で歴史が変わり、bravo に該当の国がなくなったので gamma に替えた（gamma・golf・hotel に各 1 件。条件・検査は同じ）
   // 次の作業 11 周目: 乾燥地の水の上限（版 25）で歴史が変わり、gamma に該当の国がなくなったので delta に替えた（版 25 の該当は delta・iota に各 1 件。条件・検査は同じ）
   // 次の作業 17 周目: 近海の時代絞り（版 28）で歴史が変わり、delta に該当の国がなくなったので bravo に替えた（該当は bravo 2 件・iota 1 件。条件・検査は同じ）
-  it.each(['bravo', 'iota'])('%s: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+  // 次の作業 22 周目追補2: 移動の既定オン（版 29）で bravo・iota に該当がなくなった。27 シード × 1000・2000・3000 年を探し、既定の地形の該当は
+  // charlie 2 件（2000 年スレイヴィク・3000 年ドヘド）・uniform 2 件・nova 3 件・yankee 2 件・india 2 件ほか。2 つの it を charlie・uniform にし、
+  // その歴史に該当がなければ固定の順の候補から最初に該当のある歴史を使う（loopR8 の遺跡と同じ形。条件・検査は同じ）
+  const ARCANE_FALLBACK = ['nova', 'yankee', 'india', 'bravo', 'iota'];
+  const arcaneCases = (seed: string) => {
     const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {
@@ -196,11 +214,35 @@ describe('C01/C26・C03 の表示説明', () => {
         expect(note!.some((c) => c.text.includes(owned ? '起源の州は領内にあり' : '領内にない'))).toBe(true);
       }
     }
-    expect(n).toBeGreaterThan(0);
-  });
+    return n;
+  };
+  it.each(['charlie', 'uniform'])('%s（なければ固定の順の候補）: 魔導国で魔法をほとんど使わない国は、政体名の根拠（成立の年の起源の州）と現状を分けて書く', (seed) => {
+    let n = 0;
+    const tried: string[] = [];
+    for (const sd of [seed, ...ARCANE_FALLBACK]) {
+      tried.push(sd);
+      n = arcaneCases(sd);
+      if (n > 0) break;
+    }
+    if (tried.length > 1) console.info(`[foundingRecords] 魔導国の例: ${seed} に該当がないため ${tried[tried.length - 1]} の歴史を使う`);
+    expect(n, `${tried.join('・')} のどの歴史にも該当がない`).toBeGreaterThan(0);
+  }, 600_000);
 
-  it('echo: 特化が魔導産業で魔石の配分が 5% 未満の国は、魔導産業の富に魔族の魔法が入ることを書く', () => {
-    const h = hist('echo');
+  // 次の作業 22 周目追補2: 移動の既定オン（版 29）で echo に該当がなくなった。27 シードの走査で既定の地形の該当は delta 13 件・india 22 件・lima 13 件など多数。
+  // delta を先に、なければ固定の順の候補から最初に該当のある歴史を使う（条件・検査は同じ）
+  const MAGI_SEEDS = ['delta', 'india', 'lima', 'alpha', 'echo'];
+  it('delta（なければ固定の順の候補）: 特化が魔導産業で魔石の配分が 5% 未満の国は、魔導産業の富に魔族の魔法が入ることを書く', () => {
+    let n = 0;
+    const tried: string[] = [];
+    for (const seed of MAGI_SEEDS) {
+      tried.push(seed);
+      n = magiCases(seed);
+      if (n > 0) break;
+    }
+    expect(n, `${tried.join('・')} のどの歴史にも該当がない`).toBeGreaterThan(0);
+  }, 600_000);
+  function magiCases(seed: string): number {
+    const h = hist(seed);
     let n = 0;
     for (const year of [1000, 2000, 3000]) {
       const s = snapshotAt(h, year);
@@ -212,6 +254,6 @@ describe('C01/C26・C03 の表示説明', () => {
         expect(tr.claims.flat().map((c) => c.text).join('')).toContain('魔導産業の富には魔族の魔法');
       }
     }
-    expect(n).toBeGreaterThan(0);
-  });
+    return n;
+  }
 });

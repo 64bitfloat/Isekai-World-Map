@@ -16,7 +16,9 @@ import { faithAt, faithStats, faithStep, lastOrigins, moveStats, movesAt, origin
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  // 次の作業 22 周目追補: 版 29 で陸の人の移動が既定になった。この試験の固定値は版 28 の歴史（移動なし）の実測なので、
+  // 移動なし（migration: false）の歴史で確かめる（移動なしの歴史は版 28 と同じ。移動ありの既定の歴史は nextP22・nextP22b）
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { migration: false }));
   return histories.get(seed)!;
 };
 /** 17・18 周目と同じ歴史（版 28）の戦争の数と、宗教の記録の変化の総数（18 周目 fix-report §1-2）。19 周目は歴史を変えない */
@@ -28,8 +30,9 @@ const strip = (h: History): History => ({ ...h, faithOrigins: undefined, farming
 const fresh = (h: History, over: Partial<History>): History => ({ ...h, ...over, snapshots: h.snapshots.map((s) => ({ ...s })) });
 
 describe('版', () => {
-  it('歴史エンジン版 28・乱数版 4 のまま（起点の記録は歴史を変えない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(28);
+  it('歴史エンジン版 28 以上・乱数版 4（起点の記録は歴史を変えない）', () => {
+    // 次の作業 22 周目追補で 29（移動の既定オン）。今の版の固定は nextP22b.test.ts
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(28);
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 });

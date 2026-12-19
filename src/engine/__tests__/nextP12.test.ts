@@ -268,29 +268,32 @@ describe('代表例（スクリーンショット用、fix-report 12 周目 §7�
     return (h.oceanRoutes ?? []).find((r) => r.polity === p && r.year === year);
   };
   // 次の作業17周目（版28、近海の時代絞りで歴史が変わった）で代表例を更新。旧: isekai 2150年ヴァソルランド→バタバ・2200年交易
-  it('isekai 2050 年: ルダシが独立の起源の大陸（ブミ・マリトの州）を発見し、2750 年に交易。植民はない', () => {
-    const h = hist('isekai');
-    const r = route(h, 'ルダシ', 2050)!;
+  // 次の作業22周目追補2（版29、移動の既定オン）で代表例を更新。旧（版28）: isekai 2050年ルダシ→ブミ・マリト・2750年交易。
+  // 版29の isekai で独立の起源のまとまりへの航路は 2000 年トビミエティ→ディマリの 1 本だけで交易がない（交易・植民なしは代表例の「交易」を示せない）。
+  // 27 シードを探し、交易があり植民のない独立の起源への航路（lima・victor・november・xray・papa・romeo・nova・sierra）から lima 2100 年ドビヌ→ピチュスユ・2150 年交易を選んだ
+  it('lima 2100 年: ドビヌが独立の起源の大陸（ピチュスユの州）を発見し、2150 年に交易。植民はない（22周目追補2で代表例を更新。旧: isekai 2050 年ルダシ）', () => {
+    const h = hist('lima');
+    const r = route(h, 'ドビヌ', 2100)!;
     expect(r).toBeDefined();
-    expect(h.polities[snapshotAt(h, 2050).owner[r.to]]?.name).toBe('ブミ・マリト');
+    expect(h.polities[snapshotAt(h, 2100).owner[r.to]]?.name).toBe('ピチュスユ');
     // 到着先は独立の農耕の起源のあるまとまり
     expect(h.independentCradles!.some((c) => h.landGroup![c] === r.toGroup)).toBe(true);
-    expect(r.tradeYear).toBe(2750);
+    expect(r.tradeYear).toBe(2150);
     expect(r.colonies).toEqual([]);
   });
-  it('alpha 2050 年: ピョンナンナラが無人のまとまりを発見し、2150 年にピョンナンナラが植民（17周目で代表例を更新。旧: ナハン）', () => {
+  it('alpha 2050 年: ポソンナラが無人のまとまりを発見し、2150 年にポソンナラが植民（22周目追補2で代表例を更新。旧: 17周目 ピョンナンナラ、その前 ナハン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'ピョンナンナラ', 2050)!;
+    const r = route(h, 'ポソンナラ', 2050)!;
     expect(r).toBeDefined();
     expect(snapshotAt(h, 2050).owner[r.to]).toBe(-1);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2150, 'ピョンナンナラ']);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2150, 'ポソンナラ']);
   });
-  it('alpha 2350 年: ブミ・パクガの往復の非対称な航路（往路が復路より 15 日以上長い）と 2450 年の植民（17周目で代表例を更新。旧: ブミ・シンジャト→リパン）', () => {
+  it('alpha 2350 年: パガリの往復の非対称な航路（往路が復路より 15 日以上長い）と 2450 年のリディヒトの植民（22周目追補2で代表例を更新。旧: 17周目 ブミ・パクガ、その前 ブミ・シンジャト→リパン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'ブミ・パクガ', 2350)!;
+    const r = route(h, 'パガリ', 2350)!;
     expect(r).toBeDefined();
     expect(r.outDays - r.backDays).toBeGreaterThan(15);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2450, 'ブミ・パクガ']);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2450, 'リディヒト']);
   });
   it('海流タブ（isekai）: 26°S・0.7°W 付近は西岸境界流の暖流（南向き）、19°S・144.1°W 付近は東岸境界流の寒流（北向き）', () => {
     const w = world('isekai');

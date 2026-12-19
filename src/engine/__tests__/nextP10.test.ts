@@ -185,11 +185,14 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // （監査 6 シード 0/68、版 3 の 7 シード × 6 表示年で 0）。説明の経路を試すため、該当の残る golf（地形モデル 2）1500 年 アリョウに替えた（条件・検査は同じ）
 // 次の作業 12 周目: 版 26 で歴史が変わり（独立の農耕の起源・外洋の航路）、golf 1500 年 アリョウは該当しなくなった。同じ golf（地形モデル 2）の 1500 年 ムジュラ（1 州。2000・2500 年も該当）に替えた（条件・検査は同じ）
 // 次の作業 17 周目: 近海の時代絞り（版 28）で golf に該当がなくなった。15 シード×地形版 2・3 で探し、zephyr（既定の地形）2500 年 エイケランド（1 州。3000 年も該当）に替えた（条件・検査は同じ）
-describe('C08 の実画面確認の材料: zephyr 2500 年 エイケランド商業共和国', () => {
+// 次の作業 22 周目追補2: 移動の既定オン（版 29）で zephyr にエイケランド商業共和国が現れなくなった（旧: zephyr 2500 年 エイケランド。記録として残す）。
+// 27 シード × 地形版 2・3 × 6 表示年を探し、既定の地形の該当は charlie のハルハランド（500 年 6 州・1000 年 3 州・1500 年 4 州）だけだったので、
+// charlie 1000 年 ハルハランド（3 州）に替えた（条件・検査は同じ。代表例は実画面確認の材料なので固定する）
+describe('C08 の実画面確認の材料: charlie 1000 年 ハルハランド商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = simulateHistory(generateWorld({ seed: 'zephyr' }));
-    const year = 2500;
-    const id = h.polities.findIndex((p) => p.name === 'エイケランド' && p.kind === 'merchant');
+    const h = simulateHistory(generateWorld({ seed: 'charlie' }));
+    const year = 1000;
+    const id = h.polities.findIndex((p) => p.name === 'ハルハランド' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

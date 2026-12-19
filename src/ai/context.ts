@@ -13,7 +13,8 @@ import { RESOURCE_INFO, RESOURCE_TYPES, DEPOSIT_THRESHOLD } from '../engine/reso
 import { regionalTraits } from '../engine/character';
 import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
-import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
+import { RELIGION_KIND, polityTitle, regionLabelOf, snapshotAt, tradeAt, type History } from '../engine/history';
+import { auditMigrationClaim, migrationClaims } from '../engine/migrationAudit';
 import { NATURE_LABEL, type ClaimNature, type ClaimSubject } from '../engine/claims';
 import { auditCapitalConvertChain, capitalConvertChainGradeLabel, originEvidence, verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
 import { chainConflict, eventOriginClaims, faithOriginClaim, farmingOriginClaim, type OriginClaim } from '../engine/originClaims';
@@ -217,6 +218,8 @@ export interface Anchor { province: number | null; polity: number | null; cultur
 const EVENTS_PER_POINT = 5;
 const FACTS_PER_EVENT = 8;
 const PAST_OWNERS = 3;
+/** 地点の州に出入りした陸の人の移動として渡す記録の数（新しい順。次の作業 22 周目追補） */
+const MIGRATIONS_PER_POINT = 3;
 /** 国の年代記として渡す出来事の数（新しい順）と、出来事ごとの計算値の数 */
 const CHRONICLE_EVENTS = 10;
 const CHRONICLE_FACTS = 4;
@@ -400,6 +403,24 @@ export function buildPointContext(world: World, history: History | null, gx: num
       // 次の作業 20 周目: この州の宗教・農耕がどこから来たか（起点の記録から。照合を通ったものだけ計算値）
       addOrigin('人の営み', '宗教の起点', faithOriginClaim(history, p, year), P_);
       addOrigin('人の営み', '農耕の起点', farmingOriginClaim(history, p, year), P_);
+      // 次の作業 22 周目追補: この州に出入りした陸の人の移動（参照年まで、新しい順に MIGRATIONS_PER_POINT 件）。文は移動の記録だけから組み立て
+      // （migration.ts migrationText。主因つき）、主張検査（migrationAudit.ts auditMigrationClaim）で記録どおりのものだけ計算値、
+      // 照合できないものは解釈にする。移動を計算していない歴史（版 28 以前・migration: false）には出さない
+      if (history.migration) {
+        const hm: History = history;
+        const label = (j: number) => regionLabelOf(hm, j);
+        const mine = migrationClaims(hm, label, (r) => r.year <= year && (r.from === p || r.to === p)).slice(-MIGRATIONS_PER_POINT).reverse();
+        for (const c of mine) {
+          const a = auditMigrationClaim(hm, c, label);
+          const r = hm.migrations![c.index];
+          const grade = a.grade === 'recorded' ? '移動の記録どおり' : a.grade === 'unverifiable' ? `照合できない: ${a.unverifiable.join(' / ')}` : `記録と食い違う: ${a.problems.join(' / ')}`;
+          // ラベルは根拠ごとに一意（記録の番号を必ず入れる）
+          add('人の営み', `人の移動（${r.to === p ? '流入' : '流出'}。${grade}・mig:${c.index}）`, c.text, {
+            nature: a.grade === 'recorded' ? 'computed' : 'inference', ref: `mig:${c.index}`, scope: { ...P_, year: r.year },
+            quantities: [qty(r.year, '年', '人の移動の年', undefined, 1, 'year')],
+          });
+        }
+      }
       add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし', { subject: 'fictional' });
       const tr = tradeAt(history, year);
       const s = tr.salt;

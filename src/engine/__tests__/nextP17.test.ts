@@ -20,13 +20,16 @@ import { getGrid } from '../sphere';
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  // 次の作業 22 周目追補: 版 29 で陸の人の移動が既定になった。この試験の固定値は版 28 の歴史（移動なし）の実測なので、
+  // 移動なし（migration: false）の歴史で確かめる（移動なしの歴史は版 28 と同じ。移動ありの既定の歴史は nextP22・nextP22b）
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { migration: false }));
   return histories.get(seed)!;
 };
 
 describe('版', () => {
-  it('歴史エンジン版 28・乱数版 4（近海の海路の時代絞りで、農耕・宗教の伝播の乱数を引く候補の集合が年で変わる）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(28);
+  it('歴史エンジン版 28 以上・乱数版 4（近海の海路の時代絞りで、農耕・宗教の伝播の乱数を引く候補の集合が年で変わる）', () => {
+    // 次の作業 22 周目追補で 29（移動の既定オン）。今の版の固定は nextP22b.test.ts
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(28);
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 });
@@ -77,7 +80,7 @@ describe('実施後の条件（6 シード）', () => {
     const lg = h.landGroup!;
     const routes = h.oceanRoutes!;
     console.info(`[nextP17 測定] ${seed} ${JSON.stringify(measure(h))}`);
-    expect(h.engineVersion).toBe(28);
+    expect(h.engineVersion).toBe(HISTORY_ENGINE_VERSION);
 
     // ---- 1. 近海の海路の時代絞り
     // 1a. 交易網の近海の区間は、その年に使える海路だけ
