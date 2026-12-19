@@ -1,0 +1,221 @@
+// 海洋横断・大陸間接触の第一歩（次の作業 12 周目）
+//  1. 帆走の航路の日数: 海のセルを 8 近傍でたどり、区間ごとの日数 = 距離 ÷（帆走の速さ ×（1 + 追い風の係数 × 風の追い成分）+ 海流の追い成分）。
+//     風は気候の卓越風（climate.windU/V）、海流は気候の表層海流（climate.currentU/V）をそのまま使う（表示専用の別計算はしない）。
+//     往路と復路は別に計算する（順流・追い風の向きで安く、逆流・向かい風で高い）。海氷（年平均気温 −2°C 以下の海。州の海路と同じ）は通れない
+//  2. 外洋航海の能力: 時代（年）・港（海に面し、河口があるか交易量が多い州）・沿岸の州の人口から決める。近海（州の海路 = 海 6 セル以内）は
+//     従来どおり年によらず通れる（州の区切りの海路。provinces.ts）。外洋の航続日数を超える航路は、往復とも成り立つときだけ記録する
+//  3. 陸路と近海の海路でつながる州のまとまり（連結成分）: これをまたぐ移動は、外洋の航路が記録されるまで起きない
+// 係数はすべて仮置き（docs/fix-report.md 次の作業 12 周目の仮置き一覧）。
+import type { World } from '../types/world';
+import type { Province } from './provinces';
+import { MinHeap } from './hydrology';
+import { getGrid, smoothstep } from './sphere';
+
+const R_KM = 6371;
+
+/** 帆走の航路の係数（仮置き） */
+export const SAIL = {
+  /** 帆走の基準の速さ [km/日]（凪・逆風の待ちを含めた平均。帆船の 2〜3 ノット相当） */
+  shipKmPerDay: 110,
+  /** 追い風の係数: 速さ × (1 + windGain × 風の追い成分)。真の追い風（卓越風の強さ 1）で ×1.4、真の向かい風で ×0.6（間切りの損失） */
+  windGain: 0.4,
+  /** 表層海流の成分 1 あたりの流速 [m/s]（気候の海流は無次元の成分。西岸境界流の最大 1.4 → 0.7 m/s、赤道海流 0.8 → 0.4 m/s） */
+  currentMs: 0.5,
+  /** 速さの下限 [km/日]（強い逆流・向かい風でも漂うよりは進む） */
+  minKmPerDay: 20,
+  /** 通れない海氷（年平均気温がこれ以下の海。州の海路 provinces.ts と同じ） */
+  seaIceTemp: -2,
+} as const;
+
+/** 外洋航海の能力の係数（仮置き） */
+export const NAV = {
+  /** 外洋航海の時代の始まり / 航続日数が最大になる年（青銅器時代の終わり BRONZE_END 〜 前近代の終わりの手前） */
+  eraStart: 1500,
+  eraFull: 2700,
+  /** 外洋の航続日数の最大 [日]（補給なしで往復の片道を渡れる日数） */
+  rangeDays: 45,
+  /** 外洋航海の能力に要る、国の沿岸の州の人口の合計（船大工・水夫・食料の供給の代理） */
+  coastalPopMin: 1_000_000,
+  /** 航続日数が最大になる沿岸の州の人口 */
+  coastalPopFull: 4_000_000,
+  /** 航路の探索・植民の判定の間隔 [年]（交易網の更新と同じ 50 年） */
+  every: 50,
+} as const;
+
+/** 植民の係数（仮置き） */
+export const COLONY = {
+  /** 発見から植民までの最短の年数 */
+  delay: 100,
+  /** 同じ航路からの次の植民までの年数 */
+  every: 100,
+  /** 植民先の州の条件: 収容力 × その年の農法の水準 ≥ 国家形成の人口の半分（STATE_POP × 0.5。自活できる農地） */
+  foodShare: 0.5,
+} as const;
+
+/** 独立の農耕の起源（次の作業 12 周目）: 既存の起源と陸路・近海でつながらない連結成分のうち、この面積以上なら独立に農耕が始まる [km²] */
+export const INDEPENDENT_CRADLE_AREA = 2_000_000;
+
+/** 外洋航海の時代の進み 0..1（年だけで決まる） */
+export const navEra = (year: number) => smoothstep(NAV.eraStart, NAV.eraFull, year);
+
+/** 外洋航海の能力: 港があり、沿岸の州の人口が基準以上なら、航続日数 = 最大 × 時代の進み × min(1, 沿岸人口 / 最大になる人口) */
+export function navigation(year: number, coastalPop: number, hasPort: boolean): { era: number; popFactor: number; range: number; capable: boolean } {
+  const era = navEra(year);
+  const popFactor = Math.min(1, coastalPop / NAV.coastalPopFull);
+  const capable = hasPort && era > 0 && coastalPop >= NAV.coastalPopMin;
+  return { era, popFactor, range: capable ? NAV.rangeDays * era * popFactor : 0, capable };
+}
+
+/** 帆船が通れる海のセル（海で、海氷でない） */
+export function sailable(world: World, i: number): boolean {
+  return world.elevation[i] < 0 && world.climate.temperature[i] > SAIL.seaIceTemp;
+}
+
+/** 隣り合うセル a → b の区間: 距離 [km] と、進む向きの単位ベクトル（東向き・北向き） */
+export function stepVector(a: number, b: number): { km: number; east: number; north: number } {
+  const g = getGrid();
+  const W = g.W, H = g.H;
+  const ya = Math.floor(a / W), xa = a % W;
+  const yb = Math.floor(b / W), xb = b % W;
+  let dx = xb - xa;
+  if (dx > W / 2) dx -= W;
+  else if (dx < -W / 2) dx += W;
+  const dy = yb - ya;
+  const latMid = (g.rowLat[ya] + g.rowLat[yb]) / 2;
+  const eastKm = dx * Math.cos(latMid) * (2 * Math.PI * R_KM) / W;
+  const northKm = -dy * (Math.PI * R_KM) / H;
+  const km = Math.hypot(eastKm, northKm) || 1e-9;
+  return { km, east: eastKm / km, north: northKm / km };
+}
+
+/**
+ * 区間 a → b を帆走する日数と内訳。風と海流は両端のセルの平均。
+ * 風の追い成分 = 卓越風（|v| ≤ 1）と進む向きの内積、海流の追い成分 [km/日] = 海流の成分と進む向きの内積 × currentMs × 86.4
+ */
+export function sailStep(world: World, a: number, b: number): { days: number; km: number; wind: number; currentKmPerDay: number; kmPerDay: number } {
+  const c = world.climate;
+  const { km, east, north } = stepVector(a, b);
+  const wind = ((c.windU[a] + c.windU[b]) / 2) * east + ((c.windV[a] + c.windV[b]) / 2) * north;
+  const cur = ((c.currentU[a] + c.currentU[b]) / 2) * east + ((c.currentV[a] + c.currentV[b]) / 2) * north;
+  const currentKmPerDay = cur * SAIL.currentMs * 86.4;
+  const kmPerDay = Math.max(SAIL.minKmPerDay, SAIL.shipKmPerDay * (1 + SAIL.windGain * wind) + currentKmPerDay);
+  return { days: km / kmPerDay, km, wind, currentKmPerDay, kmPerDay };
+}
+
+/** 航路の日数の場: 出発（reverse = false）または到着（reverse = true）のセルの集合から、各海のセルまでの最短の日数と、その経路の距離 */
+export interface OceanField {
+  days: Float32Array;
+  km: Float32Array;
+}
+
+/** 帆走の区間の表（世界ごとに一度だけ作る）: セル i の k 番目の隣（nb[i*8+k]、なければ -1）へ行く日数と距離 */
+interface SailTable { nb: Int32Array; days: Float32Array; km: Float32Array; ok: Uint8Array }
+const tables = new WeakMap<World, SailTable>();
+function sailTable(world: World): SailTable {
+  let t = tables.get(world);
+  if (t) return t;
+  const g = getGrid();
+  const N = g.N;
+  const nb = new Int32Array(N * 8).fill(-1);
+  const days = new Float32Array(N * 8).fill(Infinity);
+  const km = new Float32Array(N * 8).fill(Infinity);
+  const ok = new Uint8Array(N);
+  for (let i = 0; i < N; i++) ok[i] = sailable(world, i) ? 1 : 0;
+  const tmp = new Int32Array(8);
+  for (let i = 0; i < N; i++) {
+    if (!ok[i]) continue;
+    const k = g.neighbors8(i, tmp);
+    for (let m = 0; m < k; m++) {
+      const j = tmp[m];
+      if (!ok[j]) continue;
+      const st = sailStep(world, i, j);
+      nb[i * 8 + m] = j;
+      days[i * 8 + m] = st.days;
+      km[i * 8 + m] = st.km;
+    }
+  }
+  t = { nb, days, km, ok };
+  tables.set(world, t);
+  return t;
+}
+
+/**
+ * 海のセルの集合 sources から、各海のセルへ行く最短の日数（reverse = false）か、各海のセルから sources へ戻る最短の日数（reverse = true）。
+ * maxDays を超える先は探さない（Infinity のまま）。区間の日数は sailStep（表に前計算）
+ */
+export function oceanField(world: World, sources: readonly number[], reverse: boolean, maxDays: number): OceanField {
+  const g = getGrid();
+  const N = g.N;
+  const T = sailTable(world);
+  const days = new Float32Array(N).fill(Infinity);
+  const km = new Float32Array(N).fill(Infinity);
+  const heap = new MinHeap();
+  for (const s of sources) {
+    if (!T.ok[s]) continue;
+    days[s] = 0;
+    km[s] = 0;
+    heap.push(0, s);
+  }
+  const done = new Uint8Array(N);
+  while (heap.size > 0) {
+    const c = heap.pop();
+    if (done[c]) continue;
+    done[c] = 1;
+    if (days[c] > maxDays) continue;
+    for (let m = 0; m < 8; m++) {
+      const j = T.nb[c * 8 + m];
+      if (j < 0 || done[j]) continue;
+      // 往路は c → j、復路（到着から逆向きに探す）は j → c を帆走する日数
+      let d: number, k: number;
+      if (!reverse) { d = T.days[c * 8 + m]; k = T.km[c * 8 + m]; }
+      else {
+        d = Infinity; k = Infinity;
+        for (let r = 0; r < 8; r++) if (T.nb[j * 8 + r] === c) { d = T.days[j * 8 + r]; k = T.km[j * 8 + r]; break; }
+      }
+      const nd = days[c] + d;
+      if (nd < days[j]) {
+        days[j] = nd;
+        km[j] = km[c] + k;
+        heap.push(nd, j);
+      }
+    }
+  }
+  return { days, km };
+}
+
+/** 州に接する帆走できる海のセル（州の海岸の外側。州の海路の起点と同じ 8 近傍） */
+export function coastSeaCells(world: World, p: Pick<Province, 'cells' | 'coastal'>): number[] {
+  if (!p.coastal) return [];
+  const g = getGrid();
+  const nb = new Int32Array(8);
+  const out = new Set<number>();
+  for (const c of p.cells) {
+    const k = g.neighbors8(c, nb);
+    for (let m = 0; m < k; m++) if (sailable(world, nb[m])) out.add(nb[m]);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** 場の中で、州の海岸のセルへ着く最短の日数とその経路の距離 */
+export function fieldAt(f: OceanField, cells: readonly number[]): { days: number; km: number } {
+  let best = Infinity, km = Infinity;
+  for (const c of cells) if (f.days[c] < best) { best = f.days[c]; km = f.km[c]; }
+  return { days: best, km };
+}
+
+/** 陸路と近海の海路（州の隣接 links）でつながる州のまとまり（連結成分）の番号。番号は州の番号の小さい順に振る */
+export function linkComponents(P: readonly Pick<Province, 'links'>[]): Int32Array {
+  const comp = new Int32Array(P.length).fill(-1);
+  let k = 0;
+  for (let s = 0; s < P.length; s++) {
+    if (comp[s] >= 0) continue;
+    comp[s] = k;
+    const stack = [s];
+    while (stack.length) {
+      const i = stack.pop()!;
+      for (const l of P[i].links) if (comp[l.to] < 0) { comp[l.to] = k; stack.push(l.to); }
+    }
+    k++;
+  }
+  return comp;
+}

@@ -21,6 +21,7 @@ export type LayerId =
   | 'tectonic'
   | 'climate'
   | 'hydrology'
+  | 'currents'
   | 'arcane'
   | 'political';
 
@@ -408,6 +409,8 @@ export function renderLayerPixels(world: World, layer: LayerId, terrain: HiResTe
       return renderClimate(terrain);
     case 'hydrology':
       return renderHydrology(terrain);
+    case 'currents':
+      return renderCurrents(terrain);
     case 'arcane':
       return renderArcane(world, terrain);
     default:
@@ -561,6 +564,38 @@ function renderHydrology(t: HiResTerrain): Uint8ClampedArray {
       const w = Math.max(0, Math.min(1, Math.log10(Math.max(20, precipitation[i]) / 100) / Math.log10(30)));
       r = 92 - 62 * w; g = 76 + 30 * w; b = 56 + 70 * w;
       s = 1 + (s - 1) * 0.9;
+    }
+    const o = i * 4;
+    out[o] = r * s;
+    out[o + 1] = g * s;
+    out[o + 2] = b * s;
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/**
+ * 海流（次の作業 12 周目）: 海は海面水温偏差（気候の計算値 sstAnomaly の補間）で暖流 = 赤・寒流 = 青の 2 色の発散配色、
+ * 陸は灰色の陰影だけ（海の流れを読む地図なので陸の情報は載せない）。向き・速さは地図の上に矢印と流れの粒子で描く（MapCanvas）
+ */
+function renderCurrents(t: HiResTerrain): Uint8ClampedArray {
+  const { W, H, elevation, shade, lake, sstAnomaly } = t;
+  const out = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < W * H; i++) {
+    const e = elevation[i];
+    let r: number, g: number, b: number;
+    let s = shade[i];
+    if (e < 0 && !lake[i]) {
+      const a = Math.max(-1, Math.min(1, sstAnomaly[i] / 5));
+      // 中立は濃い紺。暖 → 赤（+5°C で最大）、寒 → 青（−5°C で最大）
+      r = 22; g = 34; b = 58;
+      if (a > 0) { r += 170 * a; g += 26 * a; b -= 14 * a; }
+      else { r -= 8 * a; g -= 74 * a; b -= 150 * a; }
+      s = 1;
+    } else {
+      r = 96; g = 96; b = 92;
+      if (lake[i]) { r = 70; g = 84; b = 98; s = 1; }
+      else s = 1 + (s - 1) * 0.8;
     }
     const o = i * 4;
     out[o] = r * s;

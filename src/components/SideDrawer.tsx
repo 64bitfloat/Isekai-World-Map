@@ -12,7 +12,8 @@ import { provinceLandformText } from '../engine/landforms';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
 import { BoundaryType } from '../types/world';
-import { KOPPEN_INFO } from '../engine/climate';
+import { CURRENT_WARM, KOPPEN_INFO } from '../engine/climate';
+import { SAIL } from '../engine/voyage';
 import { explainCell, type Effect } from '../engine/explain';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 
@@ -211,7 +212,7 @@ function ClimateSection({ i }: { i: number }) {
       {ocean && (
         <Row
           k="表層海流"
-          v={`${towardDirection(c.currentU[i], c.currentV[i])}向き · ${c.sstAnomaly[i] >= 0 ? '暖流' : '寒流'} ${c.sstAnomaly[i] >= 0 ? '+' : ''}${c.sstAnomaly[i].toFixed(1)}°C`}
+          v={`${towardDirection(c.currentU[i], c.currentV[i])}向き · 約 ${(Math.hypot(c.currentU[i], c.currentV[i]) * SAIL.currentMs).toFixed(2)} m/s · ${c.sstAnomaly[i] > CURRENT_WARM ? '暖流' : c.sstAnomaly[i] < -CURRENT_WARM ? '寒流' : '暖寒の偏り小'} ${c.sstAnomaly[i] >= 0 ? '+' : ''}${c.sstAnomaly[i].toFixed(1)}°C`}
         />
       )}
       {!ocean && <Row k="累積流量" v={`${Math.round(h.flux[i]).toLocaleString()} m³/s`} />}

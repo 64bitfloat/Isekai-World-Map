@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { CloudSun, Compass, Droplets, Flag, Globe, Layers, Map as MapIcon, Scroll, Sparkles, type LucideIcon } from 'lucide-react';
+import { CloudSun, Compass, Droplets, Flag, Globe, Layers, Map as MapIcon, Scroll, Sparkles, WavesHorizontal, type LucideIcon } from 'lucide-react';
 import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
 import type { LayerId } from '../renderer/mapRenderer';
 
@@ -17,6 +17,7 @@ export const LAYERS: LayerDef[] = [
   { id: 'tectonic', label: 'プレート', icon: Layers, phase: null },
   { id: 'climate', label: '気候', icon: CloudSun, phase: null },
   { id: 'hydrology', label: '水文', icon: Droplets, phase: null },
+  { id: 'currents', label: '海流', icon: WavesHorizontal, phase: null },
   { id: 'arcane', label: 'マナ', icon: Sparkles, phase: null },
   { id: 'political', label: '国家', icon: Flag, phase: null },
 ];

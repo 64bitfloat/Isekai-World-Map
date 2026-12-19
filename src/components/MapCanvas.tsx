@@ -21,7 +21,7 @@ import {
   type Camera,
 } from '../renderer/camera';
 import { plateVelocity } from '../engine/plates';
-import { KOPPEN_INFO } from '../engine/climate';
+import { CURRENT_WARM, KOPPEN_INFO } from '../engine/climate';
 import { buildRiverGeometry, drawRivers } from '../renderer/riverRenderer';
 import { Genesis, Koppen } from '../types/world';
 import { DISPLAY_RANK, rankAlpha, secondaryMarks } from '../renderer/displayRank';
@@ -155,6 +155,13 @@ export function MapCanvas() {
   historyRef.current = history;
   yearRef.current = year;
   polityRef.current = polity;
+
+  // 海流タブの流れの粒子（表示のみ。計算結果は変えない）: 地図の座標と、粒子を消す関数
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const viewRef = useRef<{ tiles: number[]; top: number; tw: number; th: number; w: number; h: number; dpr: number; zoom: number } | null>(null);
+  const clearParticlesRef = useRef<() => void>(() => {});
+  const animateCurrents = useWorldStore((s) => s.animateCurrents);
+  const setAnimateCurrents = useWorldStore((s) => s.setAnimateCurrents);
 
   const [rendering, setRendering] = useState(false);
   const [detailBusy, setDetailBusy] = useState(false);
@@ -419,7 +426,7 @@ export function MapCanvas() {
     }
 
     // 河川（ベクター, 中点補間ベジエ）
-    if (lyr !== 'tectonic') {
+    if (lyr !== 'tectonic' && lyr !== 'currents') {
       const color =
         lyr === 'political'
           ? 'rgba(66,92,112,0.78)'
@@ -515,11 +522,12 @@ export function MapCanvas() {
       }
     }
 
-    // 表層海流
-    if (lyr === 'hydrology') {
-      const step = cam.zoom >= 3 ? 3 : 6;
+    // 表層海流（次の作業 12 周目: 水文タブから海流タブへ移した）。気候の計算値（currentU/V・sstAnomaly）をそのまま描く。
+    // 矢印の長さ = 流れの速さ、形で暖寒を分ける（暖流 = 実線＋塗りの矢じり、寒流 = 破線＋開いた矢じり、偏りの小さい流れ = 細い灰色）
+    if (lyr === 'currents') {
+      const step = cam.zoom >= 3 ? 3 : cam.zoom >= 1.6 ? 4 : 6;
       const cl = wld.climate;
-      ctx.lineWidth = 1;
+      const zk = Math.min(2, Math.sqrt(cam.zoom));
       for (let gy = Math.floor(step / 2); gy < grid.H; gy += step) {
         for (let gx = Math.floor(step / 2); gx < grid.W; gx += step) {
           const i = gy * grid.W + gx;
@@ -529,26 +537,40 @@ export function MapCanvas() {
           const m = Math.hypot(u, v);
           if (m < 0.08) continue;
           const an = cl.sstAnomaly[i];
-          ctx.strokeStyle = an > 0.8 ? 'rgba(255,170,150,0.8)' : an < -0.8 ? 'rgba(150,210,255,0.8)' : 'rgba(220,230,240,0.45)';
-          const k = 9 * Math.min(1.6, m) * Math.min(2, Math.sqrt(cam.zoom));
+          const warm = an > CURRENT_WARM, cold = an < -CURRENT_WARM;
+          const k = 10 * Math.min(1.6, m) * zk;
           const dx = (u / m) * k;
           const dy = (-v / m) * k;
+          const a = Math.atan2(dy, dx);
+          const hd = 3.5 + 1.5 * zk;
+          ctx.lineWidth = warm || cold ? 1.6 : 1;
+          ctx.strokeStyle = warm ? 'rgba(255,196,170,0.95)' : cold ? 'rgba(170,220,255,0.95)' : 'rgba(225,232,240,0.55)';
+          ctx.fillStyle = ctx.strokeStyle;
+          ctx.setLineDash(cold ? [3, 2.5] : []);
           for (const x0 of tiles) {
             const sx = x0 + ((gx + 0.5) / grid.W) * tw;
             const sy = top + ((gy + 0.5) / grid.H) * th;
             if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            const ex = sx + dx / 2, ey = sy + dy / 2;
             ctx.beginPath();
             ctx.moveTo(sx - dx / 2, sy - dy / 2);
-            ctx.lineTo(sx + dx / 2, sy + dy / 2);
-            const a = Math.atan2(dy, dx);
-            ctx.lineTo(sx + dx / 2 - 3.5 * Math.cos(a - 0.6), sy + dy / 2 - 3.5 * Math.sin(a - 0.6));
-            ctx.moveTo(sx + dx / 2, sy + dy / 2);
-            ctx.lineTo(sx + dx / 2 - 3.5 * Math.cos(a + 0.6), sy + dy / 2 - 3.5 * Math.sin(a + 0.6));
+            ctx.lineTo(ex, ey);
             ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(ex - hd * Math.cos(a - 0.55), ey - hd * Math.sin(a - 0.55));
+            ctx.lineTo(ex, ey);
+            ctx.lineTo(ex - hd * Math.cos(a + 0.55), ey - hd * Math.sin(a + 0.55));
+            if (warm) { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+            ctx.setLineDash(cold ? [3, 2.5] : []);
           }
         }
       }
+      ctx.setLineDash([]);
     }
+    // 流れの粒子のための座標（描き直すたびに更新。粒子の重ね描きは別の層 currentsOverlay）
+    viewRef.current = { tiles, top, tw, th, w, h, dpr: sizeRef.current.dpr, zoom: cam.zoom };
+    clearParticlesRef.current();
 
     // プレート運動ベクトル
     if (lyr === 'tectonic') {
@@ -614,9 +636,10 @@ export function MapCanvas() {
         ctx.lineWidth = lw + 2;
         ctx.strokeStyle = `rgba(250,240,215,${0.25 + 0.4 * e.flow})`;
         ctx.stroke();
-        ctx.setLineDash(e.sea ? [2, 4] : [7, 4]);
+        // 外洋の航路（次の作業 12 周目）は港と到着の州を結ぶ直線で、実際の帆走の経路（海流・風を含む最短の日数の経路）ではない。点を長めに空けて区別する
+        ctx.setLineDash(e.ocean !== undefined ? [1, 7] : e.sea ? [2, 4] : [7, 4]);
         ctx.lineWidth = lw;
-        ctx.strokeStyle = e.sea ? `rgba(20,55,130,${0.45 + 0.5 * e.flow})` : `rgba(130,25,10,${0.45 + 0.5 * e.flow})`;
+        ctx.strokeStyle = e.ocean !== undefined ? `rgba(0,105,120,${0.5 + 0.45 * e.flow})` : e.sea ? `rgba(20,55,130,${0.45 + 0.5 * e.flow})` : `rgba(130,25,10,${0.45 + 0.5 * e.flow})`;
         ctx.stroke();
       }
       ctx.setLineDash([]);
@@ -941,6 +964,105 @@ export function MapCanvas() {
     return () => ro.disconnect();
   }, [requestDraw]);
 
+  // 海流の流れの粒子（次の作業 12 周目）: 表層海流（currentU/V）の向きと速さで粒子を流し、軌跡を薄く残す。
+  // 表示のみ（Math.random は粒子の出現位置だけに使い、世界・歴史の計算には触れない）。止めるときは凡例のボタン（既定は「視差効果を減らす」設定に従う）
+  useEffect(() => {
+    const cv = overlayRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const clear = () => {
+      const { w, h, dpr } = sizeRef.current;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.max(1, Math.round(w * dpr));
+        cv.height = Math.max(1, Math.round(h * dpr));
+        cv.style.width = `${w}px`;
+        cv.style.height = `${h}px`;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    };
+    clearParticlesRef.current = clear;
+    clear();
+    const wld = world;
+    if (!wld || layer !== 'currents' || !animateCurrents) return;
+    const grid = getGrid();
+    const cl = wld.climate;
+    const ocean = (x: number, y: number) => {
+      const gy = Math.floor(y), gx = ((Math.floor(x) % grid.W) + grid.W) % grid.W;
+      return gy >= 0 && gy < grid.H && wld.elevation[gy * grid.W + gx] < 0;
+    };
+    /** 粒子の位置の流れ（格子のセルの値の双線形補間） */
+    const flow = (x: number, y: number): [number, number] => {
+      const x0 = Math.floor(x - 0.5), y0 = Math.max(0, Math.min(grid.H - 2, Math.floor(y - 0.5)));
+      const fx = x - 0.5 - x0, fy = Math.max(0, Math.min(1, y - 0.5 - y0));
+      let u = 0, v = 0;
+      for (const [dx, dy, wgt] of [[0, 0, (1 - fx) * (1 - fy)], [1, 0, fx * (1 - fy)], [0, 1, (1 - fx) * fy], [1, 1, fx * fy]] as const) {
+        const i = (y0 + dy) * grid.W + (((x0 + dx) % grid.W) + grid.W) % grid.W;
+        u += cl.currentU[i] * wgt;
+        v += cl.currentV[i] * wgt;
+      }
+      return [u, v];
+    };
+    const COUNT = 2400;
+    const px = new Float32Array(COUNT), py = new Float32Array(COUNT), age = new Float32Array(COUNT);
+    const spawn = (k: number) => {
+      for (let t = 0; t < 20; t++) {
+        const x = Math.random() * grid.W, y = 2 + Math.random() * (grid.H - 4);
+        if (ocean(x, y)) { px[k] = x; py[k] = y; age[k] = Math.random() * 120; return; }
+      }
+      age[k] = 999;
+    };
+    for (let k = 0; k < COUNT; k++) spawn(k);
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      // 30 fps に抑える（描画の負荷）
+      if (now - last < 33) return;
+      last = now;
+      const vw = viewRef.current;
+      if (!vw) return;
+      const { tiles, top, tw, th, w, h, dpr, zoom } = vw;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // 軌跡を少しずつ消す
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,0.12)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineWidth = 1.1 * Math.min(1.8, Math.sqrt(zoom));
+      ctx.strokeStyle = 'rgba(240,248,255,0.8)';
+      ctx.beginPath();
+      // 1 フレームで進むセル数 = 速さ × 係数（成分 1 ≈ 0.5 m/s。見やすさのための時間の縮尺で、速さの比は保つ）
+      const STEP = 0.09;
+      for (let k = 0; k < COUNT; k++) {
+        if (age[k] > 140 || !ocean(px[k], py[k])) { spawn(k); continue; }
+        const [u, v] = flow(px[k], py[k]);
+        const lat = (0.5 - py[k] / grid.H) * Math.PI;
+        const nx = px[k] + (u * STEP) / Math.max(0.2, Math.cos(lat));
+        const ny = py[k] - v * STEP;
+        age[k]++;
+        if (Math.hypot(u, v) < 0.05 || !ocean(nx, ny)) { age[k] = 999; continue; }
+        for (const x0 of tiles) {
+          const sx = x0 + (px[k] / grid.W) * tw, sy = top + (py[k] / grid.H) * th;
+          const ex = x0 + (nx / grid.W) * tw, ey = top + (ny / grid.H) * th;
+          if (Math.max(sx, ex) < 0 || Math.min(sx, ex) > w || Math.max(sy, ey) < 0 || Math.min(sy, ey) > h) continue;
+          if (Math.abs(ex - sx) > tw / 2) continue;
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(ex, ey);
+        }
+        px[k] = (nx + grid.W) % grid.W;
+        py[k] = ny;
+      }
+      ctx.stroke();
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      clear();
+    };
+  }, [world, layer, animateCurrents]);
+
   // 地図の文字の書体（ウェブフォント）が読み込めたら描き直す。Canvas は CSS と違って書体の到着で自動では描き直さないので、
   // 先に読み込みを頼み、読み込みが終わるたび（和文は字の範囲ごとに分けて届く）に描き直す
   useEffect(() => {
@@ -1065,6 +1187,8 @@ export function MapCanvas() {
         onPointerLeave={() => setHover(null)}
       />
 
+      <canvas ref={overlayRef} className="pointer-events-none absolute left-0 top-0" aria-hidden="true" />
+
       {hover && (
         <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-slate-950/85 px-3 py-1 font-mono text-[11px] text-slate-200 shadow">
           {fmtLat(hover.lat)} {fmtLon(hover.lon)} · {fmtElevation(hover.elevation)} ·{' '}
@@ -1089,11 +1213,39 @@ export function MapCanvas() {
       )}
       {layerRef.current === 'hydrology' && (
         <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow">
-          <div className="font-semibold text-slate-300">水文・海流</div>
+          <div className="font-semibold text-slate-300">水文</div>
           <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-gradient-to-r from-[#5c4c38] to-[#1e6a7e]" />年降水量（乾燥 → 湿潤）</div>
-          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#a83c30]" />暖流（海面水温 +）</div>
-          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#1a6eb0]" />寒流（海面水温 −）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#a83c30]" />海の暖色: 海面水温 +（暖流の沿岸）</div>
+          <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm bg-[#1a6eb0]" />海の寒色: 海面水温 −（寒流・湧昇の沿岸）</div>
           <div className="flex items-center gap-1.5"><span className="inline-block h-0.5 w-5 bg-[#78dcff]" />大河川（流量で線幅 0.8〜3px）</div>
+          <div className="text-slate-400">海流の向き・速さは「海流」タブ</div>
+        </div>
+      )}
+      {layerRef.current === 'currents' && (
+        <div className="absolute right-3 top-3 max-w-[16rem] space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow" data-testid="currents-legend">
+          <div className="font-semibold text-slate-300">表層海流（風成循環）</div>
+          <div className="flex items-center gap-1.5">
+            <svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="16" y2="4" stroke="#ffc4aa" strokeWidth="1.6" /><path d="M15 1 L21 4 L15 7 Z" fill="#ffc4aa" /></svg>
+            暖流（実線・塗りの矢じり。海面水温 +0.8°C 超）
+          </div>
+          <div className="flex items-center gap-1.5">
+            <svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="16" y2="4" stroke="#aadcff" strokeWidth="1.6" strokeDasharray="3 2.5" /><path d="M15 1 L21 4 L15 7" fill="none" stroke="#aadcff" strokeWidth="1.6" /></svg>
+            寒流（破線・開いた矢じり。−0.8°C 未満）
+          </div>
+          <div className="flex items-center gap-1.5">
+            <svg width="22" height="8" aria-hidden="true"><line x1="1" y1="4" x2="16" y2="4" stroke="#e1e8f0" strokeWidth="1" /><path d="M15 1 L21 4 L15 7" fill="none" stroke="#e1e8f0" strokeWidth="1" /></svg>
+            暖寒の偏りが小さい流れ
+          </div>
+          <div>矢印の長さ = 流れの速さ（成分 1 ≈ 0.5 m/s、仮置き）。海の色 = 海面水温偏差（赤 = 暖・青 = 寒）</div>
+          <div className="text-slate-400">亜熱帯環流（赤道海流 → 西岸境界流 → 偏西風海流 → 東岸境界流）・亜寒帯環流・周極流を緯度と海盆の形から計算。深層循環・季節変動は計算していない。地点を押すと内訳</div>
+          <button
+            type="button"
+            className="pointer-events-auto mt-0.5 rounded-full border border-slate-600 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
+            aria-pressed={animateCurrents}
+            onClick={() => setAnimateCurrents(!animateCurrents)}
+          >
+            {animateCurrents ? '流れの動きを止める' : '流れを動かす'}
+          </button>
         </div>
       )}
       {detailBusy && !rendering && (

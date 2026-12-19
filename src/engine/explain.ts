@@ -2,7 +2,8 @@
 // すべてシミュレーション結果そのものから計算し、後付けの物語は作らない。
 // LLM 対話（Phase 4）にも、この構造化された事実だけを根拠として渡す。
 import { BoundaryType, Koppen, type World } from '../types/world';
-import { KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, prevailingWind, rainRegime, monthlyRain } from './climate';
+import { CURRENT_MAXD, KOPPEN_INFO, LAPSE_RATE, aridityThreshold, baseSeaLevelTemp, currentExplain, prevailingWind, rainRegime, monthlyRain } from './climate';
+import { SAIL } from './voyage';
 import { ARID_WATER, IRRIGATION_RATIO, LIMIT_INFO, Limit, PREMODERN_SHARE, SOIL_INFO, Soil, WADI_RATIO, WATER_ACCESS_NAME, WaterAccess, aridCeiling } from './ecology';
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
@@ -187,7 +188,11 @@ export function explainCell(world: World, i: number): Explanation[] {
   out.push(explainMana(world, i));
   const water = explainWater(world, i);
   if (water) out.push(water);
-  if (!land) return out;
+  if (!land) {
+    const cur = explainCurrent(world, i);
+    if (cur) out.push(cur);
+    return out;
+  }
 
   // ---------------- 降水
   {
@@ -491,4 +496,49 @@ export function explainWater(world: World, i: number): Explanation | null {
   });
   const what = kind === 'lake' ? '湖' : kind === 'river' ? '川' : '小川・湧き水';
   return { topic: '水', result: ok ? `飲める${what}の水` : `マナの溶けた${what}の水（人には飲めない）`, reasons };
+}
+
+
+/** 16 方位の 8 分割（流れていく向き） */
+const DIR8 = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
+export const towardName = (u: number, v: number) => DIR8[Math.round(((((Math.atan2(u, v) * 180) / Math.PI) + 360) % 360) / 45) % 8];
+
+/**
+ * 海流の説明（次の作業 12 周目）: 気候の計算（climate.ts currentParts）の内訳を、同じ式・同じ東西の陸までの距離で示す。
+ * 計算していないもの（深層循環・季節変動・中規模渦・潮汐・エクマン層の鉛直構造）は計算していないと明記する
+ */
+export function explainCurrent(world: World, i: number): Explanation | null {
+  const c = currentExplain(world, i);
+  if (!c) return null;
+  const cellKm = (Math.PI * 6371) / getGrid().H;
+  const a = Math.abs(c.lat);
+  const hemi = c.lat >= 0 ? '北半球' : '南半球';
+  const ms = c.speed * SAIL.currentMs;
+  const reasons: Reason[] = [];
+  const band = c.wSub > 0.5 ? '亜熱帯環流' : c.wPolar > 0.5 ? (c.open ? '周極流' : '亜寒帯環流') : '高緯度の弱い西向きの流れ';
+  reasons.push({
+    cause: `緯度 ${fmt(a, 1)}°（${hemi}）`,
+    effect: `${band}の帯（亜熱帯環流の重み ${fmt(c.wSub * 100)}%・亜寒帯環流と周極流の重み ${fmt(c.wPolar * 100)}%）。風成循環の環流は${hemi === '北半球' ? '時計回り' : '反時計回り'}（${hemi === '北半球' ? '北半球' : '南半球'}のコリオリ力によるエクマン輸送の向き。このモデルでは回る向きを緯度で与え、コリオリ力そのものは計算していない）`,
+    sign: 'neutral',
+  });
+  const wDist = c.dW >= CURRENT_MAXD ? `${fmt(CURRENT_MAXD * cellKm)} km 以内に陸なし` : `約 ${fmt(c.dW * cellKm)} km`;
+  const eDist = c.dE >= CURRENT_MAXD ? `${fmt(CURRENT_MAXD * cellKm)} km 以内に陸なし` : `約 ${fmt(c.dE * cellKm)} km`;
+  reasons.push({ cause: `西の陸まで ${wDist}・東の陸まで ${eDist}`, effect: '海盆の中の位置（西岸に近いほど西岸境界流、東岸に近いほど東岸境界流が強い）', sign: 'neutral' });
+  if (c.wSub > 0.05) {
+    reasons.push({ cause: `赤道海流・偏西風海流（東西成分 ${fmt(c.subU, 2)}）`, effect: c.subU < 0 ? '低緯度の貿易風に押されて西へ流れる（赤道海流）' : '中緯度の偏西風に押されて東へ流れる（偏西風海流）', sign: 'neutral' });
+    if (Math.abs(c.subWest) > 0.05) reasons.push({ cause: `西岸境界流（南北成分 ${fmt(c.subWest, 2)}）`, effect: '海盆の西の縁（大陸の東岸沖）で極向きに強く流れる（西岸強化。地球の黒潮・湾流）→ 暖流', sign: 'up' });
+    if (Math.abs(c.subEast) > 0.05) reasons.push({ cause: `東岸境界流（南北成分 ${fmt(c.subEast, 2)}）`, effect: '海盆の東の縁（大陸の西岸沖）で赤道向きにゆっくり流れる（地球のカリフォルニア海流・ペルー海流）→ 寒流', sign: 'down' });
+  }
+  if (c.wPolar > 0.05) reasons.push({ cause: `${c.open ? '周極流' : '亜寒帯環流'}（東西 ${fmt(c.polU, 2)}・南北 ${fmt(c.polV, 2)}）`, effect: c.open ? '東西に陸のない帯を偏西風が東へ押し続ける（地球の南極環流）' : '亜熱帯環流と逆回りの環流（地球の親潮・アラスカ海流の環流）', sign: 'neutral' });
+  reasons.push({
+    cause: `海面水温偏差 ${c.sst >= 0 ? '+' : ''}${fmt(c.sst, 1)}°C`,
+    effect: `南北の流れの分 ${c.anomalyFlow >= 0 ? '+' : ''}${fmt(c.anomalyFlow, 1)}°C（極向き = 暖・赤道向き = 寒）${c.anomalyUpwelling < 0 ? `、東岸の湧昇の分 ${fmt(c.anomalyUpwelling, 1)}°C（冷たい深層水が上がる）` : ''}。合計を ±7°C で頭打ちにし、海の上で平滑化した値`,
+    sign: c.sst > 0.8 ? 'up' : c.sst < -0.8 ? 'down' : 'neutral',
+  });
+  reasons.push({ cause: '計算していないもの', effect: '深層循環（熱塩循環）・季節変動・中規模の渦・潮汐・エクマン層の鉛直構造は計算していない。流速は無次元の成分を 1 = 0.5 m/s として航路の計算に使う（仮置き）', sign: 'neutral' });
+  return {
+    topic: '海流',
+    result: `${towardName(c.u, c.v)}向き・約 ${fmt(ms, 2)} m/s・${c.sst > 0.8 ? '暖流' : c.sst < -0.8 ? '寒流' : '暖寒の偏りは小さい'}`,
+    reasons,
+  };
 }

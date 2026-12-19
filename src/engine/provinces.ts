@@ -16,6 +16,8 @@ export interface ProvinceLink {
   /** 国境の天然障壁 0（開けた平原）〜1（峻険な山脈・魔境） */
   barrier: number;
   kind: BorderKind;
+  /** 外洋の航路（次の作業 12 周目）: 歴史の計算で記録した航路の番号（History.oceanRoutes）。州の区切りの隣接（陸・近海）にはない */
+  ocean?: number;
 }
 
 export interface Province {

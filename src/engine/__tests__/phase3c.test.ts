@@ -121,7 +121,12 @@ describe('交易と帝国', () => {
     const te = tradeAt(h, HISTORY_YEARS);
     expect(te.edges.length).toBeGreaterThan(20);
     for (const e of te.edges) {
-      expect(h.map.provinces[e.a].links.some((l) => l.to === e.b)).toBe(true);
+      // 外洋の航路の区間（次の作業 12 周目）は州の隣接ではなく、記録した航路の港と到着・植民の州を結ぶ
+      if (e.ocean !== undefined) {
+        const r = h.oceanRoutes![e.ocean];
+        const ends = new Set([r.from, r.to, ...r.colonies.map((c) => c.province)]);
+        expect(ends.has(e.a) && ends.has(e.b)).toBe(true);
+      } else expect(h.map.provinces[e.a].links.some((l) => l.to === e.b)).toBe(true);
       expect(e.flow).toBeGreaterThan(0);
       expect(e.flow).toBeLessThanOrEqual(1);
     }

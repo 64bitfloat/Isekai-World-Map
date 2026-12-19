@@ -182,11 +182,12 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 
 // 次の作業 11 周目: 灌漑の基準（IRRIGATION_RATIO 0.25 → 0.1）と乾燥地の水の上限（版 25）で、既定の地形（版 3）の歴史に C08 の該当がほぼなくなった
 // （監査 6 シード 0/68、版 3 の 7 シード × 6 表示年で 0）。説明の経路を試すため、該当の残る golf（地形モデル 2）1500 年 アリョウに替えた（条件・検査は同じ）
-describe('C08 の実画面確認の材料: golf（地形モデル 2）1500 年 アリョウ商業共和国', () => {
+// 次の作業 12 周目: 版 26 で歴史が変わり（独立の農耕の起源・外洋の航路）、golf 1500 年 アリョウは該当しなくなった。同じ golf（地形モデル 2）の 1500 年 ムジュラ（1 州。2000・2500 年も該当）に替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: golf（地形モデル 2）1500 年 ムジュラ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
     const h = simulateHistory(generateWorld({ seed: 'golf', terrainVersion: 2 }));
     const year = 1500;
-    const id = h.polities.findIndex((p) => p.name === 'アリョウ' && p.kind === 'merchant');
+    const id = h.polities.findIndex((p) => p.name === 'ムジュラ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

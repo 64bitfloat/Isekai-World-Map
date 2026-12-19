@@ -48,6 +48,9 @@ interface WorldState {
   /** 交易品（塩）の流れの矢印を地図に描くか（既定は描かない。常時表示にしない） */
   showGoods: boolean;
   setShowGoods: (v: boolean) => void;
+  /** 海流タブの流れの粒子のアニメーション（表示のみ。既定は OS の「視差効果を減らす」設定がなければ動かす） */
+  animateCurrents: boolean;
+  setAnimateCurrents: (v: boolean) => void;
   /** 政治レイヤーの塗り分け: 国家 / 民族 / 宗教 */
   politicalMode: PoliticalMode;
   setPoliticalMode: (m: PoliticalMode) => void;
@@ -234,6 +237,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   popupAt: null,
   showTrade: true,
   showGoods: false,
+  animateCurrents: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
   deleteRecord: (cell) => {
@@ -267,6 +271,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   },
   setShowTrade: (showTrade) => set({ showTrade }),
   setShowGoods: (showGoods) => set({ showGoods }),
+  setAnimateCurrents: (animateCurrents) => set({ animateCurrents }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),
 

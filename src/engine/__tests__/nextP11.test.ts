@@ -35,10 +35,10 @@ const hasWater = (h: History, pi: number) => {
 const aridDry = (h: History, pi: number) => isArid(h.world, h.map.provinces[pi].center) && !hasWater(h, pi);
 
 describe('版と定数', () => {
-  it('歴史エンジン版 25・乱数版 3（生態の収容力が変わり歴史の結果が変わる。乱数は新たに引かない）', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(25);
+  it('歴史エンジン版 25 以上・乱数版 3（生態の収容力が変わり歴史の結果が変わる。乱数は新たに引かない。今の版の固定は nextP12）', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(25);
     expect(HISTORY_RNG_VERSION).toBe(3);
-    expect(hist('isekai').engineVersion).toBe(25);
+    expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
   it('水の上限の単位換算 PREMODERN_SHARE は歴史の前近代の農法の上限 farmFracAt(HISTORY_YEARS) と同じ。細い支流の下限は灌漑の基準と同じ。ワジは灌漑の基準より細い流れ', () => {
     expect(PREMODERN_SHARE).toBeCloseTo(farmFracAt(HISTORY_YEARS), 9);

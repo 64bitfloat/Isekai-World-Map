@@ -211,12 +211,18 @@ export function capitalMoves(h: History, polity: number, year: number): { since:
       const popRank = 1 + rest.filter((i) => s.population[i] > s.population[c]).length;
       const prevY = y - HISTORY_STEP;
       const r = lost ? recorded(prevY, y, c) : null;
-      const rc = lost ? null : recorded(prevY, y, c, true);
+      // 次の作業 12 周目: 天秤による遷都の後、同じターンの別の出来事（独立・内戦など）で旧首都を失った場合も、記録の首都の移動は天秤による遷都。
+      // 旧首都を失ったことが、遷都の出来事より後の出来事の移転（moves）に記録されているときだけ（記録がなければ従来どおり首都を失った遷都と推定する）
+      const rcAny = recorded(prevY, y, c, true);
+      const lostAfter = lost && rcAny ? h.events.find((e, k) => k > rcAny.k && e.year === rcAny.e.year && (e.moves ?? []).some((m) => m.p === prev && m.from === polity)) ?? null : null;
+      const rc = !lost || lostAfter ? rcAny : null;
       if (rc) {
-        // 次の作業 8 周目: 首都の適合度の天秤による遷都（旧首都は国内に残る）
+        // 次の作業 8 周目: 首都の適合度の天秤による遷都（旧首都は国内に残る。同じターンの後の出来事で失ったときはその記録を示す）
         moves.push({ year: y, from: prev, to: c, cause: 'chosen', takenBy: null, reasons: [
           claim('computed', 'earth', `${prevY} 年の記録の首都は${oldN}、${y} 年の記録の首都は${newN}`, ref),
-          claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は国内に残る`, ref),
+          lostAfter
+            ? claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は${owner >= 0 ? `${h.polities[owner].name}の領土` : 'どの国の領土でもない（無主）'}（遷都の後、同じ年の出来事「${lostAfter.title}」の移転で国を離れた）`, ref)
+            : claim('computed', 'earth', `${y} 年の記録で、旧首都${oldN}は国内に残る`, ref),
           chosenClaim(rc, ref),
           claim('model', 'earth', `モデルの規則: ${RELOCATE_EVERY} 年ごとに、国内で最も値の高い州（首都の適合度 × 保有年数の割引 − 遷都の費用）が今の首都の据え置きの値（適合度 × ${1 + STAY_BONUS}）を上回り、今の首都を ${STAY_MIN_YEARS} 年以上保っていれば遷都する（係数は仮置き）`),
         ] });

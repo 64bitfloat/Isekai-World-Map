@@ -9,7 +9,7 @@
 import type { World } from '../types/world';
 import { balanceSalt, saltCapacity, type SaltBalance } from './salt';
 import { Koppen } from '../types/world';
-import { buildProvinces, STRATEGIC, type Province, type ProvinceMap } from './provinces';
+import { buildProvinces, STRATEGIC, type Province, type ProvinceLink, type ProvinceMap } from './provinces';
 import { RESOURCE_INFO, type ResourceType } from './resources';
 import { MinHeap } from './hydrology';
 import { Rng } from './random';
@@ -19,6 +19,7 @@ import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
+import { COLONY, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastSeaCells, fieldAt, linkComponents, navigation, oceanField, type OceanField } from './voyage';
 
 /**
  * 年代記の連鎖の 1 段。生成する箇所で主張の型（性質・対象の由来）を決める（文章を検索して型を決めない）。
@@ -399,7 +400,7 @@ export const kindText = (c: KindCandidate) => `${KIND_NAME[c.kind === 'irrigatio
 /** 遊牧民との境の辺境伯領が、境の州で砦と常備の騎兵を防衛に使える強さ（魔物の辺境伯領の尚武に相当。仮置き） */
 export const FRONTIER_FORT = 0.5;
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate' | 'voyage';
 
 export interface HistEvent {
   /**
@@ -422,6 +423,11 @@ export interface HistEvent {
    * 版 21 以前の遷都の記録にはない（すべて lost）
    */
   relocation?: 'lost' | 'chosen';
+  /**
+   * 外洋の航路（次の作業 12 周目、版 26 以降）: 航路の段階（discover = 発見・航路の記録 / trade = 航路に交易の流れ / colony = 植民）、
+   * 航路の番号（History.oceanRoutes）、出発の港の州（from）と到着・植民の州（to）
+   */
+  voyage?: { stage: 'discover' | 'trade' | 'colony'; route: number; from: number; to: number };
   year: number;
   kind: EventKind;
   title: string;
@@ -679,6 +685,8 @@ export interface TradeEdge {
   /** 区間を通る交易量 0..1（世界最大 = 1, 平方根で圧縮） */
   flow: number;
   sea: boolean;
+  /** 外洋の航路の区間（航路の番号。次の作業 12 周目） */
+  ocean?: number;
 }
 
 /** 50 年ごとの交易網 */
@@ -733,8 +741,45 @@ export interface History {
   expansions?: (ProvinceMove & { year: number })[];
   /** 州 → 農耕の始まった年（未到達は NaN） */
   agricultureYear: Float32Array;
+  /**
+   * 外洋の航路（次の作業 12 周目、版 26 以降）: 陸路と近海の海路でつながらない州のまとまりの間で、往復とも航続日数以内に成り立った航路。
+   * 発見・交易・植民の出来事（kind = 'voyage'）と同じ記録。古い歴史にはない
+   */
+  oceanRoutes?: OceanRoute[];
+  /** 州 → 陸路と近海の海路でつながる州のまとまり（連結成分）の番号（版 26 以降。voyage.ts linkComponents） */
+  landGroup?: Int32Array;
+  /** 独立の農耕の起源（版 26 以降）: 既存の起源と陸路・近海でつながらないまとまりで、独立に農耕が始まった州 */
+  independentCradles?: number[];
   /** 計測: 開戦・独立などの関門をいくつ通ったか（結果には影響しない） */
   diag: HistoryDiag;
+}
+
+/** 外洋の航路の州の隣接の障壁（農耕の伝播の確率を下げる。仮置き。近海の海路は 0.5 + 0.08 × 海のセル数） */
+export const OCEAN_BARRIER = 0.6;
+
+/** 外洋の航路（次の作業 12 周目）。日数は帆走の航路の計算（voyage.ts。海流と卓越風を含む） */
+export interface OceanRoute {
+  id: number;
+  /** 発見の年と、発見した国 */
+  year: number;
+  polity: number;
+  /** 出発の港の州 / 到着の州 */
+  from: number;
+  to: number;
+  /** 出発 / 到着の州のまとまり（連結成分） */
+  fromGroup: number;
+  toGroup: number;
+  /** 往路・復路の日数と経路の距離 [km] */
+  outDays: number;
+  backDays: number;
+  outKm: number;
+  backKm: number;
+  /** 発見の時の発見した国の外洋の航続日数 */
+  range: number;
+  /** 航路に交易の流れが初めて出た年（なければ null） */
+  tradeYear: number | null;
+  /** 植民（年・州・植民した国） */
+  colonies: { year: number; province: number; polity: number }[];
 }
 
 /** 興亡の詰まりどころを測るための関門の通過数 */
@@ -758,6 +803,8 @@ export interface HistoryDiag {
   /** 首都の陥落（残る州のある国） → 中央の崩壊（地方政権の分立） */
   capitalLost: number;
   collapse: number;
+  /** 外洋: 往路は航続日数以内だが復路が成り立たない（一方通行の漂着。航路として記録しない）先を見つけた回数（版 26 以降） */
+  oceanOneWay?: number;
   /** 勢いのある国への小国の服属 */
   submit: number;
   /** 年代記の段が、その出来事の facts にない計算値に依存していた数（生成側の誤り。0 であるべき） */
@@ -818,14 +865,25 @@ export interface SecessionBasis {
   popThreshold: number;
   /** 反乱: 力で奪われてからの年数 */
   yearsSinceConquest?: number;
+  /** 版 26: 核の州が乾燥気候で水源の根拠がない（人口の閾値 ÷ ARID_NO_WATER） */
+  aridDry?: true;
+}
+/**
+ * 独立の候補になる州の人口の閾値 [人]（ratio = SECESSION_POP / REVOLT_POP）。
+ * 版 26（次の作業 12 周目の再開分）: 独立の核は新国の首都になる（版 23 以降、首都は独立した州から選ぶ）ので、
+ * 乾燥気候で水源の根拠がない州は、分立の拠点（版 24）・首都の適合度と同じ倍率 ARID_NO_WATER で不利にする（閾値 ÷ ARID_NO_WATER）。
+ * 水の乏しい土地の人口は散らばっていて、同じ人数でも一つの政権を立てて保つ力が小さいとするモデルの仮定（倍率は既存の仮置き）
+ */
+export function secessionPopThreshold(ratio: number, aridDry?: boolean): number {
+  return STATE_POP * ratio / (aridDry ? ARID_NO_WATER : 1);
 }
 /**
  * 独立の候補の判定（エンジンの判定と年代記の文の両方がこれを使う）。満たした分岐を返す（なければ空）。
  * rebel は征服地の反乱の条件（近年力で奪った異民族の州・国が弱っている・人口 > REVOLT_POP × 国家形成の人口）を満たしたか
  */
-export function secessionReasons(x: { distance: number | undefined; reach: number; alien: boolean; pop: number; rebel: boolean }): SecessionReason[] {
+export function secessionReasons(x: { distance: number | undefined; reach: number; alien: boolean; pop: number; rebel: boolean; aridDry?: boolean }): SecessionReason[] {
   const d = x.distance === undefined ? Infinity : x.distance;
-  const popOk = x.pop > STATE_POP * SECESSION_POP;
+  const popOk = x.pop > secessionPopThreshold(SECESSION_POP, x.aridDry);
   const out: SecessionReason[] = [];
   if (x.rebel) out.push('conqueredRebellion');
   if (popOk && d > x.reach * SECESSION_FAR) out.push('distance');
@@ -833,12 +891,13 @@ export function secessionReasons(x: { distance: number | undefined; reach: numbe
   return out;
 }
 /** 分岐ごとの閾値 */
-export function secessionBasis(reasons: SecessionReason[], distance: number | undefined, reach: number, yearsSinceConquest?: number): SecessionBasis {
+export function secessionBasis(reasons: SecessionReason[], distance: number | undefined, reach: number, yearsSinceConquest?: number, aridDry?: boolean): SecessionBasis {
   const reason = reasons[0];
   const threshold = reason === 'distance' ? reach * SECESSION_FAR : reason === 'identityDistance' ? reach * SECESSION_ALIEN : null;
   return {
     reason, reasons, distance: toDays(distance), reach, threshold,
-    popThreshold: STATE_POP * (reason === 'conqueredRebellion' ? REVOLT_POP : SECESSION_POP),
+    popThreshold: secessionPopThreshold(reason === 'conqueredRebellion' ? REVOLT_POP : SECESSION_POP, aridDry),
+    ...(aridDry ? { aridDry: true as const } : {}),
     ...(reason === 'conqueredRebellion' && yearsSinceConquest !== undefined ? { yearsSinceConquest } : {}),
   };
 }
@@ -930,8 +989,11 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   （IRRIGATION_RATIO。ナイル級の川が灌漑の水源にならなかったため）。地形モデル 3 では採用した水系に細い支流（MINOR_TRIBUTARY_RATIO）も描く（描く川の上限は変えない）。
  *   収容力が変わるので、州の区切り・人口・国家形成・独立・話者数・首都の人口を通じて歴史の結果が変わる（地形モデル 1・2 の世界でも生態が変わるので変わる。
  *   細い支流は地形モデル 3 だけ）。歴史エンジンの判定・首都の選び方の規則・乱数の引き方は版 24 と同じ（乱数の版は 3 のまま）
+ * 26（次の作業 12 周目）: 陸路・近海でつながらない大きなまとまりに独立の農耕の起源を置き、外洋の航路（voyage.ts。外洋航海の能力 → 発見 → 交易 → 植民、
+ *   往路・復路の日数は海流と卓越風で別に計算）を足した。乾燥気候で水源の根拠がない州は、独立の候補になる人口の基準を ÷ ARID_NO_WATER にした（secessionPopThreshold）。
+ *   乱数は新たに引かない（乱数の版は 3 のまま）が、農耕の伝播・国家形成・独立の候補が変わり乱数を引く位置がずれるので、接触と関係のない地域を含めて歴史の結果が変わる
  */
-export const HISTORY_ENGINE_VERSION = 25;
+export const HISTORY_ENGINE_VERSION = 26;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番を変えたら上げる */
 export const HISTORY_RNG_VERSION = 3;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1253,6 +1315,22 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       return c.s > 0;
     })
     .slice(0, rng.int(3, 5));
+  // ---- 独立の農耕の起源（次の作業 12 周目、版 26）: 上の起源と陸路・近海の海路（州の隣接）でつながらない州のまとまりのうち、
+  // 面積が INDEPENDENT_CRADLE_AREA 以上のものは、同じ得点（cradleScore。乱数は上で引いたもの）が最も高い州で独立に農耕が始まる
+  // （地球ではアメリカ大陸・ニューギニアの独立した栽培化に当たる。面積の基準は仮置き）。乱数は新たに引かない
+  const landGroup = linkComponents(P);
+  const groupArea = new Map<number, number>();
+  for (let i = 0; i < n; i++) groupArea.set(landGroup[i], (groupArea.get(landGroup[i]) ?? 0) + P[i].areaKm2);
+  const cradleGroups = new Set(cradles.map((c) => landGroup[c.i]));
+  const independentCradles: number[] = [];
+  for (const [grp, area] of [...groupArea.entries()].sort((a, b) => a[0] - b[0])) {
+    if (cradleGroups.has(grp) || area < INDEPENDENT_CRADLE_AREA) continue;
+    let best = -1;
+    for (let i = 0; i < n; i++) if (landGroup[i] === grp && cradleScore[i] > 0 && (best < 0 || cradleScore[i] > cradleScore[best])) best = i;
+    if (best < 0) continue;
+    cradles.push({ s: cradleScore[best], i: best });
+    independentCradles.push(best);
+  }
   cradles.forEach((c, k) => {
     agri[c.i] = k * 150; // 起源ごとに少しずつ時期がずれる
   });
@@ -1548,6 +1626,18 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const adoptedAt = new Map<number, { year: number; share: number; from: number }>();
   const stateCapPrev: number[] = [];
 
+  // ---- 外洋の航路（次の作業 12 周目、版 26）: 記録した航路は州の隣接（陸・近海）とは別に持ち、
+  // 農耕の伝播・交易網・統治の距離（植民した州だけ）に使う。戦争の攻め先・服属の判定・政体の近隣の制度には使わない
+  const oceanRoutes: OceanRoute[] = [];
+  const oceanLinks: ProvinceLink[][] = Array.from({ length: n }, () => []);
+  const allLinks: ProvinceLink[][] = P.map((p) => p.links);
+  const linksOf = (i: number): readonly ProvinceLink[] => allLinks[i];
+  const addOceanLink = (a: number, b: number, cost: number, route: number) => {
+    if (oceanLinks[a].some((l) => l.to === b)) return;
+    oceanLinks[a].push({ to: b, cost, barrier: OCEAN_BARRIER, kind: 'sea', ocean: route });
+    allLinks[a] = [...P[a].links, ...oceanLinks[a]];
+  };
+
   // ---- 統治距離（首都からの移動日数, 自国領と隣接州のみ）
   const heap = new MinHeap();
   const adminDist = new Float64Array(n);
@@ -1565,7 +1655,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (done.has(c)) continue;
       done.add(c);
       if (owner[c] !== id && c !== cap) continue; // 他国・無主の州へは入れるが、そこから先へは進まない
-      for (const l of P[c].links) {
+      for (const l of linksOf(c)) {
+        // 外洋の航路は、渡った先が自国の州（植民した州）のときだけ統治の経路に使う（航路の先の無主の州を服属で取り込まない）
+        if (l.ocean !== undefined && owner[l.to] !== id) continue;
         const nd = adminDist[c] + l.cost * (1 + 1.5 * l.barrier);
         if (distStamp[l.to] !== stamp || nd < adminDist[l.to]) {
           adminDist[l.to] = nd;
@@ -1697,7 +1789,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 計算中の歴史（配列は進むにつれて伸びる）。ターンの終わりごとに返す */
   const diag: HistoryDiag = {
     warMotive: 0, warRatio: 0, warStart: 0, warWin: 0, transfers: [], secCheck: 0, secFar: 0, secession: 0, revolt: 0,
-    crisisLarge: 0, civilWar: 0, capitalLost: 0, collapse: 0, submit: 0, missingDeps: 0,
+    crisisLarge: 0, civilWar: 0, capitalLost: 0, collapse: 0, submit: 0, missingDeps: 0, oceanOneWay: 0,
   };
   /** この国の州のうち、首都から統治の到達範囲を超える州の割合（版図の広げすぎ） */
   const overextOf = (id: number, dist: Map<number, number>, year: number) => {
@@ -1761,13 +1853,17 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
   const tDist = new Float64Array(n);
   const tPrev = new Int32Array(n);
   const tSea = new Uint8Array(n);
+  /** 交易の経路で、その州へ入った外洋の航路の番号（-1 = 陸・近海） */
+  const tOcean = new Int32Array(n).fill(-1);
+  /** 航路の番号 → このターンの交易網での交易量（区間の交易量と同じ尺度） */
+  const routeFlow = new Map<number, number>();
   const computeTrade = (year: number) => {
     const farming = (i: number) => !Number.isNaN(agri[i]) && agri[i] <= year;
     const cities = Array.from({ length: n }, (_, i) => i)
@@ -1776,11 +1872,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       .slice(0, TRADE_CITIES)
       .filter((i) => pop[i] > STATE_POP * 0.5);
     const raw = new Float64Array(n);
-    const edgeFlow = new Map<number, { a: number; b: number; f: number; sea: boolean }>();
+    const edgeFlow = new Map<number, { a: number; b: number; f: number; sea: boolean; ocean?: number }>();
     const isCity = new Map(cities.map((c, k) => [c, k]));
+    routeFlow.clear();
     for (const s of cities) {
       tDist.fill(Infinity);
       tPrev.fill(-1);
+      tOcean.fill(-1);
       tDist[s] = 0;
       tradeHeap.push(0, s);
       const done = new Uint8Array(n);
@@ -1789,14 +1887,15 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (done[c]) continue;
         done[c] = 1;
         if (tDist[c] > TRADE_MAX_DAYS) continue;
-        for (const l of P[c].links) {
-          // 海運は陸運より桁違いに安い（帆船 1 隻 = 荷車数百台）。陸は障壁ほど高くつく
+        for (const l of linksOf(c)) {
+          // 海運は陸運より桁違いに安い（帆船 1 隻 = 荷車数百台）。陸は障壁ほど高くつく。外洋の航路は帆走の日数（往路・復路で違う）
           const cost = l.kind === 'sea' ? l.cost * 0.5 : l.cost * (1 + 2 * l.barrier);
           const nd = tDist[c] + cost;
           if (nd < tDist[l.to]) {
             tDist[l.to] = nd;
             tPrev[l.to] = c;
             tSea[l.to] = l.kind === 'sea' ? 1 : 0;
+            tOcean[l.to] = l.ocean ?? -1;
             tradeHeap.push(nd, l.to);
           }
         }
@@ -1817,9 +1916,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           const pr = tPrev[c];
           if (pr < 0) break;
           const key = Math.min(c, pr) * n + Math.max(c, pr);
-          const e = edgeFlow.get(key) ?? { a: pr, b: c, f: 0, sea: tSea[c] === 1 };
+          const e = edgeFlow.get(key) ?? { a: pr, b: c, f: 0, sea: tSea[c] === 1, ...(tOcean[c] >= 0 ? { ocean: tOcean[c] } : {}) };
           e.f += flow;
           edgeFlow.set(key, e);
+          if (tOcean[c] >= 0) routeFlow.set(tOcean[c], (routeFlow.get(tOcean[c]) ?? 0) + flow);
         }
         raw[s] += flow;
       }
@@ -1834,8 +1934,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     let fmax = 0;
     for (const e of edgeFlow.values()) fmax = Math.max(fmax, e.f);
+    // 外洋の航路の交易量（世界最大の区間 = 1、平方根で圧縮。区間の交易量と同じ尺度）
+    for (const [r, f] of routeFlow) routeFlow.set(r, fmax > 0 ? Math.sqrt(f / fmax) : 0);
     const edges: TradeEdge[] = [...edgeFlow.values()]
-      .map((e) => ({ a: e.a, b: e.b, sea: e.sea, flow: fmax > 0 ? Math.sqrt(e.f / fmax) : 0 }))
+      .map((e) => ({ a: e.a, b: e.b, sea: e.sea, ...(e.ocean !== undefined ? { ocean: e.ocean } : {}), flow: fmax > 0 ? Math.sqrt(e.f / fmax) : 0 }))
       .filter((e) => e.flow > 0.07)
       .sort((x, y) => y.flow - x.flow)
       .slice(0, 500);
@@ -1843,6 +1945,194 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const settled = Float64Array.from(pop, (v, i) => (farming(i) || P[i].nomadic ? v : 0));
     salt = balanceSalt(P, saltCap, settled, saltTrade);
     trade.push({ year, traffic: traffic.slice(), edges, salt });
+  };
+  // ---- 外洋の航路の探索・交易・植民（次の作業 12 周目、版 26）: NAV.every 年ごと（交易網の更新の後）。乱数は使わない
+  /** 州 → 州に接する帆走できる海のセル（海岸の外側） */
+  const coastSea = P.map((p) => coastSeaCells(world, p));
+  /** 港の州 → 往路（出発）・復路（帰着）の日数の場（世界だけで決まるので一度だけ計算する） */
+  const fieldCache = new Map<number, { out: OceanField; back: OceanField }>();
+  const fieldsOf = (port: number) => {
+    let f = fieldCache.get(port);
+    if (!f) {
+      f = { out: oceanField(world, coastSea[port], false, NAV.rangeDays), back: oceanField(world, coastSea[port], true, NAV.rangeDays) };
+      fieldCache.set(port, f);
+    }
+    return f;
+  };
+  /** 接触したまとまりの組（向きによらない） */
+  const contacted = new Set<string>();
+  const pairKey = (a: number, b: number) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+  /** 国の港（海に面し、河口があるか交易量が港の基準を超える州。商業共和国の港と同じ定義）と沿岸の州の人口 */
+  const seafaring = (id: number) => {
+    let coastalPop = 0, home = -1;
+    for (let i = 0; i < n; i++) {
+      if (owner[i] !== id || !P[i].coastal) continue;
+      coastalPop += pop[i];
+      const port = (P[i].riverMouth || traffic[i] > PORT_TRADE) && coastSea[i].length > 0;
+      if (port && (home < 0 || pop[i] > pop[home])) home = i;
+    }
+    return { coastalPop, home };
+  };
+  /** まとまりの国（このまとまりに州を持つ生きている国）と人口 */
+  const groupStatus = (grp: number) => {
+    const ids = new Set<number>();
+    let people = 0, provs = 0;
+    for (let i = 0; i < n; i++) {
+      if (landGroup[i] !== grp) continue;
+      provs++;
+      people += pop[i];
+      if (owner[i] >= 0 && polities[owner[i]].fell === null) ids.add(owner[i]);
+    }
+    return { states: ids.size, people, provs };
+  };
+  const voyageStep = (year: number) => {
+    // 1. 交易: 記録した航路に交易網の流れが初めて出た
+    for (const r of oceanRoutes) {
+      if (r.tradeYear !== null) continue;
+      const flow = routeFlow.get(r.id) ?? 0;
+      if (flow <= 0) continue;
+      r.tradeYear = year;
+      const fFlow = withMeta(fact('外洋の航路の交易量（交易網の区間の交易量。世界最大の区間との比）', flow, '> 0', true), { target: provinceRef(r.to), threshold: 0 });
+      const fTrFrom = withMeta(fact('港の州の交易の通行量（世界最大 = 1）', traffic[r.from]), { target: provinceRef(r.from) });
+      const fTrTo = withMeta(fact('到着の州の交易の通行量（世界最大 = 1）', traffic[r.to]), { target: provinceRef(r.to) });
+      const owners = [...new Set([owner[r.from], owner[r.to]].filter((o) => o >= 0))];
+      record({
+        year, kind: 'voyage', voyage: { stage: 'trade', route: r.id, from: r.from, to: r.to },
+        title: `${regionName(r.from)}と${regionName(r.to)}を結ぶ外洋の航路に交易の流れ`, polities: owners, province: r.to,
+        chain: [
+          cE(qt`${regionName(r.from)}と${regionName(r.to)}を結ぶ外洋の航路の交易量 ${q(fFlow, 'fixed', 3)}（交易網の区間の交易量。世界最大の区間との比）`, fTrFrom),
+          cE(qt`→ 港の州の交易の通行量 ${q(fTrFrom, 'fixed', 2)}、到着の州は ${q(fTrTo, 'fixed', 2)}`),
+          mE(`→ モデルの規則: 交易網（重力モデル）は ${NAV.every} 年ごとに大都市どうしの最短経路を引き直し、外洋の航路は帆走の日数を海運の費用として使う（運ぶ物の種類・病気の伝播は計算していない）`),
+        ],
+        facts: [fFlow, fTrFrom, fTrTo],
+      });
+    }
+    // 2. 発見: 外洋航海の能力のある国が、港から往復とも航続日数以内で着ける、つながっていないまとまりの州
+    for (const pol of polities) {
+      const id = pol.id;
+      if (pol.fell !== null) continue;
+      const { coastalPop, home } = seafaring(id);
+      const nav = navigation(year, coastalPop, home >= 0);
+      if (!nav.capable || home < 0) continue;
+      const f = fieldsOf(home);
+      let best = -1, bestOut = { days: Infinity, km: Infinity }, bestBack = { days: Infinity, km: Infinity };
+      for (let t = 0; t < n; t++) {
+        if (!P[t].coastal || landGroup[t] === landGroup[home] || P[t].capacity <= 0 || contacted.has(pairKey(landGroup[home], landGroup[t]))) continue;
+        const out = fieldAt(f.out, coastSea[t]);
+        if (out.days > nav.range) continue;
+        const back = fieldAt(f.back, coastSea[t]);
+        if (back.days > nav.range) { diag.oceanOneWay = (diag.oceanOneWay ?? 0) + 1; continue; }
+        if (out.days + back.days < bestOut.days + bestBack.days) { best = t; bestOut = out; bestBack = back; }
+      }
+      if (best < 0) continue;
+      const t = best;
+      const rid = oceanRoutes.length;
+      const route: OceanRoute = {
+        id: rid, year, polity: id, from: home, to: t, fromGroup: landGroup[home], toGroup: landGroup[t],
+        outDays: bestOut.days, backDays: bestBack.days, outKm: bestOut.km, backKm: bestBack.km, range: nav.range, tradeYear: null, colonies: [],
+      };
+      oceanRoutes.push(route);
+      contacted.add(pairKey(landGroup[home], landGroup[t]));
+      addOceanLink(home, t, bestOut.days, rid);
+      addOceanLink(t, home, bestBack.days, rid);
+      const gs = groupStatus(landGroup[t]);
+      const fCoast = withMeta(fact('沿岸の州の人口の合計', coastalPop, `≥ ${NAV.coastalPopMin}`, true, '人'), { target: polityRef(id), threshold: NAV.coastalPopMin });
+      const fPort = withMeta(fact('港（海に面し、河口があるか交易量が港の基準を超える州で、人口が最大）', 1, '= 1', true), { target: provinceRef(home) });
+      const fEra = withMeta(fact('外洋航海の時代の進み（年だけで決まる 0〜1）', nav.era), { target: polityRef(id) });
+      const fRange = withMeta(fact('外洋の航続日数', nav.range, undefined, undefined, '日'), { target: polityRef(id), formula: `${NAV.rangeDays} × 時代の進み × min(1, 沿岸の州の人口 / ${NAV.coastalPopFull})` });
+      const fOut = withMeta(fact('往路の日数（帆走。海流と卓越風を含む）', bestOut.days, `≤ ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+      const fBack = withMeta(fact('復路の日数（帆走。海流と卓越風を含む）', bestBack.days, `≤ ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+      const fKm = withMeta(fact('往路の経路の距離', bestOut.km, undefined, undefined, 'km'), { target: provinceRef(t) });
+      const fBase = withMeta(fact('往路の経路を海流と風なしで帆走した日数', bestOut.km / SAIL.shipKmPerDay, undefined, undefined, '日'), { target: provinceRef(t) });
+      const fGroup = withMeta(fact('到着の州のまとまり（陸路・近海の海路でつながる州）の州数', gs.provs, undefined, undefined, '州'), { target: provinceRef(t) });
+      const fStates = withMeta(fact('到着の州のまとまりの国の数', gs.states, undefined, undefined, 'か国'), { target: provinceRef(t) });
+      const fPeople = withMeta(fact('到着の州のまとまりの人口', gs.people, undefined, undefined, '人'), { target: provinceRef(t) });
+      const fSame = withMeta(fact('港の州と同じまとまり（陸路・近海の海路でつながる）', 0, '= 0', true), { target: provinceRef(t) });
+      const pn = polities[id].name;
+      record({
+        year, kind: 'voyage', voyage: { stage: 'discover', route: rid, from: home, to: t },
+        title: `${pn}の船団が${regionName(t)}に到達`, polities: owner[t] >= 0 && owner[t] !== id ? [id, owner[t]] : [id], province: t,
+        chain: [
+          cE(qt`${pn}の沿岸の州の人口 ${q(fCoast, 'pop')}（外洋航海の基準 ${q(fCoast, 'pop', 0, { role: 'threshold' })} 以上）。港は${regionName(home)}`, fPort),
+          cE(qt`→ ${pn}の外洋の航続日数 ${q(fRange, 'fixed', 1)} 日（外洋航海の時代の進み ${q(fEra, 'fixed', 2)}）`),
+          mE(`→ モデルの規則: 外洋の航続日数 = ${NAV.rangeDays} 日 × 時代の進み（${NAV.eraStart} 年から ${NAV.eraFull} 年にかけて 0 → 1）× min(1, 沿岸の州の人口 / ${NAV.coastalPopFull.toLocaleString('en-US')} 人)。港と沿岸の州の人口 ${NAV.coastalPopMin.toLocaleString('en-US')} 人以上が要る（仮置き）`),
+          cE(qt`→ ${regionName(t)}まで往路 ${q(fOut, 'fixed', 1)} 日・復路 ${q(fBack, 'fixed', 1)} 日（どちらも航続日数 ${q(fOut, 'fixed', 1, { role: 'threshold' })} 日以内）`, fBack),
+          cE(qt`→ 往路の経路の距離は約 ${q(fKm, 'int', -2)} km（海流と風がなければ ${q(fBase, 'fixed', 1)} 日）`),
+          mE(`→ モデルの規則: 区間の日数 = 距離 ÷（帆走の速さ ${SAIL.shipKmPerDay} km/日 ×（1 + ${SAIL.windGain} × 卓越風の追い成分）＋ 表層海流の追い成分 × ${SAIL.currentMs} m/s）。往復とも航続日数以内の先だけを航路として記録し、復路が成り立たない先（一方通行の漂着）は記録しない（係数は仮置き）`),
+          cE(qt`${regionName(t)}は、港と陸路・近海の海路でつながらない州のまとまり（${q(fGroup, 'int')} 州・国 ${q(fStates, 'int')} か国・人口 ${q(fPeople, 'pop')}）にある`, fSame),
+          mE('→ モデルの規則: 以後、この航路を交易網と農耕の伝播に使い、植民した州の統治の経路にも使う（戦争の攻め先・服属には使わない。病気の伝播は計算していない）'),
+        ],
+        facts: [fCoast, fPort, fEra, fRange, fOut, fBack, fKm, fBase, fGroup, fStates, fPeople, fSame],
+      });
+    }
+    // 3. 植民: 航路の港の国が、航路の先のまとまりの無主の州に植民する
+    for (const r of oceanRoutes) {
+      if (year - r.year < COLONY.delay) continue;
+      const last = r.colonies.length ? r.colonies[r.colonies.length - 1].year : -Infinity;
+      if (year - last < COLONY.every) continue;
+      const col = owner[r.from];
+      if (col < 0 || polities[col].fell !== null) continue;
+      const { coastalPop, home } = seafaring(col);
+      const nav = navigation(year, coastalPop, home >= 0);
+      if (!nav.capable) continue;
+      const gs = groupStatus(r.toGroup);
+      // 国のあるまとまりでは、航路に交易の流れが出た後だけ
+      if (gs.states > 0 && r.tradeYear === null) continue;
+      const f = fieldsOf(r.from);
+      const foodMin = STATE_POP * COLONY.foodShare;
+      let best = -1, bestOut = { days: Infinity, km: Infinity }, bestBack = { days: Infinity, km: Infinity };
+      for (let t = 0; t < n; t++) {
+        if (landGroup[t] !== r.toGroup || !P[t].coastal || owner[t] >= 0) continue;
+        if (P[t].capacity * farmFracAt(year) < foodMin) continue;
+        const out = fieldAt(f.out, coastSea[t]);
+        if (out.days > nav.range) continue;
+        const back = fieldAt(f.back, coastSea[t]);
+        if (back.days > nav.range) continue;
+        if (best < 0 || P[t].capacity > P[best].capacity) { best = t; bestOut = out; bestBack = back; }
+      }
+      if (best < 0) continue;
+      const t = best;
+      const moves: ProvinceMove[] = [];
+      moveTo(moves, t, col);
+      const broughtFarming = Number.isNaN(agri[t]) || agri[t] > year;
+      if (broughtFarming) agri[t] = year;
+      const newCul = cultureOf[t] < 0 && cultureOf[r.from] >= 0;
+      if (newCul) cultureOf[t] = cultureOf[r.from];
+      addOceanLink(r.from, t, bestOut.days, r.id);
+      addOceanLink(t, r.from, bestBack.days, r.id);
+      r.colonies.push({ year, province: t, polity: col });
+      const pn = polities[col].name;
+      const fPort = withMeta(fact('航路の港の州を持つ', 1, '= 1', true), { target: polityRef(col) });
+      const fFrom = withMeta(fact('航路の港', 1, '= 1', true), { target: provinceRef(r.from) });
+      const fRange = withMeta(fact('外洋の航続日数', nav.range, undefined, undefined, '日'), { target: polityRef(col) });
+      const fOut = withMeta(fact('往路の日数（帆走。海流と卓越風を含む）', bestOut.days, `≤ ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+      const fBack = withMeta(fact('復路の日数（帆走。海流と卓越風を含む）', bestBack.days, `≤ ${nav.range}`, true, '日'), { target: provinceRef(t), threshold: nav.range });
+      const fFood = withMeta(fact('収容力 × その年の農法の水準', P[t].capacity * farmFracAt(year), `≥ ${foodMin}`, true, '人'), { target: provinceRef(t), threshold: foodMin });
+      const fUnowned = withMeta(fact('無主の州', 1, '= 1', true), { target: provinceRef(t) });
+      const fYears = withMeta(fact('航路の発見からの年数', year - r.year, `≥ ${COLONY.delay}`, true, '年'), { target: provinceRef(t), threshold: COLONY.delay });
+      const fStates = withMeta(fact('植民先の州のまとまりの国の数', gs.states, undefined, undefined, 'か国'), { target: provinceRef(t) });
+      const facts: Fact[] = [fPort, fFrom, fRange, fOut, fBack, fFood, fUnowned, fYears, fStates];
+      const chain: Step[] = [
+        cE(qt`${pn}の港${regionName(r.from)}から${regionName(t)}まで往路 ${q(fOut, 'fixed', 1)} 日・復路 ${q(fBack, 'fixed', 1)} 日（どちらも${pn}の外洋の航続日数 ${q(fRange, 'fixed', 1)} 日以内）`, fPort, fFrom, fBack),
+        cE(qt`${regionName(t)}は無主の州で、収容力 × 農法の水準は ${q(fFood, 'pop')}（植民の基準 ${q(fFood, 'pop', 0, { role: 'threshold' })} 以上）`, fUnowned),
+        cE(qt`→ 航路の発見から ${q(fYears, 'int')} 年（植民の基準 ${q(fYears, 'int', 0, { role: 'threshold' })} 年以上）`),
+      ];
+      if (gs.states > 0) {
+        const fTrade = withMeta(fact('航路に交易の流れが出た', 1, '= 1', true), { target: provinceRef(r.to) });
+        facts.push(fTrade);
+        chain.push(cE(qt`→ 植民先のまとまりには国が ${q(fStates, 'int')} か国あり、航路にはすでに交易の流れがある`, fTrade));
+      } else {
+        chain.push(cE(qt`→ 植民先のまとまりには国がない（${q(fStates, 'int')} か国）`));
+      }
+      chain.push(
+        mE(`→ モデルの規則: 植民は、発見から ${COLONY.delay} 年以上・同じ航路の前の植民から ${COLONY.every} 年以上たち、港の国が外洋航海の能力を保つときに、航路の先のまとまりで往復とも航続日数以内の無主の州のうち、収容力が最大の州に置く。国のあるまとまりでは航路に交易の流れが出た後だけ（係数は仮置き）`),
+        mE(`→ モデルの仮定: 植民者は農耕を持ち込み${broughtFarming ? '（この州の農耕はこの年から）' : ''}、州に民族がなければ港の州の民族になる${newCul ? '（この州はそうなった）' : ''}。移住した人数は計算していない`),
+      );
+      record({
+        year, kind: 'voyage', voyage: { stage: 'colony', route: r.id, from: r.from, to: t },
+        title: `${pn}が${regionName(t)}に植民`, polities: [col], province: t, chain, facts, moves,
+      });
+    }
   };
   const wealthOf = new Map<number, number>();
   const tradeWealthOf = new Map<number, number>();
@@ -2214,7 +2504,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     for (let i = 0; i < n; i++) {
       if (!Number.isNaN(agri[i]) || P[i].capacity <= 0) continue;
       let best = 0, from = -1;
-      for (const l of P[i].links) {
+      for (const l of linksOf(i)) {
         const j = l.to;
         if (Number.isNaN(agri[j]) || agri[j] > year) continue;
         const dT = Math.abs(temp[i] - temp[j]);
@@ -2230,15 +2520,23 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (agri[c.i] === year) {
         const fT = fact('年平均気温', temp[c.i], undefined, undefined, '℃');
         const fIrr = fact('灌漑可能（大河が流れる）', irrigated[c.i] ? 1 : 0);
+        // 独立の農耕の起源（版 26）: ほかの起源と陸路・近海の海路でつながらない州のまとまりの面積
+        const indep = independentCradles.includes(c.i);
+        const fArea = indep
+          ? withMeta(fact('陸路・近海の海路でつながる州のまとまりの面積（ほかの農耕の起源を含まない）', groupArea.get(landGroup[c.i]) ?? 0, `≥ ${INDEPENDENT_CRADLE_AREA}`, true, 'km²'), { threshold: INDEPENDENT_CRADLE_AREA, target: provinceRef(c.i) })
+          : null;
         record({
           year, kind: 'agriculture', title: `${regionName(c.i)}で農耕が始まる`, polities: [], province: c.i,
           chain: [
             cE(irrigated[c.i] ? '大河が流れ、灌漑に使える水がある' : '大河の灌漑はない', fIrr),
             cE(qt`年平均気温 ${q(fT, 'fixed', 0)}℃`),
-            mE('→ 農耕の起源は、灌漑・気温（8〜18℃ で上がる）・面積あたりの収容力・魔物の少なさの得点が高く、互いに離れた州を 0 年の地理だけで選ぶ（モデルの仮定。野生の穀物の分布は計算していない）'),
+            ...(fArea
+              ? [cE(qt`ほかの農耕の起源と陸路・近海の海路でつながらない州のまとまり（面積 ${q(fArea, 'int', -4)} km²。独立の起源の基準 ${q(fArea, 'int', -4, { role: 'threshold' })} km² 以上）`),
+                 mE(`→ モデルの規則: ほかの起源とつながらない州のまとまりのうち面積が ${INDEPENDENT_CRADLE_AREA.toLocaleString('en-US')} km² 以上のものでは、同じ得点が最も高い州で独立に農耕が始まる（仮置き。地球のアメリカ大陸・ニューギニアの独立した栽培化に当たる）`)]
+              : [mE('→ 農耕の起源は、灌漑・気温（8〜18℃ で上がる）・面積あたりの収容力・魔物の少なさの得点が高く、互いに離れた州を 0 年の地理だけで選ぶ（モデルの仮定。野生の穀物の分布は計算していない）')]),
             '→ 定住農耕が始まる（ここから東西の同じ気候帯へ広がりやすい: 伝播のモデル）',
           ],
-          facts: [fIrr, fT],
+          facts: fArea ? [fIrr, fT, fArea] : [fIrr, fT],
         });
       }
     }
@@ -2288,6 +2586,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
 
     // ---- 交易網の更新（50 年ごと）と各国の富
     if (year % TRADE_EVERY === 0) computeTrade(year);
+    // ---- 外洋の航路（版 26）: 交易網の更新の後に、交易の流れ・発見・植民を判定する（乱数は使わない）
+    if (year % NAV.every === 0 && year >= NAV.eraStart) voyageStep(year);
 
     // ---- 3. 国家形成: 余剰食糧で専業の支配層を養える人口に達した無主の州
     for (let i = 0; i < n; i++) {
@@ -3367,10 +3667,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const alien = (i: number) => cultureOf[i] >= 0 && cultureOf[i] !== sc && relOf[i] !== sr;
         // 遠すぎる州、または言語も信仰も支配層と違い、首都からある程度離れた州
         // 判定は secessionReasons（年代記の文と同じ関数）で行う
-        const farOnly = mine.filter((i) => secessionReasons({ distance: dist.get(i), reach: rp, alien: alien(i), pop: pop[i], rebel: false }).length > 0);
+        const farOnly = mine.filter((i) => secessionReasons({ distance: dist.get(i), reach: rp, alien: alien(i), pop: pop[i], rebel: false, aridDry: aridWithoutWater(world, map, i) }).length > 0);
         // 征服地の反乱: 近年力で奪った異民族の州は、国が危機にあるか勢いを失うと自治・独立を求めて立つ
         const weak = crisisUntil[id] >= year || momentum[id] < 0.15;
-        const revolt = weak ? mine.filter((i) => conqueredAt[i] > year - CONQUEST_MEMORY && cultureOf[i] >= 0 && cultureOf[i] !== sc && i !== capital[id] && pop[i] > STATE_POP * REVOLT_POP) : [];
+        const revolt = weak ? mine.filter((i) => conqueredAt[i] > year - CONQUEST_MEMORY && cultureOf[i] >= 0 && cultureOf[i] !== sc && i !== capital[id] && pop[i] > secessionPopThreshold(REVOLT_POP, aridWithoutWater(world, map, i))) : [];
         const far = [...new Set([...farOnly, ...revolt])];
         if (far.length === 0) continue;
         diag.secFar++;
@@ -3388,8 +3688,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const secFactor = FACTOR_BY_ID[ethnic ? 'EXT-ethnic-secession' : 'F03'];
         // 独立の候補になった条件を、核の州について実際に判定し直す（✓ は値が条件を満たすときだけ）
         // 核の州が通った分岐（エンジンの判定と同じ関数）。年代記の距離の段は、この分岐と閾値から作る
-        const reasons = secessionReasons({ distance: d, reach: rp, alien: ethnic, pop: pop[core], rebel });
-        const basis = secessionBasis(reasons, d, rp, rebel ? year - conqueredAt[core] : undefined);
+        const coreDry = aridWithoutWater(world, map, core);
+        const reasons = secessionReasons({ distance: d, reach: rp, alien: ethnic, pop: pop[core], rebel, aridDry: coreDry });
+        const basis = secessionBasis(reasons, d, rp, rebel ? year - conqueredAt[core] : undefined, coreDry);
         const dCore = Number.isFinite(d) ? d! : Infinity;
         const farMet = reasons.includes('distance');
         const alienMet = reasons.includes('identityDistance');
@@ -3407,7 +3708,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const fCul = rebel ? withMeta(fact('住民の民族が支配層と異なる', cultureOf[core] !== sc ? 1 : 0, '= 1', cultureOf[core] !== sc), { target: OC }) : null;
         const fWeak = rebel ? withMeta(fact('国が継承の危機にあるか、征服の勢いを失っている（勢い < 0.15）', weakNow ? 1 : 0, '= 1', weakNow), { target: OLD }) : null;
         const popRebel = basis.reason === 'conqueredRebellion' && !farMet && !alienMet;
-        const fPop = withMeta(fact('州の人口', pop[core], `> ${Math.round(basis.popThreshold)}${popRebel ? '（征服地の反乱の基準）' : ''}`, pop[core] > basis.popThreshold, '人'), { target: CORE, threshold: basis.popThreshold });
+        const fPop = withMeta(fact('州の人口', pop[core], `> ${Math.round(basis.popThreshold)}${popRebel ? '（征服地の反乱の基準）' : ''}${basis.aridDry ? `（乾燥気候で水源の根拠がない州は基準 ÷ ${ARID_NO_WATER}）` : ''}`, pop[core] > basis.popThreshold, '人'), { target: CORE, threshold: basis.popThreshold });
         // 判定の前提（6 州以上の国だけ判定する）。年代記の前提の段の依存にする
         const fStates = withMeta(fact('国の州数', mine.length, '≥ 6', mine.length >= 6, '州'), { target: OLD, threshold: 6 });
         const fReason = withMeta(fact(`独立の分岐（${reasons.map((r) => SECESSION_REASON_NAME[r]).join('・')}）`, reasons.length, '≥ 1', reasons.length > 0, '件'), { target: CORE });
@@ -3489,6 +3790,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         if (others.length) origin.splice(origin.length - 1, 0, cE(`（この州は${others.join('・')}の条件も満たしていた）`, fReason, ...otherFacts));
         // 判定の前提（国の州数・核の州の人口）の段を、判定の結果の段の前に置く
         origin.splice(origin.indexOf(outcome), 0, cE(qt`→ 判定の前提: ${polities[id].name}は ${q(fStates, 'int', 0, { about: OLD })} 州の国（${q(fStates, 'int', 0, { role: 'threshold' })} 州以上の国だけ判定）で、核の州の人口 ${q(fPop, 'sep', 0)} 人は基準 ${q(fPop, 'sep', 0, { role: 'threshold' })} 人を上回る`, fReason));
+        // 版 26: 乾燥気候で水源の根拠がない核の州は、人口の基準を分立の拠点・首都の適合度と同じ倍率で厳しくした（規則の段）
+        if (basis.aridDry) origin.splice(origin.indexOf(outcome), 0, mE(`→ モデルの規則: 乾燥気候で水源の根拠がない州は、独立の候補になる人口の基準を ÷ ${ARID_NO_WATER}（首都の適合度・分立の拠点と同じ倍率。水の乏しい土地の人口は散らばり、一つの政権を立てて保つ力が小さいとする仮定）`));
         // 独立国の政体: 分離元の制度を継承しやすいが、地理と近隣の制度でも変わりうる
         const ck = chooseKind(core, id, trng);
         // 新国の政体の選択（新国の ID はまだないので、新国の首都になる核の州を対象にする）

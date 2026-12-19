@@ -1080,6 +1080,15 @@ export function expectedTitle(h: History, e: HistEvent, nameOf: (p: number) => s
     case 'collapse': return e.split && h.polities[e.split.from] ? `${nameOf(e.split.from)}の中央崩壊（${join(e.split.parties)}の分立）` : null;
     case 'secession': return P(0) && P(1) ? `${P(0)}が${P(1)}から独立` : null;
     case 'relocate': return P(0) && region(e.province) ? `${P(0)}の遷都（${region(e.province)}へ）` : null;
+    // 外洋の航路（次の作業 12 周目）: 段階・航路の番号・港と到着の州（voyage）と、航路の記録（oceanRoutes）が一致するものだけ
+    case 'voyage': {
+      const v = e.voyage;
+      const r = v ? h.oceanRoutes?.[v.route] : undefined;
+      if (!v || !r || r.from !== v.from || !region(v.from) || !region(v.to)) return null;
+      if (v.stage === 'discover') return r.to === v.to && r.year === e.year && r.polity === e.polities[0] && P(0) ? `${P(0)}の船団が${region(v.to)}に到達` : null;
+      if (v.stage === 'trade') return r.to === v.to && r.tradeYear === e.year ? `${region(v.from)}と${region(v.to)}を結ぶ外洋の航路に交易の流れ` : null;
+      return r.colonies.some((c) => c.year === e.year && c.province === v.to && c.polity === e.polities[0]) && P(0) ? `${P(0)}が${region(v.to)}に植民` : null;
+    }
     case 'war': return e.roles && e.motives?.length && MOTIVE_INFO[e.motives[0]] ? `${nameOf(e.roles.attacker)}・${nameOf(e.roles.defender)}戦争（${MOTIVE_INFO[e.motives[0]].name}）` : null;
     case 'annex': {
       const o = e.outcome;

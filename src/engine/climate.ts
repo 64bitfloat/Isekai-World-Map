@@ -65,42 +65,121 @@ export interface OceanCurrents {
   anomaly: Float32Array;
 }
 
+/** 暖流・寒流と呼ぶ海面水温偏差の境 [°C]（表示の区分。これより偏りが小さい流れは暖寒を付けない） */
+export const CURRENT_WARM = 0.8;
+
+/** 海盆の東西の陸までの距離を探す上限 [セル]（これ以上なら「開いた海」） */
+export const CURRENT_MAXD = 48;
+
+/**
+ * 海流の 1 セル分の内訳（computeOceanCurrents と説明表示で共有する。次の作業 12 周目に式を変えずに切り出した）。
+ * 運動方程式は解かず、風成循環の知られた形（緯度帯ごとの環流の回り方・西岸強化・東岸の湧昇）を、緯度と
+ * 東西の陸までの距離から組み立てる運動学的なモデル。回る向き（北半球は時計回り・南半球は反時計回り）が
+ * コリオリ力の効果（エクマン輸送の向き）に当たるが、コリオリ力そのものは計算していない。
+ */
+export interface CurrentParts {
+  /** 緯度 [度] */
+  lat: number;
+  /** 西側 / 東側の陸までの距離 [セル]（CURRENT_MAXD なら陸がない） */
+  dW: number;
+  dE: number;
+  /** 東西とも陸がない（周極流の帯） */
+  open: boolean;
+  /** 亜熱帯環流 / 亜寒帯環流・周極流の重み（残りは高緯度の弱い西向きの流れ） */
+  wSub: number;
+  wPolar: number;
+  /** 亜熱帯環流の東西成分（赤道海流・偏西風海流） */
+  subU: number;
+  /** 亜熱帯環流の南北成分のうち西岸境界流（極向き） / 東岸境界流（赤道向き）の分（北向き正、符号は半球込み） */
+  subWest: number;
+  subEast: number;
+  polU: number;
+  polV: number;
+  u: number;
+  v: number;
+  /** 海面水温偏差の内訳 [°C]: 南北の流れ（極向き = 暖・赤道向き = 寒）、東岸の湧昇、平滑化前の合計（±7 で頭打ち） */
+  anomalyFlow: number;
+  anomalyUpwelling: number;
+  anomalyRaw: number;
+}
+
+/** 海流の 1 セル分の計算（式は版 25 までの computeOceanCurrents と同じ） */
+export function currentParts(lat: number, dW: number, dE: number): CurrentParts {
+  const a = Math.abs(lat);
+  const s = lat >= 0 ? 1 : -1;
+  const open = dW >= CURRENT_MAXD && dE >= CURRENT_MAXD;
+  const wSub = 1 - smoothstep(42, 52, a);
+  const wPolar = smoothstep(42, 52, a) * (1 - smoothstep(66, 74, a));
+  // 亜熱帯環流: 赤道海流（西向き）→ 西岸境界流（極向き・暖流）→ 偏西風海流（東向き）→ 東岸境界流（赤道向き・寒流）
+  const subU = -Math.cos((Math.PI * a) / 40) * 0.8;
+  const lowLat = smoothstep(4, 14, a);
+  const subWest = s * 1.4 * Math.exp(-dW / 4) * lowLat;
+  const subEast = -s * 0.75 * Math.exp(-dE / 5) * lowLat;
+  const subV = s * (1.4 * Math.exp(-dW / 4) - 0.75 * Math.exp(-dE / 5)) * lowLat;
+  // 亜寒帯環流（逆回転）/ 周極流
+  const polU = open ? 1.0 : 0.6;
+  const polV = s * (-0.9 * Math.exp(-dW / 4) + 0.8 * Math.exp(-dE / 5));
+  const u = wSub * subU + wPolar * polU + (1 - wSub - wPolar) * -0.3;
+  const v = wSub * subV + wPolar * polV;
+  // 極向きの流れは暖流、赤道向きは寒流。亜熱帯の東岸境界では湧昇でさらに低温。
+  const anomalyFlow = 4.5 * v * s;
+  const anomalyUpwelling = a > 10 && a < 40 ? -2.2 * Math.exp(-dE / 3) : 0;
+  const anomalyRaw = Math.max(-7, Math.min(7, anomalyFlow + anomalyUpwelling));
+  return { lat, dW, dE, open, wSub, wPolar, subU, subWest, subEast, polU, polV, u, v, anomalyFlow, anomalyUpwelling, anomalyRaw };
+}
+
+/** セルの東西の陸までの距離 [セル]（海のセルだけ。computeOceanCurrents と同じ探し方） */
+export function basinDistances(grid: SphereGrid, ocean: Uint8Array, i: number): { dW: number; dE: number } {
+  const { W } = grid;
+  const y = Math.floor(i / W), x = i % W;
+  let dW = CURRENT_MAXD;
+  for (let d = 1; d < CURRENT_MAXD; d++) if (!ocean[y * W + wrapX(x - d, W)]) { dW = d; break; }
+  let dE = CURRENT_MAXD;
+  for (let d = 1; d < CURRENT_MAXD; d++) if (!ocean[y * W + wrapX(x + d, W)]) { dE = d; break; }
+  return { dW, dE };
+}
+
+/** 世界の海（気候の計算と同じ定義: 標高 < 0）。説明表示で同じ内訳を作り直すときに使う */
+export function oceanMask(world: Pick<World, 'elevation'>): Uint8Array {
+  const N = world.elevation.length;
+  const ocean = new Uint8Array(N);
+  for (let i = 0; i < N; i++) ocean[i] = world.elevation[i] < 0 ? 1 : 0;
+  return ocean;
+}
+
+const oceanMasks = new WeakMap<object, Uint8Array>();
+/**
+ * 地点の海流の内訳（説明表示用。次の作業 12 周目）: 気候の計算と同じ式（currentParts）を、同じ東西の陸までの距離で作り直す。
+ * 平滑化後の海面水温偏差は気候の計算値（climate.sstAnomaly）をそのまま返す（作り直さない）
+ */
+export function currentExplain(world: Pick<World, 'elevation' | 'climate'>, i: number): CurrentParts & { sst: number; speed: number } | null {
+  if (world.elevation[i] >= 0) return null;
+  let ocean = oceanMasks.get(world.elevation);
+  if (!ocean) { ocean = oceanMask(world); oceanMasks.set(world.elevation, ocean); }
+  const grid = getGrid();
+  const { dW, dE } = basinDistances(grid, ocean, i);
+  const lat = (grid.rowLat[Math.floor(i / grid.W)] * 180) / Math.PI;
+  const c = currentParts(lat, dW, dE);
+  return { ...c, sst: world.climate.sstAnomaly[i], speed: Math.hypot(world.climate.currentU[i], world.climate.currentV[i]) };
+}
+
 /** 大洋環流と海面水温偏差 */
 export function computeOceanCurrents(grid: SphereGrid, ocean: Uint8Array): OceanCurrents {
   const { W, H, N } = grid;
   const u = new Float32Array(N);
   const v = new Float32Array(N);
   const raw = new Float32Array(N);
-  const MAXD = 48;
   for (let y = 0; y < H; y++) {
     const lat = (grid.rowLat[y] * 180) / Math.PI;
-    const a = Math.abs(lat);
-    const s = lat >= 0 ? 1 : -1;
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (!ocean[i]) continue;
       // 西側の陸までの距離 dW（小 = 大陸東岸沖 = 海盆の西岸境界）、東側の陸までの距離 dE
-      let dW = MAXD;
-      for (let d = 1; d < MAXD; d++) if (!ocean[y * W + wrapX(x - d, W)]) { dW = d; break; }
-      let dE = MAXD;
-      for (let d = 1; d < MAXD; d++) if (!ocean[y * W + wrapX(x + d, W)]) { dE = d; break; }
-      const open = dW >= MAXD && dE >= MAXD;
-      const wSub = 1 - smoothstep(42, 52, a);
-      const wPolar = smoothstep(42, 52, a) * (1 - smoothstep(66, 74, a));
-      // 亜熱帯環流: 赤道海流（西向き）→ 西岸境界流（極向き・暖流）→ 偏西風海流（東向き）→ 東岸境界流（赤道向き・寒流）
-      const subU = -Math.cos((Math.PI * a) / 40) * 0.8;
-      const subV = s * (1.4 * Math.exp(-dW / 4) - 0.75 * Math.exp(-dE / 5)) * smoothstep(4, 14, a);
-      // 亜寒帯環流（逆回転）/ 周極流
-      const polU = open ? 1.0 : 0.6;
-      const polV = s * (-0.9 * Math.exp(-dW / 4) + 0.8 * Math.exp(-dE / 5));
-      const uu = wSub * subU + wPolar * polU + (1 - wSub - wPolar) * -0.3;
-      const vv = wSub * subV + wPolar * polV;
-      u[i] = uu;
-      v[i] = vv;
-      // 極向きの流れは暖流、赤道向きは寒流。亜熱帯の東岸境界では湧昇でさらに低温。
-      let an = 4.5 * vv * s;
-      if (a > 10 && a < 40) an -= 2.2 * Math.exp(-dE / 3);
-      raw[i] = Math.max(-7, Math.min(7, an));
+      const { dW, dE } = basinDistances(grid, ocean, i);
+      const c = currentParts(lat, dW, dE);
+      u[i] = c.u;
+      v[i] = c.v;
+      raw[i] = c.anomalyRaw;
     }
   }
   // 海上のみで軽く平滑化
