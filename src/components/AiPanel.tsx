@@ -415,6 +415,12 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
                     {(r.origins ?? []).filter((o) => !o.verified).map((o) => <li key={o.id}>{o.grade === 'legacy' ? '起点の記録なし（従来の扱い）' : '起点の主張を照合できない'}: {o.text}{o.grade === 'legacy' ? '' : `（${o.reason}）`}</li>)}
                   </ul>
                 )}
+                {/* 次の作業 21 周目: 首都の改宗の連鎖の最初の段（記録で書き分けた文）の照合の格付け。段そのものは解釈の欄のまま */}
+                {r.chainOrigin && (
+                  <div className={`pl-2 text-[10px] ${r.chainOrigin.verified ? 'text-sky-200' : 'text-amber-300/90'}`} data-testid="narrative-chain-origin">
+                    連鎖の最初の段（{r.chainOrigin.label}）: {r.chainOrigin.step}{r.chainOrigin.reason ? `（${r.chainOrigin.reason}）` : ''}
+                  </div>
+                )}
                 {(r.unverified.length > 0 || r.interpretive.length > 0) && (
                   <details className="pl-2 text-[10px] text-slate-400">
                     <summary className="cursor-pointer py-0.5 text-slate-400">

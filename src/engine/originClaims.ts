@@ -19,6 +19,7 @@ import {
   type FaithOriginKind, type FaithOriginRecord, type FarmingOriginKind, type FarmingOriginRecord, type History,
 } from './history';
 import type { ClaimNature } from './claims';
+import { CAPITAL_CONVERTS_LEGACY_GUESS } from './capitalConvertChain';
 
 export type OriginTopic = 'faith' | 'farming';
 /** recorded = 起点の記録から組み立てた / legacy = 記録がない歴史（従来の扱い。起点を主張しない） */
@@ -288,9 +289,11 @@ export const religionAt = (h: History, p: number, asOf: number) => snapshotAt(h,
  * 連鎖の推測の文と起点の記録の食い違い（次の作業 20 周目の測定で見つかったもの）: 首都の改宗（capitalConverts）の連鎖は
  * 「交易路・隣の州から首都に広まる」と書く（歴史の計算の中で記録の前に作る文で、起点を見ていない推測。性質は解釈）。
  * 記録の経路が交易路でない（宗教が首都で成立した・改革派が首都で成立した・国教の影響）出来事では、この文は記録と食い違う。
- * 連鎖は変えない（定型文・要約の対象）ので、起点の段・AI 文脈でこの注記を添える。記録がない歴史・交易路の記録なら null
+ * 20 周目は連鎖を変えずにこの注記を添えた。21 周目から連鎖の最初の段を記録で書き分ける（capitalConvertChain.ts）ので、新しく計算した歴史では
+ * 推測の文は出ず、この注記も出ない。従来の推測の文が残る歴史（21 周目より前の版で作った出来事を、記録のある歴史に持ち込んだもの）でだけ注記を添える。
+ * 記録がない歴史・交易路の記録なら null（書き分けた段の照合は claimAudit.ts auditCapitalConvertChain）
  */
-export const CAPITAL_CONVERTS_CHAIN_GUESS = '交易路・隣の州から首都に広まる';
+export const CAPITAL_CONVERTS_CHAIN_GUESS = CAPITAL_CONVERTS_LEGACY_GUESS;
 export function chainConflict(h: History, index: number, c: OriginClaim): string | null {
   const e = h.events[index];
   if (!e || c.grade !== 'recorded' || e.kind !== 'convert' || e.about?.variant !== 'capitalConverts' || c.via === 'trade' || c.via === 'none') return null;

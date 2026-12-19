@@ -18,6 +18,7 @@ import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
+import { capitalConvertLead } from './capitalConvertChain';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 import { COLONY, CONTACT_SHOCK, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, contactIsolation, linkComponents, navigation, oneWayAt, portFields, roundTripAt, type ContactStage, type OneWay, type PortFields, type RoundTrip } from './voyage';
 
@@ -859,7 +860,9 @@ export interface DriftRecord {
  *   state = 国教の影響（起点 = 持ち主の国の首都の州。隣接によらない）
  *   founded / reform = 宗教・改革派の成立（起点なし。成立の州そのもので生まれる）
  *   adopt = 国家の選択による国教化（起点なし。首都の州が領内の多数派の信仰に変わる。多数派は 1 つの州ではない）
- * 植民の時に信仰を持ち込む書き換えはない（植民地の宗教は国教の影響で変わる）。首都の改宗（出来事 convert の capitalConverts）は交易路の書き換え
+ * 植民の時に信仰を持ち込む書き換えはない（植民地の宗教は国教の影響で変わる）。首都の改宗（出来事 convert の capitalConverts）は、
+ * 多くは交易路の書き換えだが、首都そのもので宗教・改革派が成立した場合もある（次の作業 20 周目の測定で 6 シード 19 件）。
+ * 21 周目から、首都の改宗の連鎖の最初の段はこの記録の経路で書き分ける（capitalConvertChain.ts。照合は claimAudit.ts auditCapitalConvertChain）
  */
 export type FaithOriginKind = 'trade' | 'state' | 'founded' | 'reform' | 'adopt';
 export interface FaithOriginRecord {
@@ -3085,6 +3088,15 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           const rel = religions[now];
           const ad = adoptedAt.get(pol.id);
           const intended = ad !== undefined && ad.year === year;
+          // 次の作業 21 周目: 首都の宗教を決めた起点の記録 = この年の首都の州の最後の記録で、宗教が今の国の宗教と同じもの
+          // （出来事が指す記録を決め直す照合 claimAudit.ts auditCapitalConvertChain と同じ規則。見つからなければ −1 で、文は「起点の記録が見つからない」）
+          let capK = -1;
+          if (!intended) {
+            for (let m = faithOrigins.length - 1; m >= 0 && faithOrigins[m].year === year; m--) {
+              if (faithOrigins[m].province === capital[pol.id]) { capK = faithOrigins[m].religion === now ? m : -1; break; }
+            }
+          }
+          const capRec = capK >= 0 ? faithOrigins[capK] : null;
           const fShareR = intended ? fact(`領内の人口のうち${rel.name}の割合`, ad.share, '≥ 0.5', true) : null;
           const fPConv = fact('国家が国教を改める確率（10 年あたり）', 0.05);
           // 差し込み値の同定（ループ 11 の P1-1）: 多数派の信仰・その教義（この年）、改める前の首都の信仰（前のターンの終わり）
@@ -3106,7 +3118,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             : {
                 year, kind: 'convert', title: `${pol.name}の首都が${rel.name}に改宗`, subject: RELIGION_SUBJECT[rel.kind], about: { religion: now, variant: 'capitalConverts' },
                 chain: [
-                  `${rel.name}（${RELIGION_KIND[rel.kind]}）が交易路・隣の州から首都に広まる`,
+                  // 次の作業 21 周目: 最初の段を起点の記録で書き分ける（記録を読むだけ。乱数・判定・記録の件数は変えない）
+                  capitalConvertLead(rel.name, RELIGION_KIND[rel.kind], capRec, capK,
+                    (p) => regionLabel(P[p], irrigated[p], lat[p]), (id) => polities[id]?.name ?? `国 #${id}`, capRec?.polity),
                   `→ 首都の住民の信仰が${before >= 0 ? `${religions[before].name}から` : '祖霊・精霊信仰から'}${rel.name}に変わる`,
                   mE('→ 国の宗教は首都の宗教として計算するので、国の宗教も変わる（国家の政策による国教化かは計算していない）'),
                 ],

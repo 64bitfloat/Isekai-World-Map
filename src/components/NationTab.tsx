@@ -67,7 +67,7 @@ import { modelSummary } from '../engine/languageModels';
 import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithNotes';
 import { SEA_WAR_NOTE, seaWar, seaWarLines } from '../engine/footholdWars';
 import { chainConflict, eventOriginClaims } from '../engine/originClaims';
-import { ORIGIN_AUDIT_SCOPE_NOTE, originEvidence } from '../engine/claimAudit';
+import { CAPITAL_CONVERT_CHAIN_SCOPE_NOTE, ORIGIN_AUDIT_SCOPE_NOTE, auditCapitalConvertChain, capitalConvertChainGradeLabel, originEvidence } from '../engine/claimAudit';
 import { provinceName } from '../engine/capitals';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
@@ -220,7 +220,9 @@ function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
   if (e.kind !== 'religion' && e.kind !== 'convert' && e.kind !== 'agriculture') return null;
   const idx = h.events.indexOf(e);
   const claims = idx >= 0 ? eventOriginClaims(h, idx) : [];
-  if (!claims.length) return null;
+  // 次の作業 21 周目: 首都の改宗の連鎖の最初の段（記録で書き分けた文）の照合の格付け
+  const cc = idx >= 0 ? auditCapitalConvertChain(h, idx) : null;
+  if (!claims.length && !cc) return null;
   return (
     <div className="mt-1 rounded border border-teal-900/60 bg-teal-950/20 px-1.5 py-1" data-testid="origin-steps">
       <div className="text-[10px] text-teal-300">
@@ -242,6 +244,14 @@ function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
           );
         })}
       </ul>
+      {cc && (
+        <div className={`mt-0.5 text-[10px] ${cc.verified ? 'text-teal-200' : 'text-amber-300/90'}`} data-testid="chain-origin-grade">
+          <InfoTip label={`連鎖の最初の段: ${capitalConvertChainGradeLabel(cc)}`}>
+            <p className="text-slate-300">{CAPITAL_CONVERT_CHAIN_SCOPE_NOTE}</p>
+            {!cc.verified && <p className="mt-1 text-amber-300/90">{cc.problems.join(' / ')}</p>}
+          </InfoTip>
+        </div>
+      )}
     </div>
   );
 }

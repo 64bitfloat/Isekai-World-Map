@@ -15,7 +15,7 @@ import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
 import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
 import { NATURE_LABEL, type ClaimNature, type ClaimSubject } from '../engine/claims';
-import { originEvidence, verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
+import { auditCapitalConvertChain, capitalConvertChainGradeLabel, originEvidence, verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
 import { chainConflict, eventOriginClaims, faithOriginClaim, farmingOriginClaim, type OriginClaim } from '../engine/originClaims';
 
 export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '国の特色' | '因果';
@@ -291,6 +291,14 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const addEventOrigins = (k: number, title: string, scope: EvidenceScope) => {
     for (const c of eventOriginClaims(history!, k)) addOrigin('因果', `出来事の起点: ${history!.events[k].year}年 ${title}`, c, scope, k);
   };
+  /**
+   * 首都の改宗の連鎖の最初の段の格付け（次の作業 21 周目。claimAudit.ts auditCapitalConvertChain）。連鎖の根拠の性質は解釈のまま、
+   * ラベルに「起点の記録どおり・fo:N」「起点の記録がない写し・照合できない（推測として扱う）」などを添える（ほかの出来事は空）
+   */
+  const chainGrade = (k: number): string => {
+    const a = auditCapitalConvertChain(history!, k);
+    return a ? `（首都の改宗の起点の段: ${capitalConvertChainGradeLabel(a)}）` : '';
+  };
   /** 初接触の人口減少の出来事（版 28 の外洋の contact の段）の根拠に付ける印（次の作業 17 周目） */
   const contactFlag = (x: { kind: string; voyage?: { stage: string } }): { contactShock?: true } =>
     x.kind === 'voyage' && x.voyage?.stage === 'contact' ? { contactShock: true } : {};
@@ -447,7 +455,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         const k = history.events.indexOf(x);
         const subj = x.subject ?? 'earth';
         const cs = contactFlag(x);
-        add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k), ...cs });
+        add('因果', `この州の出来事: ${x.year}年 ${x.title}${chainGrade(k)}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k), ...cs });
         addEventOrigins(k, x.title, { ...P_, year: x.year });
         (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
           const id = f.id ?? `ev:${k}/f${j}`;
@@ -466,7 +474,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
           const cs = contactFlag(x);
           const scope: EvidenceScope = { level: 'polity', target: owner0, year: x.year, relation: 'currentEntityHistory' };
           add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')], event: recordOf(k), ...cs });
-          add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
+          add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}${chainGrade(k)}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
           addEventOrigins(k, x.title, scope);
           (x.facts ?? []).slice(0, CHRONICLE_FACTS).forEach((f, j) => {
             const id = f.id ?? `ev:${k}/f${j}`;

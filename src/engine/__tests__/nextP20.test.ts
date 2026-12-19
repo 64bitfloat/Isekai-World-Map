@@ -78,16 +78,13 @@ describe('記録から組み立てた起点の主張はすべて照合を通る�
         if (a.ok) ev.ok++;
         if (e.kind === 'convert' && e.about?.variant === 'capitalConverts') {
           ev.capConv++;
-          // 連鎖の「交易路・隣の州から首都に広まる」（従来の文）と、記録の経路の照合
-          expect(e.chain.some((t) => t.includes(CAPITAL_CONVERTS_CHAIN_GUESS))).toBe(true);
-          if (c.via === 'trade') { ev.capConvTrade++; expect(chainConflict(h, k, c)).toBeNull(); }
-          else {
-            ev.capConvOther++;
-            otherKinds[c.via] = (otherKinds[c.via] ?? 0) + 1;
-            // 食い違いは注記つきで、年代記の構造化記録にも載る
-            expect(chainConflict(h, k, c)).toMatch(/食い違う/);
-            expect(verifyEventRecord(h, k).origins?.[0].conflict).toMatch(/食い違う/);
-          }
+          // 21 周目: 連鎖の最初の段は記録で書き分けた文（従来の「交易路・隣の州から首都に広まる」は出ない）。食い違いの注記も出ない
+          // （従来の文が残る歴史での注記は nextP21 で確かめる）
+          expect(e.chain.some((t) => t.includes(CAPITAL_CONVERTS_CHAIN_GUESS))).toBe(false);
+          expect(chainConflict(h, k, c)).toBeNull();
+          expect(verifyEventRecord(h, k).origins?.[0].conflict).toBeUndefined();
+          if (c.via === 'trade') ev.capConvTrade++;
+          else { ev.capConvOther++; otherKinds[c.via] = (otherKinds[c.via] ?? 0) + 1; }
         }
         if (e.kind === 'religion') expect(['founded', 'reform']).toContain(c.via);
         if (e.kind === 'convert' && e.about?.variant === 'stateFaith') expect(c.via).toBe('adopt');
@@ -100,7 +97,7 @@ describe('記録から組み立てた起点の主張はすべて照合を通る�
     });
     expect(ev.missing, `${seed} 記録の見つからない出来事 ${JSON.stringify(missingKinds)}`).toBe(0);
     console.log(`[nextP20 測定] ${seed} 州の時点の主張: 宗教 ${st.faithOk}/${st.faith}・農耕 ${st.farmingOk}/${st.farming} 照合（記録なし none ${st.none}、辿った列 root ${st.root}・辿れない ${st.untraced}・上限 ${st.limit}、最大 ${st.maxHops} 段）経路 ${JSON.stringify(via)}`);
-    console.log(`[nextP20 測定] ${seed} 出来事の主張: 対象の出来事 ${ev.events}・主張 ${ev.claims}・照合 ${ev.ok}・記録が見つからない ${ev.missing}。首都の改宗 ${ev.capConv}（記録は交易路 ${ev.capConvTrade}・それ以外 ${ev.capConvOther} ${JSON.stringify(otherKinds)}。それ以外は連鎖の「交易路・隣の州から」と食い違う）`);
+    console.log(`[nextP20 測定] ${seed} 出来事の主張: 対象の出来事 ${ev.events}・主張 ${ev.claims}・照合 ${ev.ok}・記録が見つからない ${ev.missing}。首都の改宗 ${ev.capConv}（記録は交易路 ${ev.capConvTrade}・それ以外 ${ev.capConvOther} ${JSON.stringify(otherKinds)}。21 周目から連鎖はどちらも記録で書き分ける）`);
     if (seed === 'isekai') {
       const ex = h.events.findIndex((e) => e.kind === 'convert' && e.about?.variant === 'capitalConverts');
       if (ex >= 0) console.log(`[nextP20 測定] isekai 例 ${h.events[ex].year}年 ${h.events[ex].title}: ${eventOriginClaims(h, ex)[0]?.text}`);

@@ -12,6 +12,7 @@ import { STAY_BONUS, STAY_MIN_YEARS, bestOf, holdFactor, moveCost, realmSuitabil
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
 import { CHECK_NAME, TEMPLATE_SUPPORT, type CheckSpec, type TemplateClaim, type TemplateSupport } from './claimTemplateSupport';
+import { CAPITAL_CONVERTS_LEGACY_GUESS, capitalConvertLead } from './capitalConvertChain';
 import { ROOT_VIA, chainConflict, eventFaithRecord, eventFarmingRecord, eventOriginClaims, faithClaimOf, faithRecordAt, farmingClaimOf, farmingRecordAt, originText, type OriginClaim } from './originClaims';
 
 /** 監査の結果を表示するときに添える範囲の注記 */
@@ -1595,6 +1596,11 @@ export interface VerifiedEventRecord {
    * 連鎖の段とは別の主張（連鎖は変えない）。verified = 記録と照合した（計算済みの歴史に載せる）、legacy = 記録がない歴史（従来の扱い。起点を主張しない）
    */
   origins?: { id: string; text: string; grade: 'recorded' | 'legacy'; verified: boolean; reason: string | null; conflict?: string }[];
+  /**
+   * 首都の改宗の連鎖の最初の段の照合（次の作業 21 周目。auditCapitalConvertChain）。段そのものは解釈の欄（interpretive）のまま入り、
+   * ここに記録どおりか（verified）・格付け・理由を持つ。verified の段だけ表示側で「起点の記録どおり」と書ける
+   */
+  chainOrigin?: { step: string; grade: CapitalConvertChainAudit['grade']; verified: boolean; label: string; reason: string | null };
 }
 
 /**
@@ -1613,6 +1619,9 @@ export function verifyEventRecord(h: History, index: number, nameOf: (polity: nu
   // 次の作業 20 周目: 起点の主張（連鎖とは別。記録と照合したものだけ verified）
   const origins = eventOriginClaims(h, index).map((c) => { const v = originEvidence(h, c); const cf = v.verified ? chainConflict(h, index, c) : null; return { id: c.id, text: c.text, grade: c.grade, verified: v.verified, reason: v.reason, ...(cf ? { conflict: cf } : {}) }; });
   if (origins.length) out.origins = origins;
+  // 次の作業 21 周目: 首都の改宗の連鎖の最初の段（記録で書き分けた文）の照合
+  const cc = auditCapitalConvertChain(h, index);
+  if (cc) out.chainOrigin = { step: cc.step, grade: cc.grade, verified: cc.verified, label: capitalConvertChainGradeLabel(cc), reason: cc.verified ? null : cc.problems.join(' / ') };
   const facts = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
   const byId = new Map(facts.filter((f) => f.id).map((f) => [f.id!, f]));
   const refs = new Set(facts.flatMap((f) => [...refsOf(f)]));
@@ -1893,4 +1902,80 @@ const asOfOfYear = (y: number) => Math.floor(y / HISTORY_STEP) * HISTORY_STEP;
 export function originEvidence(h: History, c: OriginClaim): { nature: ClaimNature; verified: boolean; reason: string | null } {
   const a = auditOriginClaim(h, c);
   return a.ok ? { nature: 'computed', verified: true, reason: null } : { nature: 'inference', verified: false, reason: c.grade === 'legacy' ? '起点の記録がない歴史（従来の扱い）' : a.problems.join(' / ') };
+}
+
+// ------------------------------------------------------------------ 首都の改宗の連鎖の最初の段の照合（次の作業 21 周目）
+/**
+ * 首都の改宗（convert・capitalConverts）の連鎖の最初の段（capitalConvertChain.ts capitalConvertLead で書き分けた文）を、起点の記録から作り直して照合する。
+ * 段の値・性質は信じず、次をすべて確かめたものだけを「起点の記録どおり」（verified）にする:
+ *  - 歴史に起点の記録がある（ない写しは legacy: 照合できない。推測として扱い、記録どおりと混同させない）
+ *  - 出来事が指す記録（originClaims.eventFaithRecord と同じ規則で決め直す）が見つかる
+ *  - その記録の起点の主張（eventOriginClaims）が auditOriginClaim を通る（記録と歴史の状態の照合: 成立・改革派は宗教の成立の州・年・親）
+ *  - 段の文が、その記録の経路の種類・年・起点の州・宗教・教義から作り直した文と完全に一致する（言い換え・別の州・別の経路・記録にない伝播元は落ちる）
+ *  - 型つきの主張（claims）があれば、同じ段の文が連鎖の文と同じで、性質は解釈のまま（計算値の型を名乗る段は落ちる）
+ * 照合の対象は記録との対応までで、伝播の確率・理由は照合しない。既存の段の検査（verifyEventRecord の段の型・定型文の照合）は変えていない。
+ * 記録がある歴史で従来の推測の文（「交易路・隣の州から首都に広まる」）のままの段は mismatch（20 周目の食い違いの注記 chainConflict はこの場合に残る）。
+ */
+export interface CapitalConvertChainAudit {
+  /** recorded = 記録どおりと照合した / mismatch = 記録がある歴史で文が記録と合わない / norecord = 記録はある歴史だが出来事が指す記録が見つからない / legacy = 記録がない写し */
+  grade: 'recorded' | 'mismatch' | 'norecord' | 'legacy';
+  verified: boolean;
+  /** 照合した段（連鎖の最初の段） */
+  step: string;
+  /** 記録から作り直した文（記録がない写しは null） */
+  expected: string | null;
+  /** 記録の番号（なければ −1） */
+  record: number;
+  problems: string[];
+}
+export const CAPITAL_CONVERT_CHAIN_SCOPE_NOTE =
+  '首都の改宗の連鎖の最初の段の照合: 出来事が指す起点の記録を決め直し、記録が歴史の状態と合い、段の文が記録の経路・年・起点の州・宗教から作り直した文と一致するものだけを「起点の記録どおり」とする。記録がない写しは照合できない（推測として扱う）。照合するのは記録との対応までで、伝播の確率・理由は照合しない。';
+/** 記録 k（−1 = 見つからない）と宗教から、首都の改宗の連鎖の最初の段を作り直す（生成と同じ capitalConvertLead） */
+export function capitalConvertExpectedLead(h: History, k: number, rel: number): string {
+  const r = h.religions[rel];
+  const rec = k >= 0 ? h.faithOrigins?.[k] ?? null : null;
+  return capitalConvertLead(
+    r?.name ?? `宗教 #${rel}`, r ? RELIGION_KIND[r.kind] : '?', rec, rec ? k : -1,
+    (p) => (p >= 0 && p < h.map.provinces.length ? regionLabelOf(h, p) : `州 #${p}`), (id) => h.polities[id]?.name ?? `国 #${id}`, rec?.polity,
+  );
+}
+export function auditCapitalConvertChain(h: History, index: number): CapitalConvertChainAudit | null {
+  const e = h.events[index];
+  if (!e || e.kind !== 'convert' || e.about?.variant !== 'capitalConverts') return null;
+  const step = e.chain[0] ?? '';
+  const rel = e.about?.religion ?? -1;
+  const problems: string[] = [];
+  const typedStep = e.claims?.[0];
+  if (typedStep && typedStep.text !== step) problems.push('型つきの主張の最初の段の文が連鎖の文と違う');
+  if (typedStep && typedStep.nature === 'computed') problems.push('最初の段が計算値の型を名乗る（この段は解釈の段で、記録どおりかは照合で決める）');
+  if (!h.faithOrigins) {
+    problems.push(step.includes(CAPITAL_CONVERTS_LEGACY_GUESS)
+      ? '起点の記録がない写し: 従来の推測の文（起点を見ずに書いた文）で、伝わった元は記録で確かめられない'
+      : '起点の記録がない写し: 文は起点の記録を参照するが、この写しには記録がないので照合できない');
+    return { grade: 'legacy', verified: false, step, expected: null, record: -1, problems };
+  }
+  const k = eventFaithRecord(h, index);
+  const expected = capitalConvertExpectedLead(h, k, rel);
+  if (k < 0) {
+    problems.push('出来事が指す起点の記録が見つからない');
+    if (step !== expected) problems.push('文が「起点の記録が見つからない」の文と違う（記録にない伝播元を書いている）');
+    return { grade: 'norecord', verified: false, step, expected, record: -1, problems };
+  }
+  const oc = eventOriginClaims(h, index).find((c) => c.record === k);
+  const oa = oc ? auditOriginClaim(h, oc) : { ok: false, problems: ['出来事の起点の主張を作れない'] };
+  if (!oa.ok) problems.push(...oa.problems.map((x) => `起点の記録の照合: ${x}`));
+  if (step !== expected) {
+    problems.push(step.includes(CAPITAL_CONVERTS_LEGACY_GUESS)
+      ? `従来の推測の文（起点を見ずに書いた文）で、記録から作り直した文（${expected}）と違う`
+      : `文が記録から作り直した文（${expected}）と違う（起点の州・経路・年・宗教の言い換えや記録にない伝播元は照合できない）`);
+  }
+  const ok = !problems.length;
+  return { grade: ok ? 'recorded' : 'mismatch', verified: ok, step, expected, record: k, problems };
+}
+/** 格付けの表示名（画面・AI 文脈で共通） */
+export function capitalConvertChainGradeLabel(a: CapitalConvertChainAudit): string {
+  if (a.verified) return `起点の記録どおり・fo:${a.record}`;
+  if (a.grade === 'legacy') return '起点の記録がない写し・照合できない（推測として扱う）';
+  if (a.grade === 'norecord') return '起点の記録が見つからない（伝わった元を主張しない）';
+  return '起点の記録と照合できない';
 }
