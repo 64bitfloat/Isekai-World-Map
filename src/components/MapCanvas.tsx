@@ -26,6 +26,7 @@ import { buildRiverGeometry, drawRivers } from '../renderer/riverRenderer';
 import { Genesis, Koppen } from '../types/world';
 import { DISPLAY_RANK, rankAlpha, secondaryMarks } from '../renderer/displayRank';
 import { DEPOSIT_THRESHOLD } from '../engine/resources';
+import { MANA } from '../engine/mana';
 import { getGrid } from '../engine/sphere';
 import type { World } from '../types/world';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
@@ -41,6 +42,8 @@ import { provinceName } from '../engine/capitals';
 import { ControlBar } from './Timeline';
 import { NationPopup } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
+import { MANA_FLOW, airLossAt, airVelocityAt, airVelocityCell, ambientLevel, manaFlowField, spawnCell } from '../renderer/manaFlow';
+import { pathPolylines, voyageLines, type VoyageLine } from '../renderer/voyageRoutes';
 
 /**
  * 地図の文字の書体。和文（国名は片仮名＋漢字）は明朝（Shippori Mincho B1）。英字・数字だけ、
@@ -162,6 +165,10 @@ export function MapCanvas() {
   const clearParticlesRef = useRef<() => void>(() => {});
   const animateCurrents = useWorldStore((s) => s.animateCurrents);
   const setAnimateCurrents = useWorldStore((s) => s.setAnimateCurrents);
+  const animateMana = useWorldStore((s) => s.animateMana);
+  const setAnimateMana = useWorldStore((s) => s.setAnimateMana);
+  // 帆走経路の凡例（国家表示で国を選んだときだけ。地図の線と同じ一覧: renderer/voyageRoutes.ts）
+  const voyage = layer === 'political' && politicalMode === 'nation' && polity !== null && history && history.world === world ? voyageLines(history, year, polity) : null;
 
   const [rendering, setRendering] = useState(false);
   const [detailBusy, setDetailBusy] = useState(false);
@@ -520,6 +527,65 @@ export function MapCanvas() {
           }
         }
       }
+
+      // 大気中マナの流れ（次の作業 14 周目。静止画でも読めるように、粒子とは別に常に描く。読み方は renderer/manaFlow.ts）:
+      // 矢印の向き = 卓越風（computeMana の大気の輸送の向き）、長さ = 輸送の速さ、段（太さ・矢じりの大きさ・明るさ）= 大気中マナ濃度 ambient の分位。
+      // 地表放出 emission の上位のセルには湧く所の印（上向きの三角）
+      const mf = manaFlowField(wld);
+      const mana = wld.mana;
+      const step = cam.zoom >= 3 ? 3 : cam.zoom >= 1.6 ? 5 : 7;
+      const zk = Math.min(2, Math.sqrt(cam.zoom));
+      ctx.lineCap = 'round';
+      for (let gy = Math.floor(step / 2); gy < grid.H; gy += step) {
+        for (let gx = Math.floor(step / 2); gx < grid.W; gx += step) {
+          const i = gy * grid.W + gx;
+          const lv = ambientLevel(mf, mana.ambient[i]);
+          const src = mana.emission[i] >= mf.sourceCut && mf.sourceCut > 0;
+          if (!lv && !src) continue;
+          const [vx, vy] = airVelocityCell(wld, i);
+          const m = Math.hypot(vx, vy);
+          const k = (5 + 3 * lv) * Math.min(1.6, m / MANA.windTransport) * zk;
+          const dx = m > 0 ? (vx / m) * k : 0;
+          const dy = m > 0 ? (vy / m) * k : 0;
+          const a = Math.atan2(dy, dx);
+          const hd = (2 + 1.2 * lv) * zk;
+          for (const x0 of tiles) {
+            const sx = x0 + ((gx + 0.5) / grid.W) * tw;
+            const sy = top + ((gy + 0.5) / grid.H) * th;
+            if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) continue;
+            if (lv && m > 0.5) {
+              ctx.lineWidth = 0.6 + 0.55 * lv;
+              ctx.strokeStyle = `rgba(${lv === 3 ? '250,240,255' : lv === 2 ? '220,200,250' : '185,165,225'},${0.45 + 0.17 * lv})`;
+              ctx.fillStyle = ctx.strokeStyle;
+              const ex = sx + dx / 2, ey = sy + dy / 2;
+              ctx.beginPath();
+              ctx.moveTo(sx - dx / 2, sy - dy / 2);
+              ctx.lineTo(ex, ey);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.moveTo(ex - hd * Math.cos(a - 0.6), ey - hd * Math.sin(a - 0.6));
+              ctx.lineTo(ex, ey);
+              ctx.lineTo(ex - hd * Math.cos(a + 0.6), ey - hd * Math.sin(a + 0.6));
+              // 段 3 は塗りの矢じり、段 1・2 は開いた矢じり（色だけに頼らない）
+              if (lv === 3) { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+            }
+            if (src) {
+              const r = 3.2 * zk;
+              ctx.beginPath();
+              ctx.moveTo(sx, sy - r);
+              ctx.lineTo(sx + r * 0.9, sy + r * 0.6);
+              ctx.lineTo(sx - r * 0.9, sy + r * 0.6);
+              ctx.closePath();
+              ctx.lineWidth = 1;
+              ctx.strokeStyle = 'rgba(40,10,60,0.9)';
+              ctx.fillStyle = 'rgba(255,170,230,0.9)';
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+        }
+      }
+      ctx.lineCap = 'butt';
     }
 
     // 表層海流（次の作業 12 周目: 水文タブから海流タブへ移した）。気候の計算値（currentU/V・sstAnomaly）をそのまま描く。
@@ -701,6 +767,62 @@ export function MapCanvas() {
           }
         }
       }
+    }
+
+    // 帆走経路（次の作業 14 周目。表示専用）: 国家表示で国を選んだとき、その国が関わる記録した航路の往路・復路を、
+    // 記録した組（fromSea / toSea）から復元した最短の帆走経路で描く（renderer/voyageRoutes.ts）。
+    // 往路 = 濃い青緑の実線＋塗りの矢じり、復路 = 赤茶の破線＋開いた矢じり（色だけでなく線種・矢じりで分ける）
+    if (lyr === 'political' && hist && modeRef.current === 'nation' && polityRef.current !== null) {
+      const { lines } = voyageLines(hist, yearRef.current, polityRef.current);
+      const k = tw / RENDER_W;
+      const cellPx = tw / grid.W, cellPy = th / grid.H;
+      const offs = [tiles[0] - tw, ...tiles, tiles[tiles.length - 1] + tw];
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      const drawLeg = (cells: readonly number[], leg: 'out' | 'back') => {
+        // 往路と復路が同じ海を通るときも両方見えるよう、進む向きの右へ少しずらす（表示の係数、仮置き）
+        const shift = 1.6 * Math.max(1, Math.sqrt(k));
+        for (const pl of pathPolylines(cells)) {
+          const pts = pl.map(([x, y]) => [x * cellPx, y * cellPy] as [number, number]);
+          for (const x0 of offs) {
+            const xs = pts.map((p) => x0 + p[0]);
+            if (Math.max(...xs) < -10 || Math.min(...xs) > w + 10) continue;
+            const path = pts.map((p, n) => {
+              const q = pts[Math.min(pts.length - 1, n + 1)], pp = pts[Math.max(0, n - 1)];
+              const tx = q[0] - pp[0], ty = q[1] - pp[1], tl = Math.hypot(tx, ty) || 1;
+              return [x0 + p[0] - (ty / tl) * shift, top + p[1] + (tx / tl) * shift] as [number, number];
+            });
+            ctx.beginPath();
+            path.forEach(([x, y], n) => (n ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+            ctx.setLineDash([]);
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(250,242,220,0.7)';
+            ctx.stroke();
+            ctx.setLineDash(leg === 'out' ? [] : [5, 3.5]);
+            ctx.lineWidth = leg === 'out' ? 2 : 1.7;
+            ctx.strokeStyle = leg === 'out' ? 'rgba(0,92,110,0.95)' : 'rgba(150,52,24,0.95)';
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // 矢じり: 経路の 1/3・2/3・終点（進む向き）
+            ctx.fillStyle = ctx.strokeStyle;
+            for (const t of [1 / 3, 2 / 3, 1]) {
+              const n = Math.max(1, Math.min(path.length - 1, Math.round(t * (path.length - 1))));
+              const [ex, ey] = path[n], [bx, by] = path[n - 1];
+              const a = Math.atan2(ey - by, ex - bx), al = 6;
+              ctx.beginPath();
+              ctx.moveTo(ex - al * Math.cos(a - 0.5), ey - al * Math.sin(a - 0.5));
+              ctx.lineTo(ex, ey);
+              ctx.lineTo(ex - al * Math.cos(a + 0.5), ey - al * Math.sin(a + 0.5));
+              if (leg === 'out') { ctx.closePath(); ctx.fill(); } else ctx.stroke();
+            }
+          }
+        }
+      };
+      for (const L of lines) {
+        if (L.out) drawLeg(L.out.cells, 'out');
+        if (L.back) drawLeg(L.back.cells, 'back');
+      }
+      ctx.lineCap = 'butt';
     }
 
     // 国名と首都
@@ -1063,6 +1185,100 @@ export function MapCanvas() {
     };
   }, [world, layer, animateCurrents]);
 
+  // マナの流動の粒子（次の作業 14 周目）: 地表放出 emission × 面積に比例した確率で湧き、卓越風で運ばれる大気中マナの輸送の速さ
+  // （computeMana と同じ換算: renderer/manaFlow.ts airVelocityAt）で流れ、重みが大気中マナの除去率 λ（散逸＋洗い落とし＋生物の吸収。
+  // airLossAt）で exp(−λ × 経過時間) に薄れて消える。表示のみ（Math.random は出現位置だけ）。海流の粒子と同じ層を使い、
+  // タブは排他（このタブ以外では何もしない。後始末で層を消す）。止めるときは凡例のボタン（既定は「視差効果を減らす」設定に従う）
+  useEffect(() => {
+    const cv = overlayRef.current;
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    const clear = () => {
+      const { w, h, dpr } = sizeRef.current;
+      if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+        cv.width = Math.max(1, Math.round(w * dpr));
+        cv.height = Math.max(1, Math.round(h * dpr));
+        cv.style.width = `${w}px`;
+        cv.style.height = `${h}px`;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, cv.width, cv.height);
+    };
+    const wld = world;
+    if (!wld || layer !== 'arcane' || !animateMana) return;
+    clearParticlesRef.current = clear;
+    clear();
+    const grid = getGrid();
+    const mf = manaFlowField(wld);
+    if (!(mf.total > 0)) return () => clear();
+    const COUNT = MANA_FLOW.count;
+    const px = new Float32Array(COUNT), py = new Float32Array(COUNT), age = new Float32Array(COUNT), wt = new Float32Array(COUNT);
+    const spawn = (k: number, scatter: boolean) => {
+      const c = spawnCell(mf, Math.random());
+      if (c < 0) { age[k] = Infinity; return; }
+      const gx = c % grid.W, gy = (c - gx) / grid.W;
+      px[k] = gx + Math.random();
+      py[k] = gy + Math.random();
+      wt[k] = 1;
+      // 起動直後に全粒子が同時に湧いて同時に消えないよう、最初だけ年齢をばらす（重みは 1 から）
+      age[k] = scatter ? Math.floor(Math.random() * MANA_FLOW.maxAge * 0.5) : 0;
+    };
+    for (let k = 0; k < COUNT; k++) spawn(k, true);
+    /** 重みの段（4 段に束ねて描く: 段ごとに 1 本のパス。描画の負荷の上限） */
+    const BANDS = 4;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - last < MANA_FLOW.frameMs) return;
+      last = now;
+      const vw = viewRef.current;
+      if (!vw) return;
+      const { tiles, top, tw, th, w, h, dpr, zoom } = vw;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = 'rgba(0,0,0,0.1)';
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalCompositeOperation = 'source-over';
+      const paths = Array.from({ length: BANDS }, () => new Path2D());
+      const dt = MANA_FLOW.dt;
+      for (let k = 0; k < COUNT; k++) {
+        if (age[k] > MANA_FLOW.maxAge || wt[k] < MANA_FLOW.minWeight || py[k] < 1 || py[k] > grid.H - 1) { spawn(k, false); continue; }
+        const [vx, vy] = airVelocityAt(wld, px[k], py[k]);
+        const nx = px[k] + vx * dt, ny = py[k] + vy * dt;
+        const lam = airLossAt(wld, px[k], py[k]);
+        const band = Math.min(BANDS - 1, Math.floor(wt[k] * BANDS));
+        wt[k] *= Math.exp(-lam * dt);
+        age[k]++;
+        if (Math.hypot(vx, vy) * dt < 0.002) continue; // 凪: 動かないので描かない（薄れはする）
+        for (const x0 of tiles) {
+          const sx = x0 + (px[k] / grid.W) * tw, sy = top + (py[k] / grid.H) * th;
+          const ex = x0 + (nx / grid.W) * tw, ey = top + (ny / grid.H) * th;
+          if (Math.max(sx, ex) < 0 || Math.min(sx, ex) > w || Math.max(sy, ey) < 0 || Math.min(sy, ey) > h) continue;
+          if (Math.abs(ex - sx) > tw / 2) continue;
+          paths[band].moveTo(sx, sy);
+          paths[band].lineTo(ex, ey);
+        }
+        px[k] = (nx + grid.W) % grid.W;
+        py[k] = ny;
+      }
+      // 重みの段: 明るさと太さの両方で濃淡を示す（色だけに頼らない）
+      const zw = Math.min(1.8, Math.sqrt(zoom));
+      for (let b = 0; b < BANDS; b++) {
+        const f = (b + 1) / BANDS;
+        ctx.lineWidth = (0.5 + 1.1 * f) * zw;
+        ctx.strokeStyle = `rgba(${Math.round(200 + 55 * f)},${Math.round(160 + 90 * f)},255,${(0.25 + 0.6 * f).toFixed(2)})`;
+        ctx.stroke(paths[b]);
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      clear();
+    };
+  }, [world, layer, animateMana]);
+
   // 地図の文字の書体（ウェブフォント）が読み込めたら描き直す。Canvas は CSS と違って書体の到着で自動では描き直さないので、
   // 先に読み込みを頼み、読み込みが終わるたび（和文は字の範囲ごとに分けて届く）に描き直す
   useEffect(() => {
@@ -1255,7 +1471,7 @@ export function MapCanvas() {
         </div>
       )}
       {layerRef.current === 'arcane' && (
-        <div className="pointer-events-none absolute right-3 top-3 space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow">
+        <div className="pointer-events-none absolute right-3 top-3 max-w-[17rem] space-y-1 rounded-xl bg-slate-950/90 p-2 text-[10px] text-slate-200 shadow" data-testid="mana-legend">
           <div className="font-semibold text-slate-300">マナ</div>
           <div className="flex items-center gap-1.5">
             <span className="inline-block h-2 w-10 rounded-sm" style={{ background: 'linear-gradient(90deg,#120c22,#462282,#963cc8,#dc6ee6,#96e6ff,#f5faff)' }} />
@@ -1265,6 +1481,57 @@ export function MapCanvas() {
           <div className="flex items-center gap-1.5"><span className="inline-block h-2 w-5 rounded-sm" style={{ background: 'repeating-linear-gradient(45deg,#eb3c32 0 2px,transparent 2px 5px)' }} />魔物の脅威</div>
           <div className="flex items-center gap-1.5"><span className="text-[#ebc8ff]">◆</span>魔石の鉱床</div>
           <div className="flex items-center gap-1.5"><span className="text-[#ffe68c]">◎</span>ホットスポット</div>
+          <div className="mt-1 border-t border-slate-700 pt-1 font-semibold text-slate-300">風で運ばれる大気中マナ</div>
+          <div className="flex items-center gap-1.5">
+            <svg width="22" height="10" aria-hidden="true"><path d="M11 1 L18 8 L4 8 Z" fill="#ffaae6" stroke="#280a3c" strokeWidth="1" /></svg>
+            地表放出（地殻から大気へ）の上位 1.5% のセル
+          </div>
+          <div className="flex items-center gap-1.5">
+            <svg width="22" height="10" aria-hidden="true">
+              <line x1="1" y1="5" x2="15" y2="5" stroke="#b9a5e1" strokeWidth="1.15" /><path d="M12 2 L16 5 L12 8" fill="none" stroke="#b9a5e1" strokeWidth="1.15" />
+            </svg>
+            →
+            <svg width="22" height="10" aria-hidden="true">
+              <line x1="1" y1="5" x2="17" y2="5" stroke="#faf0ff" strokeWidth="2.25" /><path d="M14 1 L21 5 L14 9 Z" fill="#faf0ff" />
+            </svg>
+            大気中マナ濃度の段（上位 40% / 15% / 4%。太さ・矢じり・明るさ）
+          </div>
+          <div>矢印の向き = 卓越風（大気中マナを運ぶ向きとして計算している風）、長さ = 輸送の速さ</div>
+          <div className="text-slate-400">
+            粒子: 地表放出 × 面積に比例して湧き、卓越風の輸送の速さで流れ、大気中の散逸・降水による洗い落とし・生物の吸収の率（沈着と吸収の計算値 ÷ 大気中マナ濃度 ＋ 散逸率）で薄れて消える。明るく太いほど重みが残っている。地殻内の拡散と、沈着後の川・土壌・結晶化は粒子にしていない
+          </div>
+          <button
+            type="button"
+            className="pointer-events-auto mt-0.5 rounded-full border border-slate-600 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-800"
+            aria-pressed={animateMana}
+            onClick={() => setAnimateMana(!animateMana)}
+          >
+            {animateMana ? 'マナの流れの動きを止める' : 'マナの流れを動かす'}
+          </button>
+        </div>
+      )}
+      {voyage && (voyage.lines.length > 0 || voyage.legacy > 0) && (
+        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[18rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="voyage-legend">
+          <div className="font-semibold">外洋の帆走経路（記録した航路）</div>
+          <div className="flex items-center gap-1.5">
+            <svg width="24" height="8" aria-hidden="true"><line x1="1" y1="4" x2="17" y2="4" stroke="#005c6e" strokeWidth="2" /><path d="M16 1 L22 4 L16 7 Z" fill="#005c6e" /></svg>
+            往路（実線・塗りの矢じり）
+          </div>
+          <div className="flex items-center gap-1.5">
+            <svg width="24" height="8" aria-hidden="true"><line x1="1" y1="4" x2="17" y2="4" stroke="#963418" strokeWidth="1.7" strokeDasharray="5 3.5" /><path d="M16 1 L22 4 L16 7" fill="none" stroke="#963418" strokeWidth="1.7" /></svg>
+            復路（破線・開いた矢じり）
+          </div>
+          {voyage.lines.map((L: VoyageLine) => (
+            <div key={`${L.fromSea}>${L.toSea}`}>
+              {L.year}年 {L.stage === 'discover' ? '発見' : '植民'}: {cityNameOf(L.from, provinceName(history!, L.from).name)} → {cityNameOf(L.to, provinceName(history!, L.to).name)}
+              {' '}往路 {L.out ? `${L.out.days.toFixed(1)} 日・${Math.round(L.out.km / 100) * 100} km` : '経路を復元できず'} / 復路 {L.back ? `${L.back.days.toFixed(1)} 日・${Math.round(L.back.km / 100) * 100} km` : '経路を復元できず'}
+            </div>
+          ))}
+          <div className="text-[#6a5238]">
+            線は、記録した往復の組（港の海岸の同じ地点と到着の海岸の同じ地点）の最短日数の帆走経路を、海流と卓越風の計算値から開くたびに作り直したもの（経路を足し合わせた日数・距離は記録値と同じ）。往路と復路が同じ海を通るときは見分けられるよう少しずらして描く。交易路の外洋の点線は港と到着の州を結ぶ直線のまま
+          </div>
+          {voyage.omitted > 0 && <div className="text-[#6a5238]">ほかに {voyage.omitted} 組（線は省略）</div>}
+          {voyage.legacy > 0 && <div className="text-[#6a5238]">組が記録されていない古い版の記録 {voyage.legacy} 件は線を描かない</div>}
         </div>
       )}
       {world && <ControlBar />}

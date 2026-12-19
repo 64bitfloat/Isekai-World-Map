@@ -289,6 +289,100 @@ export function roundTripAt(pf: PortFields, cellsIn: readonly number[], range: n
   return { trip, outReach };
 }
 
+// ---- 帆走経路の復元（次の作業 14 周目。表示専用: 歴史の判定・保存・書き出しには使わない）
+// 記録した組（OceanRoute.fromSea / toSea）の往路 fromSea → toSea と復路 toSea → fromSea の経路を、開くたびに決定的に作り直す。
+// 探索は oceanField と同じ手順（同じ区間の表・同じ MinHeap・同じ緩和の順・同じ Float32Array への丸め・同じ上限 NAV.rangeDays）を
+// そのまま写し、緩和したときの直前のセル（前任）だけを足して残す。日数・距離の場は oceanField と同じ値になり（テストで照合）、
+// 前任を辿った経路の区間の日数・距離を出発側から同じ丸めで足すと、場の値（＝記録した outDays/outKm、backDays/backKm）と一致する。
+// oceanField 本体・portFields・roundTripAt（歴史の判定の経路）は変えない。
+
+/** 前任つきの航路の場（表示専用）。pred[j] = j を最短に更新したときの直前のセル（出発のセル・届かないセルは -1） */
+export interface OceanFieldWithPred extends OceanField {
+  pred: Int32Array;
+}
+
+/** 区間 a → b を帆走する日数と距離（区間の表の値。sailStep を Float32 に丸めたもの）。隣でないか通れなければ null */
+export function sailTableStep(world: World, a: number, b: number): { days: number; km: number } | null {
+  const T = sailTable(world);
+  for (let r = 0; r < 8; r++) if (T.nb[a * 8 + r] === b) return { days: T.days[a * 8 + r], km: T.km[a * 8 + r] };
+  return null;
+}
+
+/** oceanField と同じ探索に前任を足したもの（表示専用。単一の出発 source） */
+export function oceanFieldWithPred(world: World, source: number, reverse: boolean, maxDays: number): OceanFieldWithPred {
+  const g = getGrid();
+  const N = g.N;
+  const T = sailTable(world);
+  const days = new Float32Array(N).fill(Infinity);
+  const km = new Float32Array(N).fill(Infinity);
+  const pred = new Int32Array(N).fill(-1);
+  const heap = new MinHeap();
+  if (T.ok[source]) {
+    days[source] = 0;
+    km[source] = 0;
+    heap.push(0, source);
+  }
+  const done = new Uint8Array(N);
+  while (heap.size > 0) {
+    const c = heap.pop();
+    if (done[c]) continue;
+    done[c] = 1;
+    if (days[c] > maxDays) continue;
+    for (let m = 0; m < 8; m++) {
+      const j = T.nb[c * 8 + m];
+      if (j < 0 || done[j]) continue;
+      let d: number, k: number;
+      if (!reverse) { d = T.days[c * 8 + m]; k = T.km[c * 8 + m]; }
+      else {
+        d = Infinity; k = Infinity;
+        for (let r = 0; r < 8; r++) if (T.nb[j * 8 + r] === c) { d = T.days[j * 8 + r]; k = T.km[j * 8 + r]; break; }
+      }
+      const nd = days[c] + d;
+      if (nd <= maxDays && nd < days[j]) {
+        days[j] = nd;
+        km[j] = km[c] + k;
+        pred[j] = c;
+        heap.push(nd, j);
+      }
+    }
+  }
+  return { days, km, pred };
+}
+
+/** 復元した帆走経路: 進む順のセル列（cells[0] が出発、末尾が到着）と、出発側から Float32 の丸めで足した日数・距離の合計 */
+export interface SailPath {
+  cells: number[];
+  days: number;
+  km: number;
+}
+
+/**
+ * 記録した組の帆走経路を前任から復元する（表示専用）。往路 = from → to（from からの往路の場）、
+ * 復路 = to → from（from へ戻る復路の場を to から前任を辿る）。maxDays は歴史の判定と同じ NAV.rangeDays を既定にする。
+ * 着けない組（記録と食い違う入力）は null
+ */
+export function sailPath(world: World, from: number, to: number, leg: 'out' | 'back', maxDays: number = NAV.rangeDays): SailPath | null {
+  const f = oceanFieldWithPred(world, from, leg === 'back', maxDays);
+  if (!Number.isFinite(f.days[to])) return null;
+  // 前任の鎖は from（場の出発）から to へ向かって伸びる。from 側から並べる
+  const chain: number[] = [to];
+  for (let c = to; c !== from; ) {
+    c = f.pred[c];
+    if (c < 0 || chain.length > getGrid().N) return null;
+    chain.push(c);
+  }
+  chain.reverse(); // chain[0] = from … chain[末尾] = to
+  // 場と同じ順・同じ丸め（Float32Array に書くのと同じ Math.fround）で足す。往路は chain[i] → chain[i+1]、復路は chain[i+1] → chain[i] を帆走する区間
+  let days = 0, km = 0;
+  for (let i = 0; i + 1 < chain.length; i++) {
+    const st = leg === 'out' ? sailTableStep(world, chain[i], chain[i + 1]) : sailTableStep(world, chain[i + 1], chain[i]);
+    if (!st) return null;
+    days = Math.fround(days + st.days);
+    km = Math.fround(km + st.km);
+  }
+  return { cells: leg === 'out' ? chain : chain.slice().reverse(), days, km };
+}
+
 /** 陸路と近海の海路（州の隣接 links）でつながる州のまとまり（連結成分）の番号。番号は州の番号の小さい順に振る */
 export function linkComponents(P: readonly Pick<Province, 'links'>[]): Int32Array {
   const comp = new Int32Array(P.length).fill(-1);

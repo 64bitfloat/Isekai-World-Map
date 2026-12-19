@@ -51,6 +51,9 @@ interface WorldState {
   /** 海流タブの流れの粒子のアニメーション（表示のみ。既定は OS の「視差効果を減らす」設定がなければ動かす） */
   animateCurrents: boolean;
   setAnimateCurrents: (v: boolean) => void;
+  /** マナタブの流動の粒子のアニメーション（表示のみ。次の作業 14 周目。既定は海流と同じく「視差効果を減らす」設定がなければ動かす） */
+  animateMana: boolean;
+  setAnimateMana: (v: boolean) => void;
   /** 政治レイヤーの塗り分け: 国家 / 民族 / 宗教 */
   politicalMode: PoliticalMode;
   setPoliticalMode: (m: PoliticalMode) => void;
@@ -238,6 +241,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   showTrade: true,
   showGoods: false,
   animateCurrents: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
+  animateMana: typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
   records: {},
   saveRecord: (r) => set({ records: saveRecord(r) }),
   deleteRecord: (cell) => {
@@ -272,6 +276,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setShowTrade: (showTrade) => set({ showTrade }),
   setShowGoods: (showGoods) => set({ showGoods }),
   setAnimateCurrents: (animateCurrents) => set({ animateCurrents }),
+  setAnimateMana: (animateMana) => set({ animateMana }),
   politicalMode: 'nation',
   setPoliticalMode: (politicalMode) => set({ politicalMode }),
 
