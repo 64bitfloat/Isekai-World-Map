@@ -9,17 +9,21 @@
 //     2. 分化（国家形成）: 建国の州で元の民族から新しい民族が分かれ、隣の同じ民族の州も移る → 出来事 kind = 'culture'（about.culture / fromCulture・州）
 //     3. 語族の祖（国家形成・農耕の起源）: 民族のない州に新しい語族が生まれる → Culture.parent = −1・founded・origin（由来の記録がない「祖」。矢印は引かない）
 //     4. 農耕の伝播: 隣の州（州の隣接と、それより前の年に記録した外洋の航路）から農耕と民族が移る → agricultureYear（その州の農耕の始まり = この記録の年）
-//        ※ どの隣の州から伝わったかは記録していない。条件を満たす隣の州（農耕がそれまでに始まっていて、前後の記録で同じ民族）のうち、
+//        次の作業 19 周目から、歴史の計算が伝播の元の州を History.farmingOrigins に記録しているので、その州から引く（候補選びをしない。
+//        記録した民族 = この記録の民族のときだけ。そのターンの中で後から分化・同化に上書きされた変化は、ほかの分類に回す）。
+//        記録がない歴史（古い歴史・記録を欠いた写し）では従来どおり: 条件を満たす隣の州（農耕がそれまでに始まっていて、前後の記録で同じ民族）のうち、
 //          農耕の始まりが最も早い州（同じなら番号の小さい州）から引き、候補の数を残す
 //     5. 同化: 支配国の言葉（首都の州の民族）が、陸で接する同じ言葉の州から広まる → 前後の記録の持ち主・首都・隣の州の民族で照合
 //        ※ どの隣の州からかは記録していない。候補のうち同じ国の州 → 人口の多い州 → 番号の小さい州の順で 1 つ選び、候補の数を残す
+//          （19 周目でも記録しない: モデルは「陸で接する州に支配者の言葉を話す州がある」という条件だけで、起点の州を選んでいない。
+//            記録しても起点は決まらず、起点を決めるならモデルの変更になる）
 //   どれにも当たらない変化（記録で由来を辿れない）は矢印を引かず「由来不明」として数だけ返す（推奨案: 矢印を捏造しない・件数は隠さない）。
 //
 // 人類の矢印（外洋の航路の記録 History.oceanRoutes から）:
 //   history.ts の人口は州ごとに収容力へ向かって増減するだけで、州の間で人口を動かす計算はない（陸の移住・難民・遊牧民の移動は計算していない）。
 //   人の移動として記録にあるのは外洋の航路の「発見」（船団の到達）と「植民」（植民者が農耕を持ち込む: history.ts の植民の連鎖のモデルの仮定）だけなので、
 //   その 2 つだけを描く（港の州 → 到着・植民先の州。線は弧で、実際の帆走の経路は国家表示で国を選ぶと帆走経路として描く）。
-import { HISTORY_STEP, type History, type Snapshot } from '../engine/history';
+import { HISTORY_STEP, type FaithOriginRecord, type FarmingOriginRecord, type History, type Snapshot } from '../engine/history';
 import { linkOpenAt, type ProvinceLink } from '../engine/provinces';
 
 /** 表示の係数（仮置き。docs/fix-report.md 16 周目の窓・間引きの項） */
@@ -54,8 +58,10 @@ export interface LangArrow {
   /** 新しい民族 / 変わる前の民族（−1 = 民族の記録がない = 狩猟採集民） */
   culture: number;
   fromCulture: number;
-  /** 由来の州の候補の数（農耕の伝播・同化だけ。記録にない「どの隣か」を選んだことを示す） */
+  /** 由来の州の候補の数（農耕の伝播・同化だけ。記録にない「どの隣か」を選んだことを示す。起点の記録どおりに引いた矢印にはない） */
   candidates?: number;
+  /** 起点の記録（History.farmingOrigins）どおりに引いた（農耕の伝播だけ。19 周目） */
+  recorded?: boolean;
   /** 植民の航路の番号 */
   route?: number;
 }
@@ -108,7 +114,32 @@ function oceanNeighbors(h: History, year: number): Map<number, Set<number>> {
   return m;
 }
 
+/** 起点の記録のうち、年 year のもの（記録は年の順に足していくので二分探索）。記録がない歴史は null */
+export function originsOfYear<T extends { year: number }>(recs: readonly T[] | undefined, year: number): T[] | null {
+  if (!recs) return null;
+  let lo = 0, hi = recs.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (recs[m].year < year) lo = m + 1;
+    else hi = m;
+  }
+  const out: T[] = [];
+  for (let k = lo; k < recs.length && recs[k].year === year; k++) out.push(recs[k]);
+  return out;
+}
+
+/** 州 → その年の最後の起点の記録（同じターンで 2 度以上書き換わった州は、記録の値を決めた最後の 1 件）。記録がない歴史は null */
+export function lastOrigins<T extends { year: number; province: number }>(recs: readonly T[] | undefined, year: number): Map<number, T> | null {
+  const ys = originsOfYear(recs, year);
+  if (!ys) return null;
+  const m = new Map<number, T>();
+  for (const r of ys) m.set(r.province, r);
+  return m;
+}
+
+// キャッシュは記録の object ごと。起点の記録を落とした写し（{ ...h, farmingOrigins: undefined }）は同じ記録の object を共有するので、記録の有無で分ける
 const stepCache = new WeakMap<Snapshot, StepMoves>();
+const stepCacheLegacy = new WeakMap<Snapshot, StepMoves>();
 
 /**
  * 記録 k（k ≥ 1）の言語の変化の分類。前後の記録・出来事・航路・農耕の始まりの年だけを読む（キャッシュは記録の object ごと）。
@@ -116,7 +147,8 @@ const stepCache = new WeakMap<Snapshot, StepMoves>();
  */
 export function stepMoves(h: History, k: number): StepMoves {
   const cur = h.snapshots[k];
-  const hit = stepCache.get(cur);
+  const cache = h.farmingOrigins ? stepCache : stepCacheLegacy;
+  const hit = cache.get(cur);
   if (hit) return hit;
   const year = cur.year;
   const prevYear = k > 0 ? h.snapshots[k - 1].year : -Infinity;
@@ -125,7 +157,7 @@ export function stepMoves(h: History, k: number): StepMoves {
   for (const c of h.cultures) {
     if (c.parent < 0 && c.founded > prevYear && c.founded <= year) out.roots.push({ year: c.founded, province: c.origin, culture: c.id });
   }
-  if (k === 0) { stepCache.set(cur, out); return out; }
+  if (k === 0) { cache.set(cur, out); return out; }
   const prev = h.snapshots[k - 1];
   const P = h.map.provinces;
   const n = P.length;
@@ -143,6 +175,8 @@ export function stepMoves(h: History, k: number): StepMoves {
   const open = (l: ProvinceLink) => (h.engineVersion ?? 0) < 28 || linkOpenAt(l, year);
   let ocean: Map<number, Set<number>> | null = null;
   const agri = h.agricultureYear;
+  // 農耕の起点の記録（19 周目）。記録がない歴史は null（従来の候補選び）
+  const farmRec: Map<number, FarmingOriginRecord> | null = lastOrigins(h.farmingOrigins, year);
   for (let i = 0; i < n; i++) {
     const c0 = cul(prev, i), c1 = cul(cur, i);
     if (c0 === c1 || c1 < 0) continue;
@@ -164,8 +198,12 @@ export function stepMoves(h: History, k: number): StepMoves {
     // 3. 語族の祖: この州で生まれた祖の民族（矢印なし。印は上で数えた）
     const cu = h.cultures[c1];
     if (cu && cu.parent < 0 && cu.origin === i && cu.founded > prevYear && cu.founded <= year) { out.rootChanges++; continue; }
-    // 4. 農耕の伝播: この記録の年に農耕が始まった州（起源を除く）。隣の州のうち、それまでに農耕が始まっていて同じ民族の州
-    if (agri[i] === year && !cradles.has(i)) {
+    // 4. 農耕の伝播: 起点の記録がある歴史は、この年の伝播の記録の元の州から（記録した民族 = この記録の民族のときだけ。起源・植民の記録は矢印にしない）
+    if (farmRec) {
+      const fr = farmRec.get(i);
+      if (fr && fr.kind === 'spread' && fr.from >= 0 && fr.culture === c1) { out.arrows.push({ ...base, kind: 'farming', from: fr.from, recorded: true }); continue; }
+    } else if (agri[i] === year && !cradles.has(i)) {
+      // 記録がない歴史: この記録の年に農耕が始まった州（起源を除く）。隣の州のうち、それまでに農耕が始まっていて同じ民族の州
       ocean ??= oceanNeighbors(h, year);
       // 版 28 以降（近海の海路の時代絞り）: その年に使えた近海の海路だけを伝播の元の候補にする（history.ts と同じ linkOpenAt）
       const nb = [...P[i].links.filter((l) => open(l)).map((l) => l.to), ...(ocean.get(i) ?? [])];
@@ -202,7 +240,7 @@ export function stepMoves(h: History, k: number): StepMoves {
     // 6. 由来不明: 矢印を引かない
     out.unknown.push({ year, province: i, culture: c1, fromCulture: c0 });
   }
-  stepCache.set(cur, out);
+  cache.set(cur, out);
   return out;
 }
 
@@ -224,17 +262,21 @@ export interface MovesAt {
   /** 窓の中の由来不明の変化の数・分化で一緒に移った隣の州の数 */
   unknown: number;
   splitMembers: number;
+  /** 農耕の伝播の起点を記録した歴史か（19 周目。false = 古い歴史・記録を欠いた写しで、従来の候補選び） */
+  farmingRecorded: boolean;
 }
 
-// 歴史は年送りで同じ object に記録を足していく（history.ts historyRun）。表示年の記録ができた時点で、その年までの記録・出来事・航路は
-// もう変わらないので、表示年の記録の object ごとにキャッシュする
+// 歴史は年送りで同じ object に記録を足していく（history.ts historyRun）。表示年の記録ができた時点で、その年までの記録・出来事・航路・起点の記録は
+// もう変わらないので、表示年の記録の object ごとにキャッシュする（起点の記録の有無で分ける）
 const atCache = new WeakMap<Snapshot, MovesAt>();
+const atCacheLegacy = new WeakMap<Snapshot, MovesAt>();
 
 /** 表示年 year の言語・人類の矢印。言語は表示年の記録から MOVE_ARROWS.langWindow 年前まで、人類は peopleWindow 年前まで（新しい順に上限まで） */
 export function movesAt(h: History, year: number): MovesAt {
   const k = snapshotIndex(h, year);
   const y = h.snapshots[k].year;
-  const hit = atCache.get(h.snapshots[k]);
+  const cache = h.farmingOrigins ? atCache : atCacheLegacy;
+  const hit = cache.get(h.snapshots[k]);
   if (hit) return hit;
   const lang: LangArrow[] = [];
   const roots: RootMark[] = [];
@@ -263,8 +305,9 @@ export function movesAt(h: History, year: number): MovesAt {
     peopleTotal: people.length,
     unknown,
     splitMembers,
+    farmingRecorded: !!h.farmingOrigins,
   };
-  atCache.set(h.snapshots[k], res);
+  cache.set(h.snapshots[k], res);
   return res;
 }
 
@@ -284,6 +327,9 @@ export function movesAt(h: History, year: number): MovesAt {
 //   4. 国教化（国家の選択）: 首都の州だけが領内の多数派の信仰に変わる → 出来事 convert（variant stateFaith）で照合。
 //      起点は「領内の多数派」で 1 つの州ではないので、矢印は引かず首都に印だけ
 // 首都の改宗（出来事 convert・variant capitalConverts）は 2 の交易路の伝播で首都が変わったもの → 交易路の矢印にその旨を残す。
+// 次の作業 19 周目から、歴史の計算が書き換えの 1 回ごとに種類と起点（交易路 = 伝播の元の州、国教 = 首都の州、成立・改革派・国教化 = 起点なし）を
+// History.faithOrigins に記録しているので、記録の変化ごとに「その州のその年の最後の書き換え」の記録どおりに分類する（候補選びも「両方の条件」の曖昧さもない）。
+// 記録がない歴史（古い歴史・記録を欠いた写し）では従来どおり、上の 2 → 3 の順で記録の条件から分類する:
 // 2 と 3 の両方の条件を満たす変化は、どちらで変わったかが記録にないので交易路として引き、「両方の条件」を数える（凡例に出す）。
 // どれにも当たらない変化（記録で由来を辿れない）は矢印を引かず「由来不明」として数だけ返す（16 周目と同じ: 捏造しない・隠さない）。
 // 信徒の人数・宣教師の人数・改宗の速さの段階は計算していない（州単位の代表宗教が変わったことだけが記録）。
@@ -311,10 +357,12 @@ export interface FaithArrow {
   /** 新しい宗教 / 変わる前の宗教（−1 = 祖霊・精霊信仰） */
   religion: number;
   fromReligion: number;
-  /** 由来の州の候補の数（交易路だけ。記録にない「どの隣か」を選んだことを示す） */
+  /** 由来の州の候補の数（交易路だけ。記録にない「どの隣か」を選んだことを示す。起点の記録どおりに引いた矢印にはない） */
   candidates?: number;
-  /** 国教の条件も満たしていた（交易路を優先した。どちらで変わったかは記録にない） */
+  /** 国教の条件も満たしていた（交易路を優先した。どちらで変わったかは記録にない。起点の記録どおりに引いた矢印にはない） */
   alsoState?: boolean;
+  /** 起点の記録（History.faithOrigins）どおりに引いた（19 周目） */
+  recorded?: boolean;
   /** 首都の改宗の出来事（convert・capitalConverts）と照合できた */
   capitalConverts?: boolean;
   /** 国教・植民地: 持ち主の国 */
@@ -341,7 +389,9 @@ export interface FaithStep {
 const rel = (s: Snapshot, i: number) => (s.religion && i >= 0 && i < s.religion.length ? s.religion[i] : -1);
 const capOf = (s: Snapshot, o: number) => (o >= 0 && o < s.capital.length ? s.capital[o] : -1);
 
+// 起点の記録の有無でキャッシュを分ける（記録を落とした写しは同じ記録の object を共有する）
 const faithCache = new WeakMap<Snapshot, FaithStep>();
+const faithCacheLegacy = new WeakMap<Snapshot, FaithStep>();
 
 /**
  * 記録 k（k ≥ 1）の宗教の変化の分類。前後の記録・出来事・航路だけを読む（キャッシュは記録の object ごと）。
@@ -349,7 +399,8 @@ const faithCache = new WeakMap<Snapshot, FaithStep>();
  */
 export function faithStep(h: History, k: number): FaithStep {
   const cur = h.snapshots[k];
-  const hit = faithCache.get(cur);
+  const cache = h.faithOrigins ? faithCache : faithCacheLegacy;
+  const hit = cache.get(cur);
   if (hit) return hit;
   const year = cur.year;
   const prevYear = k > 0 ? h.snapshots[k - 1].year : -Infinity;
@@ -358,9 +409,11 @@ export function faithStep(h: History, k: number): FaithStep {
   const markKind = (r: (typeof founded)[number]): FaithMarkKind => ((r.parent ?? -1) >= 0 ? 'reform' : 'founded');
   if (k === 0) {
     for (const r of founded) out.marks.push({ kind: markKind(r), year: r.founded, province: r.origin, religion: r.id, changed: false });
-    faithCache.set(cur, out);
+    cache.set(cur, out);
     return out;
   }
+  // 宗教の起点の記録（19 周目）。記録がない歴史は null（従来の分類）
+  const faithRec: Map<number, FaithOriginRecord> | null = lastOrigins(h.faithOrigins, year);
   const prev = h.snapshots[k - 1];
   const P = h.map.provinces;
   const n = P.length;
@@ -396,6 +449,26 @@ export function faithStep(h: History, k: number): FaithStep {
     // 1. 成立（印は上で数えた）
     if (foundedAt.get(i) === r1) continue;
     if (r1 < 0) { out.unknown.push({ year, province: i, religion: r1, fromReligion: r0 }); continue; }
+    // 起点の記録がある歴史（19 周目）: その州のその年の最後の書き換えの記録どおり。記録の値と合わない変化は由来不明（候補選びに戻さない）
+    if (faithRec) {
+      const rec = faithRec.get(i);
+      const fa = { layer: 'faith' as const, year, to: i, religion: r1, fromReligion: r0, recorded: true };
+      if (rec && rec.religion === r1) {
+        if (rec.kind === 'adopt') { out.marks.push({ kind: 'adopt', year, province: i, religion: r1, changed: true }); continue; }
+        if (rec.kind === 'trade' && rec.from >= 0) {
+          out.arrows.push({ ...fa, kind: 'trade', from: rec.from, ...(capConv.get(i) === r1 ? { capitalConverts: true } : {}) });
+          continue;
+        }
+        if (rec.kind === 'state' && rec.from >= 0 && rec.polity !== undefined) {
+          const po = rec.polity;
+          const col = colonyOf.get(i)?.find((c) => c.polity === po);
+          out.arrows.push({ ...fa, kind: col ? 'colony' : 'state', from: rec.from, polity: po, ...(col ? { route: col.route } : {}) });
+          continue;
+        }
+      }
+      out.unknown.push({ year, province: i, religion: r1, fromReligion: r0 });
+      continue;
+    }
     // 4. 国教化: 首都の州が、この年の国教化の出来事の宗教になった（印だけ）
     if (adopt.get(i) === r1) { out.marks.push({ kind: 'adopt', year, province: i, religion: r1, changed: true }); continue; }
     const fa = { layer: 'faith' as const, year, to: i, religion: r1, fromReligion: r0 };
@@ -438,7 +511,7 @@ export function faithStep(h: History, k: number): FaithStep {
     // 由来不明
     out.unknown.push({ year, province: i, religion: r1, fromReligion: r0 });
   }
-  faithCache.set(cur, out);
+  cache.set(cur, out);
   return out;
 }
 
@@ -450,16 +523,22 @@ export interface FaithAt {
   /** 窓の中の矢印の数（上限で省く前）・由来不明の変化の数 */
   total: number;
   unknown: number;
-  /** 窓の中で交易路と国教の両方の条件を満たした変化（交易路として引いた）の数 */
+  /** 窓の中で交易路と国教の両方の条件を満たした変化（交易路として引いた）の数（起点の記録がある歴史では 0: 記録で解ける） */
   alsoState: number;
+  /** 起点の記録どおりに分類した歴史か（19 周目。false = 古い歴史・記録を欠いた写しで、従来の候補選び） */
+  recorded: boolean;
+  /** 窓の中の矢印の経路の内訳（上限で省く前） */
+  byKind: Record<FaithMoveKind, number>;
 }
 const faithAtCache = new WeakMap<Snapshot, FaithAt>();
+const faithAtCacheLegacy = new WeakMap<Snapshot, FaithAt>();
 
 /** 表示年 year の宗教の矢印。表示年の記録から FAITH_ARROWS.window 年前まで（新しい順に上限まで） */
 export function faithAt(h: History, year: number): FaithAt {
   const k = snapshotIndex(h, year);
   const y = h.snapshots[k].year;
-  const hit = faithAtCache.get(h.snapshots[k]);
+  const cache = h.faithOrigins ? faithAtCache : faithAtCacheLegacy;
+  const hit = cache.get(h.snapshots[k]);
   if (hit) return hit;
   const arrows: FaithArrow[] = [];
   const marks: FaithMark[] = [];
@@ -470,8 +549,13 @@ export function faithAt(h: History, year: number): FaithAt {
     marks.push(...s.marks);
     unknown += s.unknown.length;
   }
-  const res: FaithAt = { year: y, arrows: arrows.slice(0, FAITH_ARROWS.max), marks, total: arrows.length, unknown, alsoState: arrows.filter((a) => a.alsoState).length };
-  faithAtCache.set(h.snapshots[k], res);
+  const byKind: Record<FaithMoveKind, number> = { trade: 0, state: 0, colony: 0 };
+  for (const a of arrows) byKind[a.kind]++;
+  const res: FaithAt = {
+    year: y, arrows: arrows.slice(0, FAITH_ARROWS.max), marks, total: arrows.length, unknown, alsoState: arrows.filter((a) => a.alsoState).length,
+    recorded: !!h.faithOrigins, byKind,
+  };
+  cache.set(h.snapshots[k], res);
   return res;
 }
 
@@ -485,8 +569,10 @@ export interface FaithStats {
   unknown: number;
   alsoState: number;
   capitalConverts: number;
-  /** 交易路の矢印の候補の数の分布（1 / 2 / 3 以上） */
+  /** 交易路の矢印の候補の数の分布（1 / 2 / 3 以上。起点の記録どおりに引いた矢印は数えない） */
   tradeCands: [number, number, number];
+  /** 起点の記録どおりに引いた矢印の数 */
+  recorded: number;
   /** 植民地の矢印のうち、港の州の宗教（前の記録）が新しい宗教と一致したもの（分類には使わない） */
   colonyPortMatch: number;
   window: { max: number; p95: number; maxYear: number };
@@ -494,7 +580,7 @@ export interface FaithStats {
 export function faithStats(h: History): FaithStats {
   const byKind: Record<FaithMoveKind, number> = { trade: 0, state: 0, colony: 0 };
   const marks: Record<FaithMarkKind, number> = { founded: 0, reform: 0, adopt: 0 };
-  let changes = 0, markChanges = 0, unknown = 0, alsoState = 0, capitalConverts = 0, colonyPortMatch = 0;
+  let changes = 0, markChanges = 0, unknown = 0, alsoState = 0, capitalConverts = 0, colonyPortMatch = 0, recorded = 0;
   const tradeCands: [number, number, number] = [0, 0, 0];
   const portOf = new Map<number, number>();
   for (const r of h.oceanRoutes ?? []) portOf.set(r.id, r.from);
@@ -505,7 +591,8 @@ export function faithStats(h: History): FaithStats {
       byKind[a.kind]++;
       if (a.alsoState) alsoState++;
       if (a.capitalConverts) capitalConverts++;
-      if (a.kind === 'trade') tradeCands[Math.min(2, (a.candidates ?? 1) - 1)]++;
+      if (a.recorded) recorded++;
+      else if (a.kind === 'trade') tradeCands[Math.min(2, (a.candidates ?? 1) - 1)]++;
       if (a.kind === 'colony' && k > 0 && rel(h.snapshots[k - 1], portOf.get(a.route!) ?? -1) === a.religion) colonyPortMatch++;
     }
     for (const m of s.marks) { marks[m.kind]++; if (m.changed) markChanges++; }
@@ -519,7 +606,7 @@ export function faithStats(h: History): FaithStats {
   const sorted = w.map((x) => x[0]).sort((a, b) => a - b);
   const top = w.reduce((a, b) => (b[0] > a[0] ? b : a), [0, 0]);
   return {
-    changes, byKind, marks, markChanges, unknown, alsoState, capitalConverts, tradeCands, colonyPortMatch,
+    changes, byKind, marks, markChanges, unknown, alsoState, capitalConverts, tradeCands, recorded, colonyPortMatch,
     window: { max: top[0], p95: sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(0.95 * sorted.length))] : 0, maxYear: top[1] },
   };
 }

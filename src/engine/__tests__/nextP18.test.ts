@@ -72,7 +72,12 @@ describe('宗教の伝播の矢印（6 シード）', () => {
           expect(base[a.from]).toBe(a.religion);
           expect(P[a.to].capacity).toBeGreaterThan(0);
           const cands = P[a.to].links.filter((x) => base[x.to] === a.religion && P[x.to].links.some((y) => y.to === a.to && linkOpenAt(y, year))).length;
-          expect(a.candidates).toBe(cands);
+          // 19 周目: 起点の記録どおりに引いた矢印は候補選びをしない（候補の数・両方の条件はない。記録との一致は nextP19 で確かめる）
+          if (a.recorded) {
+            expect(a.candidates).toBeUndefined();
+            expect(a.alsoState).toBeUndefined();
+            expect(cands).toBeGreaterThanOrEqual(1);
+          } else expect(a.candidates).toBe(cands);
         } else {
           // 国教・植民地: 起点は持ち主（前後の記録）の首都の州で、その州の宗教（国教化した首都なら改める前）が新しい宗教
           expect(a.polity).toBeDefined();
@@ -91,9 +96,14 @@ describe('宗教の伝播の矢印（6 シード）', () => {
       }
       // 由来不明に矢印はない
       for (const u of s.unknown) expect(s.arrows.some((a) => a.to === u.province)).toBe(false);
-      // 国教化の印は国教化の出来事と照合できる
+      // 国教化の印は国教化の出来事と照合できる。19 周目の起点の記録どおりの印では、出来事が出ない 2 形
+      // （国の最初の宗教のターン／前ターンの宗教の区間の後で遷都したターン。nextP19 参照）は記録と照合する
       for (const m of s.marks.filter((x) => x.kind === 'adopt')) {
-        expect(h.events.some((e) => e.year === year && e.kind === 'convert' && e.about?.variant === 'stateFaith' && e.province === m.province && e.about.religion === m.religion)).toBe(true);
+        const ev = h.events.some((e) => e.year === year && e.kind === 'convert' && e.about?.variant === 'stateFaith' && e.province === m.province && e.about.religion === m.religion);
+        const rec = (h.faithOrigins ?? []).find((r) => r.year === year && r.kind === 'adopt' && r.province === m.province && r.religion === m.religion);
+        const explained = rec !== undefined && ((h.polities[rec.polity!]?.founded ?? -Infinity) >= year - 10
+          || h.events.some((e) => e.year === year - 10 && e.kind === 'relocate' && e.polities?.includes(rec.polity!)));
+        expect(ev || explained, `${seed} ${year} adopt 印 州 ${m.province}`).toBe(true);
       }
     }
     expect(st.changes).toBe(total);

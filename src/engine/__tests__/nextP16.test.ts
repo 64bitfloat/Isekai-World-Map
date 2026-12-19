@@ -61,6 +61,8 @@ function checkLangArrow(h: History, a: LangArrow): string | null {
       if (!P[a.to].links.some((l) => l.to === a.from) && !ocean) return '起点が隣の州でない';
       if (!(h.agricultureYear[a.from] <= a.year)) return '起点の農耕がまだ始まっていない';
       if (!has(a.from, a.culture)) return '起点の民族が違う';
+      // 19 周目: 起点の記録どおりに引いた矢印は候補選びをしない（候補の数はない。記録との一致は nextP19 で確かめる）
+      if (a.recorded) return a.candidates === undefined ? null : '記録どおりの矢印に候補の数がある';
       if (!(a.candidates! >= 1)) return '候補の数がない';
       return null;
     }

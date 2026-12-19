@@ -760,6 +760,18 @@ export interface History {
    * 航路（oceanRoutes）ではなく、交易・農耕の伝播・植民・人口・民族を動かさない。古い歴史にはない
    */
   drifts?: DriftRecord[];
+  /**
+   * 宗教の起点の記録（次の作業 19 周目）: 州の宗教（relOf）を実際に書き換えた（値が変わった）1 回ごとの疎な一覧（年の順）。
+   * 書き換えの傍らで控えるだけで、乱数・判定・確率・候補の集合には使わない（歴史の結果は記録の有無で変わらない）。
+   * 同じターンで同じ州が 2 度以上書き換わることがあり、その年の記録の宗教を決めたのは、その州のその年の最後の 1 件。
+   * 古い歴史・記録を欠いた写しにはない（そのときの表示は記録の宗教の変化から候補を選ぶ従来の分類に戻る）
+   */
+  faithOrigins?: FaithOriginRecord[];
+  /**
+   * 農耕の起点の記録（次の作業 19 周目）: 州の農耕の始まり（agricultureYear）を決めた 1 回ごとの疎な一覧（年の順。農耕の始まった州ごとにちょうど 1 件）。
+   * 乱数・判定には使わない。古い歴史・記録を欠いた写しにはない（そのときの表示は従来の候補選びに戻る）
+   */
+  farmingOrigins?: FarmingOriginRecord[];
   /** 計測: 開戦・独立などの関門をいくつ通ったか（結果には影響しない） */
   diag: HistoryDiag;
 }
@@ -839,6 +851,48 @@ export interface DriftRecord {
   outDays: number;
   backDays: number | null;
   range: number;
+}
+
+/**
+ * 宗教の書き換えの種類（History.faithOrigins）。history.ts で州の宗教が書き換わる所はこの 5 つだけ:
+ *   trade = 交易路の伝播（起点 = 伝播の元の州。そのターンの初めの宗教を、その年に使える陸・近海の隣接で運ぶ）
+ *   state = 国教の影響（起点 = 持ち主の国の首都の州。隣接によらない）
+ *   founded / reform = 宗教・改革派の成立（起点なし。成立の州そのもので生まれる）
+ *   adopt = 国家の選択による国教化（起点なし。首都の州が領内の多数派の信仰に変わる。多数派は 1 つの州ではない）
+ * 植民の時に信仰を持ち込む書き換えはない（植民地の宗教は国教の影響で変わる）。首都の改宗（出来事 convert の capitalConverts）は交易路の書き換え
+ */
+export type FaithOriginKind = 'trade' | 'state' | 'founded' | 'reform' | 'adopt';
+export interface FaithOriginRecord {
+  year: number;
+  /** 書き換わった州 */
+  province: number;
+  /** 書き換えた後 / 直前の州の宗教（−1 = 祖霊・精霊信仰） */
+  religion: number;
+  fromReligion: number;
+  kind: FaithOriginKind;
+  /** 起点の州（trade: 伝播の元の州、state: 首都の州）。起点のない書き換え（founded・reform・adopt）は −1（記録がない、とは区別する） */
+  from: number;
+  /** state・adopt: その国 */
+  polity?: number;
+}
+
+/**
+ * 農耕の始まりの種類（History.farmingOrigins）。agricultureYear を決める所はこの 3 つだけ:
+ *   spread = 隣の州（その年に使える陸・近海の隣接と外洋の航路）からの伝播（起点 = 伝播の元の州 from。民族も from の民族になる）
+ *   colony = 植民で持ち込まれた（起点 = 航路の港の州）
+ *   cradle = 農耕の起源（独立の起源を含む。起点なし = −1）
+ */
+export type FarmingOriginKind = 'spread' | 'colony' | 'cradle';
+export interface FarmingOriginRecord {
+  year: number;
+  province: number;
+  kind: FarmingOriginKind;
+  /** 起点の州（cradle は −1） */
+  from: number;
+  /** 書き換えの直後の州の民族（spread は起点の州の民族。−1 = 民族の記録がない） */
+  culture: number;
+  /** colony: 航路の番号 */
+  route?: number;
 }
 
 /** 興亡の詰まりどころを測るための関門の通過数 */
@@ -1069,6 +1123,10 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 乱数版 4（同じ周）: 近海の海路の時代絞りで、農耕の伝播（州ごと 1 回、伝わる元がある州だけ引く）と宗教の伝播（隣接ごとに 1 回引く）の
  *   乱数を引く候補の集合が年で変わる（同じ状態でも、500 年・1000 年より前は使えない海路の分だけ引く回数が減る）。年ごとの fork と判定の順は版 3 と同じ。
  *   漂着・初接触の人口減少は乱数を引かない
+ * 次の作業 19 周目: 宗教・農耕の起点の記録（History.faithOrigins / farmingOrigins）を足したが、版は上げない（28 のまま）。
+ *   版は「同じシードなら同じ歴史」の印で、記録は書き換えの傍らで控えるだけ（乱数を引かず、判定・確率・候補の集合に使わない）なので歴史は変わらない。
+ *   保存は世界の設定と選択だけを持ち歴史は読み込み時に計算し直す（historySession.ts）ので、記録は保存の形に触れない。
+ *   記録の有無は表示側が項目の有無で見分ける（ない歴史は従来の候補選び）
  */
 export const HISTORY_ENGINE_VERSION = 28;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
@@ -1416,6 +1474,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const religions: Religion[] = [];
   const cultureOf = new Int16Array(n).fill(-1);
   const relOf = new Int16Array(n).fill(-1);
+  // 起点の記録（次の作業 19 周目）: 書き換えの傍らで控えるだけ。乱数を引かず、判定・確率・候補の集合には使わない
+  const faithOrigins: FaithOriginRecord[] = [];
+  const farmingOrigins: FarmingOriginRecord[] = [];
   const kmBetween = (a: number, b: number) => {
     const ca = P[a].center, cb = P[b].center;
     const dot = g.vx[ca] * g.vx[cb] + g.vy[ca] * g.vy[cb] + g.vz[ca] * g.vz[cb];
@@ -1691,6 +1752,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const name = kind === 'spring' ? `${base}泉教` : kind === 'sky' ? `${base}教` : kind === 'war' ? `${base}武神教` : kind === 'arcane' ? `${base}学派` : `${base}神殿信仰`;
     religions.push({ id, name, kind, color: hsl((id * 97 + 200) % 360, 0.6, 0.45), founded: year, origin: prov, chain, parent, militant: null });
     infidelWars.push(0);
+    faithOrigins.push({ year, province: prov, religion: id, fromReligion: relOf[prov], kind: parent >= 0 ? 'reform' : 'founded', from: -1 });
     relOf[prov] = id;
     return id;
   };
@@ -1947,7 +2009,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins };
   let traffic = new Float32Array(n);
   const provWealth = new Float32Array(n);
   const tradeHeap = new MinHeap();
@@ -2341,6 +2403,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (broughtFarming) agri[t] = year;
       const newCul = cultureOf[t] < 0 && cultureOf[r.from] >= 0;
       if (newCul) cultureOf[t] = cultureOf[r.from];
+      if (broughtFarming) farmingOrigins.push({ year, province: t, kind: 'colony', from: r.from, culture: cultureOf[t], route: r.id });
       addOceanLink(r.from, t, bestOut.days, r.id);
       addOceanLink(t, r.from, bestBack.days, r.id);
       r.colonies.push({ year, province: t, polity: col, fromSea: bestTrip.fromSea, toSea: bestTrip.toSea, outDays: bestOut.days, backDays: bestBack.days });
@@ -2760,10 +2823,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (from >= 0 && trng.next() < best) {
         agri[i] = year;
         cultureOf[i] = cultureOf[from];
+        farmingOrigins.push({ year, province: i, kind: 'spread', from, culture: cultureOf[i] });
       }
     }
     for (const c of cradles) {
       if (agri[c.i] === year) {
+        farmingOrigins.push({ year, province: c.i, kind: 'cradle', from: -1, culture: cultureOf[c.i] });
         const fT = fact('年平均気温', temp[c.i], undefined, undefined, '℃');
         const fIrr = fact('灌漑可能（大河が流れる）', irrigated[c.i] ? 1 : 0);
         // 独立の農耕の起源（版 26）: ほかの起源と陸路・近海の海路でつながらない州のまとまりの面積
@@ -2972,7 +3037,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           // 首都は王権と神殿が旧来の信仰を守るので改宗しにくい
           const isCap = owner[j] >= 0 && capital[owner[j]] === j ? 0.25 : 1;
           const pr = RELIGION_SPREAD * (0.15 + traffic[i] + traffic[j]) * (1 - 0.7 * l.barrier) * universal * theo * (prevRel[j] < 0 ? 1.5 : 0.35) * isCap;
-          if (trng.next() < pr) relOf[j] = r;
+          if (trng.next() < pr) {
+            // 起点の記録（19 周目）: 値が変わる書き換えだけ（同じターンで既に同じ宗教になっていた州は書き換えても変わらない）
+            if (relOf[j] !== r) faithOrigins.push({ year, province: j, religion: r, fromReligion: relOf[j], kind: 'trade', from: i });
+            relOf[j] = r;
+          }
         }
       }
       // 国教の影響: 国の信仰が領内に広がる
@@ -2980,7 +3049,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const o = owner[i];
         if (o < 0) continue;
         const sr = stateReligion(o);
-        if (sr >= 0 && relOf[i] !== sr && trng.next() < 0.012) relOf[i] = sr;
+        if (sr >= 0 && relOf[i] !== sr && trng.next() < 0.012) {
+          faithOrigins.push({ year, province: i, religion: sr, fromReligion: relOf[i], kind: 'state', from: capital[o], polity: o });
+          relOf[i] = sr;
+        }
       }
       // 国家の選択による国教化: 領内の多数派の信仰が首都の信仰と違うと、支配層は多数派に合わせて国をまとめようとする
       for (const pol of polities) {
@@ -2998,6 +3070,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const share = tot > 0 ? topP / tot : 0;
         if (topR < 0 || topR === cur || share < 0.5) continue;
         if (trng.next() >= 0.05) continue;
+        faithOrigins.push({ year, province: capital[pol.id], religion: topR, fromReligion: relOf[capital[pol.id]], kind: 'adopt', from: -1, polity: pol.id });
         relOf[capital[pol.id]] = topR;
         adoptedAt.set(pol.id, { year, share, from: cur });
       }
