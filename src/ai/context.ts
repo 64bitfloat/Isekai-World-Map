@@ -15,7 +15,8 @@ import { explainCell, nearestOceanKm } from '../engine/explain';
 import { worldKey } from './records';
 import { RELIGION_KIND, polityTitle, snapshotAt, tradeAt, type History } from '../engine/history';
 import { NATURE_LABEL, type ClaimNature, type ClaimSubject } from '../engine/claims';
-import { verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
+import { originEvidence, verifyEventRecord, type VerifiedEventRecord } from '../engine/claimAudit';
+import { chainConflict, eventOriginClaims, faithOriginClaim, farmingOriginClaim, type OriginClaim } from '../engine/originClaims';
 
 export type EvidenceGroup = '位置' | '地形' | '気候' | '水' | 'マナ・魔物' | '資源' | '人の営み' | '交易' | '国の特色' | '因果';
 
@@ -163,6 +164,11 @@ export interface Evidence {
    * AI の物語で「病気」「流行」の語を許すのは、これが true の根拠を引いた文だけ（ai/common.ts checkNarrative・CONTACT_DISEASE_TERMS）
    */
   contactShock?: true;
+  /**
+   * 宗教・農耕の起点の主張（次の作業 20 周目。engine/originClaims.ts）。照合（claimAudit.ts auditOriginClaim）を通ったものだけ nature = computed、
+   * 通らなかったもの・記録がない歴史の従来の扱いは inference（verified = false と理由）
+   */
+  origin?: { claim: OriginClaim; verified: boolean; reason: string | null };
 }
 /**
  * 年代記の出来事の構造化した記録（AI の文を含まない）。ループ 8 の P1-2 から、計算値の段は照合したものだけを computed に入れ、
@@ -255,7 +261,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
   // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
   // 数量は、指定がなければ照合時に値の文字列から単位つきで取り出す（役割は値。番号・年は区別する）
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord; contactShock?: true } = {}) =>
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord; contactShock?: true; origin?: Evidence['origin'] } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
@@ -264,7 +270,27 @@ export function buildPointContext(world: World, history: History | null, gx: num
       ...(opts.quantities ? { quantities: opts.quantities } : {}),
       ...(opts.event ? { event: opts.event } : {}),
       ...(opts.contactShock ? { contactShock: true as const } : {}),
+      ...(opts.origin ? { origin: opts.origin } : {}),
     });
+  /**
+   * 宗教・農耕の起点の主張を根拠にする（次の作業 20 周目）。性質は照合の結果（通れば計算値、通らなければ・記録がなければ解釈）。
+   * 数量は記録の年だけ（州の番号・緯度は数量にしない）。ラベルに格付け（記録どおり / 照合できない / 記録なし・従来の扱い）を書く
+   */
+  const addOrigin = (group: EvidenceGroup, label: string, c: OriginClaim, scope: EvidenceScope, event?: number) => {
+    const v = originEvidence(history!, c);
+    const grade = v.verified ? `起点の記録どおり・${c.id}` : c.grade === 'legacy' ? '起点の記録なし・従来の扱い（起点を主張しない）' : `照合できない: ${v.reason}`;
+    // 連鎖の推測の文と記録が食い違う出来事は、そのことをラベルに書く（値は記録から作った文のまま）
+    const cf = v.verified && event !== undefined ? chainConflict(history!, event, c) : null;
+    add(group, `${label}（${grade}${cf ? `。${cf}` : ''}）`, c.text, {
+      nature: v.nature, ref: c.id, scope,
+      quantities: c.year !== null ? [qty(c.year, '年', `${label}の年`, undefined, 1, 'year')] : [],
+      origin: { claim: c, verified: v.verified, reason: v.reason },
+    });
+  };
+  /** 出来事が指す起点の記録の主張（年代記の段とは別の根拠） */
+  const addEventOrigins = (k: number, title: string, scope: EvidenceScope) => {
+    for (const c of eventOriginClaims(history!, k)) addOrigin('因果', `出来事の起点: ${history!.events[k].year}年 ${title}`, c, scope, k);
+  };
   /** 初接触の人口減少の出来事（版 28 の外洋の contact の段）の根拠に付ける印（次の作業 17 周目） */
   const contactFlag = (x: { kind: string; voyage?: { stage: string } }): { contactShock?: true } =>
     x.kind === 'voyage' && x.voyage?.stage === 'contact' ? { contactShock: true } : {};
@@ -363,6 +389,9 @@ export function buildPointContext(world: World, history: History | null, gx: num
       const re = snap.religion[p];
       const RE = { level: 'religion' as const, target: re, year };
       add('人の営み', '宗教', re >= 0 ? `${history.religions[re].name}（${RELIGION_KIND[history.religions[re].kind]}）` : '祖霊・精霊信仰', { scope: re >= 0 ? RE : P_ });
+      // 次の作業 20 周目: この州の宗教・農耕がどこから来たか（起点の記録から。照合を通ったものだけ計算値）
+      addOrigin('人の営み', '宗教の起点', faithOriginClaim(history, p, year), P_);
+      addOrigin('人の営み', '農耕の起点', farmingOriginClaim(history, p, year), P_);
       add('資源', '魔石の在庫', snap.crystalStock[p] > 0 ? `${snap.crystalStock[p].toPrecision(3)} マナ` : 'なし', { subject: 'fictional' });
       const tr = tradeAt(history, year);
       const s = tr.salt;
@@ -419,6 +448,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         const subj = x.subject ?? 'earth';
         const cs = contactFlag(x);
         add('因果', `この州の出来事: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}`, scope: { ...P_, year: x.year }, subject: subj, event: recordOf(k), ...cs });
+        addEventOrigins(k, x.title, { ...P_, year: x.year });
         (x.facts ?? []).slice(0, FACTS_PER_EVENT).forEach((f, j) => {
           const id = f.id ?? `ev:${k}/f${j}`;
           const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;
@@ -437,6 +467,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
           const scope: EvidenceScope = { level: 'polity', target: owner0, year: x.year, relation: 'currentEntityHistory' };
           add('因果', `この国の年代記: ${x.year}年 ${x.title}（ev:${k}）`, `${x.year}年 ${x.title}`, { nature: 'computed', ref: `ev:${k}`, scope, subject: subj, quantities: [qty(x.year, '年', '出来事の年', undefined, 1, 'year')], event: recordOf(k), ...cs });
           add('因果', `この国の年代記の連鎖（解釈）: ${x.year}年 ${x.title}`, chainText(x.chain), { nature: 'inference', ref: `ev:${k}/chain`, scope, subject: subj });
+          addEventOrigins(k, x.title, scope);
           (x.facts ?? []).slice(0, CHRONICLE_FACTS).forEach((f, j) => {
             const id = f.id ?? `ev:${k}/f${j}`;
             const v = f.infinite ? (f.infinite > 0 ? '∞（到達不能）' : '−∞') : `${fmtFact(f.value)}${f.unit ?? ''}`;

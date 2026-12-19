@@ -66,6 +66,8 @@ import { ARID_WATER_NOTE, DRINKABLE_NOTE, nationWaterText } from '../engine/wate
 import { modelSummary } from '../engine/languageModels';
 import { faithNotes, type FaithNote, type FaithNoteKind } from '../engine/faithNotes';
 import { SEA_WAR_NOTE, seaWar, seaWarLines } from '../engine/footholdWars';
+import { chainConflict, eventOriginClaims } from '../engine/originClaims';
+import { ORIGIN_AUDIT_SCOPE_NOTE, originEvidence } from '../engine/claimAudit';
 import { provinceName } from '../engine/capitals';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
@@ -210,6 +212,40 @@ function SeaWarSteps({ e, h }: { e: HistEvent; h: History }) {
   );
 }
 
+/**
+ * 宗教・農耕の起点の段（次の作業 20 周目。engine/originClaims.ts）: 出来事が指す起点の記録から組み立てた主張を、連鎖とは別に出す。
+ * 記録と照合した（claimAudit.ts auditOriginClaim）ものは「起点の記録どおり」、記録がない歴史は「起点の記録なし（従来の扱い）」と格付けを書く
+ */
+function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
+  if (e.kind !== 'religion' && e.kind !== 'convert' && e.kind !== 'agriculture') return null;
+  const idx = h.events.indexOf(e);
+  const claims = idx >= 0 ? eventOriginClaims(h, idx) : [];
+  if (!claims.length) return null;
+  return (
+    <div className="mt-1 rounded border border-teal-900/60 bg-teal-950/20 px-1.5 py-1" data-testid="origin-steps">
+      <div className="text-[10px] text-teal-300">
+        <InfoTip label="起点の段（起点の記録から組み立てた主張）">
+          <p className="text-slate-300">{ORIGIN_AUDIT_SCOPE_NOTE}</p>
+        </InfoTip>
+      </div>
+      <ul className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
+        {claims.map((c) => {
+          const v = originEvidence(h, c);
+          return (
+            <li key={c.id} className={v.verified ? 'text-slate-200' : 'text-slate-400'}>
+              <span className={`mr-1 rounded px-1 text-[9px] ${v.verified ? 'bg-teal-900/70 text-teal-200' : 'bg-slate-800 text-slate-400'}`}>
+                {v.verified ? `起点の記録どおり（${c.id}）` : c.grade === 'legacy' ? '起点の記録なし（従来の扱い）' : '照合できない'}
+              </span>
+              {c.text}
+              {v.verified && chainConflict(h, idx, c) && <div className="text-[10px] text-amber-300/90" data-testid="origin-conflict">{chainConflict(h, idx, c)}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -282,6 +318,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       })()}
       <EventChain e={e} h={h} />
       <SeaWarSteps e={e} h={h} />
+      <OriginSteps e={e} h={h} />
       {(e.facts || e.evidence) && (
         <div className="mt-1 text-[10px] text-slate-500">
           <InfoTip label="この記録の根拠">

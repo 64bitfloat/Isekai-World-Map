@@ -5,13 +5,14 @@
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
-import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
+import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type FaithOriginRecord, type FarmingOriginRecord, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
 import { linkOpenAt, type ProvinceLink } from './provinces';
 import { STAY_BONUS, STAY_MIN_YEARS, bestOf, holdFactor, moveCost, realmSuitability } from './citySuitability';
 import { sameTurnMoves } from './persons';
 import { CLAIM_TEMPLATES } from './claimTemplates';
 import { CHECK_NAME, TEMPLATE_SUPPORT, type CheckSpec, type TemplateClaim, type TemplateSupport } from './claimTemplateSupport';
+import { ROOT_VIA, chainConflict, eventFaithRecord, eventFarmingRecord, eventOriginClaims, faithClaimOf, faithRecordAt, farmingClaimOf, farmingRecordAt, originText, type OriginClaim } from './originClaims';
 
 /** 監査の結果を表示するときに添える範囲の注記 */
 export const AUDIT_SCOPE_NOTE =
@@ -1589,6 +1590,11 @@ export interface VerifiedEventRecord {
   interpretive: { text: string; nature: ClaimNature }[];
   /** 分岐の結果のうち照合できなかったものの件数（ループ 11 の P1-2。理由は unverified の各段に入る） */
   unverifiableBranches?: number;
+  /**
+   * 起点の主張（次の作業 20 周目。originClaims.ts eventOriginClaims）: 出来事が指す宗教・農耕の起点の記録から組み立てた主張と照合の結果。
+   * 連鎖の段とは別の主張（連鎖は変えない）。verified = 記録と照合した（計算済みの歴史に載せる）、legacy = 記録がない歴史（従来の扱い。起点を主張しない）
+   */
+  origins?: { id: string; text: string; grade: 'recorded' | 'legacy'; verified: boolean; reason: string | null; conflict?: string }[];
 }
 
 /**
@@ -1604,6 +1610,9 @@ export interface VerifiedEventRecord {
 export function verifyEventRecord(h: History, index: number, nameOf: (polity: number) => string = (p) => h.polities[p]?.name ?? ''): VerifiedEventRecord {
   const e = h.events[index];
   const out: VerifiedEventRecord = { index, year: e.year, title: e.title, titleProblem: null, computed: [], unverified: [], interpretive: [] };
+  // 次の作業 20 周目: 起点の主張（連鎖とは別。記録と照合したものだけ verified）
+  const origins = eventOriginClaims(h, index).map((c) => { const v = originEvidence(h, c); const cf = v.verified ? chainConflict(h, index, c) : null; return { id: c.id, text: c.text, grade: c.grade, verified: v.verified, reason: v.reason, ...(cf ? { conflict: cf } : {}) }; });
+  if (origins.length) out.origins = origins;
   const facts = [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
   const byId = new Map(facts.filter((f) => f.id).map((f) => [f.id!, f]));
   const refs = new Set(facts.flatMap((f) => [...refsOf(f)]));
@@ -1798,4 +1807,90 @@ export function newRecordAudit(h: History): NewRecordAudit {
     }
   });
   return out;
+}
+
+// ------------------------------------------------------------------ 宗教・農耕の起点の主張の照合（次の作業 20 周目）
+/**
+ * 起点の主張（originClaims.ts）を、起点の記録（History.faithOrigins / farmingOrigins）と歴史の記録から作り直して照合する。
+ * 主張の値（性質・文を含む）は信じず、次をすべて確かめたものだけを計算値（computed）の根拠にする:
+ *  - 記録の番号: 主張の範囲（その州のその時点 / 出来事が指す記録）から記録の一覧で決め直した番号と一致する（記録にない起点・別の記録を指す主張は落ちる）
+ *  - 値: 経路の種類・年・起点の州・宗教（書き換えの前後）・国・民族・航路が、その番号の記録と一致する。起点なしの種類（成立・改革派・国教化・起源）は起点の州が −1
+ *  - 辿った記録の列: 記録から辿り直した列・終わり方と一致する
+ *  - 文: 記録の値から作り直した文と一致する（起点の州・経路・年を言い換えた文、起点なしなのに伝わった元を書いた文は落ちる）
+ *  - 記録と歴史の状態: 宗教はその時点のスナップショットの州の宗教 = 記録の宗教、成立・改革派は宗教の成立の州・年・親、
+ *    農耕は agricultureYear = 記録の年、起源は農耕の起源の出来事、植民は航路の植民の記録と一致する
+ * 記録がない歴史の主張（従来の扱い）は、性質が解釈で起点を主張しないことだけを確かめ、計算値にはしない。記録がある歴史で従来の扱いの主張は落とす
+ */
+export const ORIGIN_AUDIT_SCOPE_NOTE =
+  '起点の主張の照合: 主張の州・時点から起点の記録を決め直し、記録の番号・経路の種類・年・起点の州・宗教・国・民族・航路・辿った記録の列・文が記録から作り直したものと一致し、記録が歴史の状態（スナップショットの宗教・農耕の始まった年・宗教の成立・農耕の起源の出来事・航路の植民）と合うものだけを計算値にする。照合するのは記録との対応までで、伝播の確率・理由は照合しない。';
+export interface OriginAudit { ok: boolean; problems: string[] }
+export function auditOriginClaim(h: History, c: OriginClaim): OriginAudit {
+  const problems: string[] = [];
+  const recs: readonly (FaithOriginRecord | FarmingOriginRecord)[] | undefined = c.topic === 'faith' ? h.faithOrigins : h.farmingOrigins;
+  if (c.asOf % HISTORY_STEP !== 0) problems.push(`時点 ${c.asOf} が ${HISTORY_STEP} 年の区切りでない`);
+  if (c.province < 0 || c.province >= h.map.provinces.length) problems.push(`州 #${c.province} がない`);
+  if (c.scope === 'event') {
+    const e = c.event !== undefined ? h.events[c.event] : undefined;
+    if (!e) problems.push('出来事の番号がない');
+    else if (e.province !== c.province) problems.push(`出来事の州 #${e.province} と主張の州 #${c.province} が違う`);
+    else if (asOfOfYear(e.year) !== c.asOf) problems.push(`出来事の年 ${e.year} と主張の時点 ${c.asOf} が違う`);
+  }
+  if (problems.length) return { ok: false, problems };
+  if (c.grade === 'legacy') {
+    if (recs) problems.push('起点の記録がある歴史で、従来の扱い（起点を主張しない）の主張になっている');
+    if (c.nature === 'computed') problems.push('従来の扱いの主張が計算値の性質を持つ');
+    if (c.record !== -1 || c.from !== -1 || c.via !== 'none' || c.year !== null) problems.push('従来の扱いの主張が記録の番号・起点の州・経路・年を持つ');
+    const t = originText(h, { ...c, record: -1, via: 'none', year: null, from: -1, trace: [], traceEnd: 'none' });
+    if (t !== c.text) problems.push('文が従来の扱いの文と違う');
+    return { ok: false, problems };
+  }
+  if (!recs) return { ok: false, problems: ['起点の記録がない歴史で、記録どおりの主張になっている'] };
+  // 記録の番号を決め直す
+  const expected = c.scope === 'event'
+    ? (c.topic === 'faith' ? eventFaithRecord(h, c.event!) : eventFarmingRecord(h, c.event!))
+    : (c.topic === 'faith' ? faithRecordAt(h.faithOrigins!, c.province, c.asOf) : farmingRecordAt(h.farmingOrigins!, c.province, c.asOf));
+  if (expected < 0) {
+    if (c.scope === 'event') return { ok: false, problems: ['出来事が指す起点の記録が見つからない'] };
+    if (c.via !== 'none' || c.record !== -1 || c.from !== -1) problems.push(`その時点までにこの州の起点の記録はないのに、記録 ${c.record}・経路 ${c.via}・起点の州 #${c.from} を主張している`);
+    if (c.topic === 'faith' && snapshotAt(h, c.asOf).religion[c.province] !== -1) problems.push('記録はないのに、スナップショットの州の宗教が祖霊・精霊信仰でない');
+    if (c.topic === 'farming' && !(Number.isNaN(h.agricultureYear[c.province]) || h.agricultureYear[c.province] > c.asOf)) problems.push('記録はないのに、その時点までに農耕が始まっている');
+    const t = originText(h, { ...c, record: -1, via: 'none', year: null, from: -1, trace: [], traceEnd: 'none' });
+    if (t !== c.text) problems.push('文が記録から作り直した文と違う');
+    return { ok: !problems.length, problems };
+  }
+  if (c.record !== expected) problems.push(`記録の番号 ${c.record} が、主張の州・時点から決め直した記録 ${expected} と違う`);
+  const re = c.topic === 'faith'
+    ? faithClaimOf(h, expected, c.province, c.asOf, c.scope, c.event)
+    : farmingClaimOf(h, expected, c.province, c.asOf, c.scope, c.event);
+  const fields = ['via', 'year', 'from', 'religion', 'fromReligion', 'polity', 'culture', 'route', 'traceEnd', 'id'] as const;
+  for (const k of fields) if (c[k] !== re[k]) problems.push(`${k} が記録と違う（主張 ${String(c[k])}・記録 ${String(re[k])}）`);
+  if (c.trace.length !== re.trace.length || c.trace.some((x, k) => x !== re.trace[k])) problems.push('辿った記録の列が記録から辿り直した列と違う');
+  if (ROOT_VIA.has(c.via) !== (c.from === -1)) problems.push(`経路 ${c.via} と起点の州 #${c.from} が合わない（起点なしの種類は −1、起点ありの種類は州）`);
+  if (c.text !== re.text) problems.push('文が記録から作り直した文と違う（起点の州・経路・年・宗教・国・民族・辿った段の言い換えは照合できない）');
+  // 記録と歴史の状態
+  const r = recs[expected];
+  if (c.topic === 'faith') {
+    const fr = r as FaithOriginRecord;
+    if (c.scope === 'state' && snapshotAt(h, c.asOf).religion[c.province] !== fr.religion) problems.push('記録の宗教が、その時点のスナップショットの州の宗教と違う');
+    if (fr.kind === 'founded' || fr.kind === 'reform') {
+      const rel = h.religions[fr.religion];
+      if (!rel || rel.origin !== fr.province || rel.founded !== fr.year) problems.push('成立の記録が宗教の成立の州・年と違う');
+      else if ((fr.kind === 'reform') !== ((rel.parent ?? -1) >= 0)) problems.push('改革派かどうかが宗教の親の有無と違う');
+    }
+  } else {
+    const fa = r as FarmingOriginRecord;
+    if (h.agricultureYear[fa.province] !== fa.year) problems.push('記録の年が農耕の始まった年と違う');
+    if (fa.kind === 'cradle' && !h.events.some((e) => e.kind === 'agriculture' && e.province === fa.province && e.year === fa.year)) problems.push('起源の記録に農耕の起源の出来事がない');
+    if (fa.kind === 'colony') {
+      const route = fa.route !== undefined ? h.oceanRoutes?.[fa.route] : undefined;
+      if (!route || route.from !== fa.from || !route.colonies.some((x) => x.year === fa.year && x.province === fa.province)) problems.push('植民の記録が航路の植民の記録と違う');
+    }
+  }
+  return { ok: !problems.length, problems };
+}
+const asOfOfYear = (y: number) => Math.floor(y / HISTORY_STEP) * HISTORY_STEP;
+/** 起点の主張を根拠にするときの性質: 照合を通ったものだけ計算値、ほかは解釈（照合できない理由つき） */
+export function originEvidence(h: History, c: OriginClaim): { nature: ClaimNature; verified: boolean; reason: string | null } {
+  const a = auditOriginClaim(h, c);
+  return a.ok ? { nature: 'computed', verified: true, reason: null } : { nature: 'inference', verified: false, reason: c.grade === 'legacy' ? '起点の記録がない歴史（従来の扱い）' : a.problems.join(' / ') };
 }

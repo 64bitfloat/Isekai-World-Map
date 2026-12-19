@@ -4,7 +4,7 @@
 //     書き換えの時点の条件を満たす（交易路: その年に使える隣接で接し伝播の元が新しい宗教、国教: 起点が持ち主の首都、農耕: 起点が先に農耕を持つ隣の州 等）
 //  2. 表示の矢印は記録どおりの起点から引く（候補の数・両方の条件はない）。記録を落とした写しでは従来の候補選びに戻る。記録と合わない変化は由来不明
 //  3. 同化には記録を付けない（記録の種類にない。同化の矢印は従来どおり候補選び）
-//  4. 歴史の結果は変わらない（17・18 周目と同じ戦争の数・宗教の変化の総数）。保存の形・AI 文脈には起点の記録を出さない
+//  4. 歴史の結果は変わらない（17・18 周目と同じ戦争の数・宗教の変化の総数）。保存の形には起点の記録を出さない（AI 文脈は 20 周目から照合つきの主張を通して使う）
 // 測定値は `[nextP19 測定]` の行に出す（期待値にはしない）
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -334,12 +334,16 @@ describe('凡例・保存・AI 文脈', () => {
     expect(movesLegend).toMatch(/農耕の伝播は、歴史の計算が記録した伝わった元の州から引く/);
   });
 
-  it('保存の形と AI 文脈・主張の検査には起点の記録を出さない', () => {
+  // 次の作業 20 周目で判断を変えた: AI 文脈・主張の検査は、起点の記録を originClaims.ts の主張と claimAudit.ts auditOriginClaim の照合を通してだけ使う
+  // （照合を通らない文は計算値の根拠にしない。nextP20 で固定）。保存の形・定型文・出来事の主張の型には今も出さない
+  it('保存の形・定型文・出来事の主張の型には起点の記録を出さず、AI 文脈は照合つきの起点の主張を通してだけ読む', () => {
     const session = readFileSync(new URL('../historySession.ts', import.meta.url), 'utf8');
     expect(session).not.toMatch(/faithOrigins|farmingOrigins/);
-    for (const f of ['../../ai/context.ts', '../../ai/records.ts', '../claimAudit.ts', '../claims.ts', '../claimTemplates.ts']) {
+    for (const f of ['../../ai/context.ts', '../../ai/records.ts', '../claims.ts', '../claimTemplates.ts']) {
       expect(readFileSync(new URL(f, import.meta.url), 'utf8')).not.toMatch(/faithOrigins|farmingOrigins/);
     }
+    const ctx = readFileSync(new URL('../../ai/context.ts', import.meta.url), 'utf8');
+    expect(ctx).toMatch(/originEvidence/);
   });
 });
 

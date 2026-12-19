@@ -404,6 +404,17 @@ function NarrativeView({ items, history }: { items: CheckedSentence[]; history: 
                     {r.computed.map((t, j) => <li key={j}>・{t.replace(/^→\s*/, '')}</li>)}
                   </ul>
                 )}
+                {/* 次の作業 20 周目: 出来事が指す宗教・農耕の起点の記録から組み立てた主張（連鎖とは別。記録と照合したものだけ計算済みの歴史に載せる） */}
+                {(r.origins ?? []).some((o) => o.verified) && (
+                  <ul className="pl-2 text-[10px] text-sky-200" data-testid="narrative-origins">
+                    {(r.origins ?? []).filter((o) => o.verified).map((o) => <li key={o.id}>・起点の記録（{o.id}）: {o.text}{o.conflict && <span className="block text-amber-300/90">{o.conflict}</span>}</li>)}
+                  </ul>
+                )}
+                {(r.origins ?? []).some((o) => !o.verified) && (
+                  <ul className="pl-2 text-[10px] text-slate-400">
+                    {(r.origins ?? []).filter((o) => !o.verified).map((o) => <li key={o.id}>{o.grade === 'legacy' ? '起点の記録なし（従来の扱い）' : '起点の主張を照合できない'}: {o.text}{o.grade === 'legacy' ? '' : `（${o.reason}）`}</li>)}
+                  </ul>
+                )}
                 {(r.unverified.length > 0 || r.interpretive.length > 0) && (
                   <details className="pl-2 text-[10px] text-slate-400">
                     <summary className="cursor-pointer py-0.5 text-slate-400">
