@@ -4,7 +4,7 @@
 //                 + 魔族の側（魔族の割合 × 補充率 × 上限。魔族は体内エネルギーで魔法を使い、周囲のマナで補充する。魔石は使わない）。
 import { CRYSTAL_DEMAND, DEPLETED, KIND_EFFECT, MAGI_TRADE, MAGI_YIELD, MIL_DEMAND, fact, snapshotAt, type Fact, type History } from './history';
 import { DEMON_MAGIC_CAP, REPLENISH_FULL, demonOrigin } from './demons';
-import { crystalReserveOrigin } from './crystalOrigin';
+import { crystalReserveOrigin, crystalTiming } from './crystalOrigin';
 
 export interface WealthExplanation {
   total: number;
@@ -97,6 +97,11 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
   const demonLine = demonMagic > 0
     ? `魔族（住民の ${pct(demonShare)}）は体内エネルギーで魔法を使い、領内のマナで補充する（魔石は使わない。住民 1 人あたりの魔族の魔法 ${demonMagic.toFixed(2)}、上限は魔石を需要どおり使う人の ${DEMON_MAGIC_CAP} 倍）→ 魔導産業の富のうち ${magiDemon.toFixed(2)}`
     : null;
+  // 次の作業 25 周目: 成立のターン・鉱床を得たターン（採掘は次のターンから）、鉱床を失い備蓄も空、成立以来鉱床なし を記録から書き分ける
+  const timing = crystalTiming(h, polity, year);
+  const timingLine = timing && timing.confirmed && timing.kind !== 'reserveOnly' ? `魔石の採掘の時期: ${timing.text}` : null;
+  // 魔導適性のほとんどない国は、鉱床を得た・成立したターンで鉱床があるときと魔導国だけ書く（魔導に関わらない国の段を増やさない）
+  const lagWithDeposits = deposits > 0 && (timing?.kind === 'foundedThisTurn' || timing?.kind === 'acquiredThisTurn');
   if (aptitude < 0.02) {
     chain.push(demonLine
       ? `領内は人の魔導適性がほとんどない → 人の魔導産業は育たない。${demonLine}`
@@ -105,11 +110,13 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
     if (deposits === 0 && (use > 0 || milUse > 0)) {
       chain.push(`魔石: 領内に魔石の鉱床がない。${crystalReserveOrigin(h, polity, year)?.text ?? ''}（産業への配分は需要の ${pct(use)}、軍事への配分は ${pct(milUse)}）`);
     }
+    if (timingLine && (lagWithDeposits || h.polities[polity].kind === 'arcane')) chain.push(timingLine);
   } else {
     chain.push(
       deposits > 0
         ? `領内に魔石の鉱床が ${deposits} 州${depleted ? `（うち ${depleted} 州は枯渇）` : ''}。掘った魔石は国の備蓄（年間需要の ${reserveYears.toFixed(1)} 年分）に入る`
         : `領内に魔石の鉱床がない（鉱床でない州の結晶化は掘らずに地中に残る）。${use > 0 || milUse > 0 ? crystalReserveOrigin(h, polity, year)?.text ?? '' : '掘っておらず、魔石の配分もない'}（備蓄は年間需要の ${reserveYears.toFixed(1)} 年分）`,
+      ...(timingLine ? [`→ ${timingLine}`] : []),
       `→ 産業への配分は需要の ${pct(use)}、軍事への配分は ${pct(milUse)}（足りないときは ${pct(milShare)} を軍事に回す国の性格）`,
       `人の側: 魔導適性（マナの濃さ・近くの魔石、人口加重 ${aptitude.toFixed(2)}）× 産業への配分の充足率 → 魔道具の工房が動く`,
       ...(demonLine ? [`魔族の側: ${demonLine}`] : []),

@@ -11,6 +11,7 @@ import { explainWealth } from './wealth';
 import { KOPPEN_INFO } from './climate';
 import { theocracyWhy } from './faithNotes';
 import { demonOrigin } from './demons';
+import { CRYSTAL_TIMING_LABEL, crystalTiming } from './crystalOrigin';
 
 export interface TraitMaterial<K extends string> {
   kind: K;
@@ -150,7 +151,18 @@ export function arcaneFoundingNote(h: History, id: number, year: number, nationD
   } else {
     const om = demonOrigin(h.world, h.map.provinces, o).magic;
     out.push(claim('computed', 'fictional', `→ 起源の州は領内にあり、その州の魔族の魔法は ${om.toFixed(2)}（国全体の住民 1 人あたりは ${nationDemonMagic.toFixed(2)}${om >= DEMON_MAGIC_MIN && nationDemonMagic < DEMON_MAGIC_MIN ? '。現在の国全体の平均は起源の州より低く、分類の基準に届かない' : ''}）`, ref));
-    if (basis.includes('arcane')) out.push(claim('computed', 'fictional', `→ 人の魔導の根拠だった魔石は、${year} 年には産業・軍事とも需要の 5% 未満しか配分されていない（産地の枯渇・喪失か、配分の不足。どちらかは計算から区別していない）`, ref));
+  }
+  // 次の作業 25 周目: 配分が 5% 未満の形（成立のターン・鉱床を得たターン・鉱床を失い備蓄も空・成立以来鉱床なし）を記録から決められたときは書き分ける。
+  // 決められないときは従来どおり区別しない文にする（推測で形を断定しない）
+  if (basis.includes('arcane')) {
+    const t = crystalTiming(h, id, year);
+    if (t && t.confirmed && t.kind !== 'reserveOnly') {
+      const tRef = { id: `nation:${id}@${year}/crystalTiming`, target: `polity:${id}`, year };
+      out.push(claim('computed', 'fictional', `→ 人の魔導の根拠だった魔石は、${year} 年には産業・軍事とも需要の 5% 未満しか配分されていない。記録の形は「${CRYSTAL_TIMING_LABEL[t.kind]}」`, tRef));
+      out.push(claim('model', 'fictional', `→ ${t.text}`, tRef));
+    } else if (o >= 0 && s.owner[o] === id) {
+      out.push(claim('computed', 'fictional', `→ 人の魔導の根拠だった魔石は、${year} 年には産業・軍事とも需要の 5% 未満しか配分されていない（産地の枯渇・喪失か、配分の不足。どちらかは計算から区別していない）`, ref));
+    }
   }
   return out;
 }
@@ -595,6 +607,11 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   // 根拠 ID は `trait:国@年/材料`（材料の facts に判定式と閾値がある）
   const C = (nature: ClaimNature, subject: ClaimSubject, text: string, part?: string, formula?: string): Claim =>
     claim(nature, subject, text, part ? { id: `trait:${id}@${year}/${part}`, target: `polity:${id}`, year, formula } : undefined);
+  // 次の作業 25 周目（監査 C03 の形）: 魔導産業に特化しているのに人の魔石の配分が 5% 未満の国は、配分の時期の形を記録から決められたときだけ書き分ける
+  const magiTiming = industryKind === 'magi' && w.crystalUse < 0.05 ? crystalTiming(h, id, year) : null;
+  const magiTimingClaims: Claim[] = magiTiming && magiTiming.confirmed && magiTiming.kind !== 'reserveOnly'
+    ? [C('computed', 'fictional', `。魔石の記録の形は「${CRYSTAL_TIMING_LABEL[magiTiming.kind]}」`), C('model', 'fictional', `（${magiTiming.text}）`)]
+    : [];
   const fm = (v: number, th: number[] = []) => formatValue(v, th);
   const claims: Claim[][] = [
     [
@@ -605,7 +622,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
       ? [C('computed', 'earth', `特化係数はどの部門も ${LQ_SPECIAL} 未満（最大は${INDUSTRY_LABEL[topLq.k].replace(/（.*）/, '')} ${fm(topLq.v, [LQ_SPECIAL])}）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL}`), C('model', 'earth', `。分類の規則で「特に偏った産業はない」国とし、主要産業は食の基盤（${FOOD_LABEL[foodKind]}。上の段の人口収容力の割合による）で示す。働き手の就業割合は計算していない`)]
       : [
           C('computed', 'earth', `${INDUSTRY_LABEL[industryKind]}の特化係数は ${fm(topLq.v, [LQ_SPECIAL])}（${LQ_SPECIAL} 以上で最大の部門を特化部門に分類。世界平均と比べた偏りで、国内で最大の部門という意味ではない）`, 'industry', `特化係数 ≥ ${LQ_SPECIAL} かつ最大`),
-          ...(industryKind === 'magi' ? [C('computed', 'fictional', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`), ...(w.crystalUse < 0.05 && w.demonMagic > 0 ? [C('computed', 'fictional', `。人の魔石の配分は需要の 5% 未満で、魔導産業の富には魔族の魔法（住民 1 人あたり ${f2(w.demonMagic)}${w.demonMagic < DEMON_MAGIC_MIN ? `。魔法の分類「${MAGIC_LABEL.demonic}」の基準 ${DEMON_MAGIC_MIN} には届かない` : ''}）が入る（魔導産業の稼働度 = 人の割合 × 魔導適性 × 魔石の充足率 + 魔族の魔法）`)] : [])] : []),
+          ...(industryKind === 'magi' ? [C('computed', 'fictional', `。富の ${pct(w.magiShare)} を魔導産業が生み、領内のマナ指数は ${f2(geo.manaIndex)}、${geo.crystalProvinces > 0 ? `魔石の鉱床は ${geo.crystalProvinces} 州` : '領内に魔石の鉱床はない'}`), ...(w.crystalUse < 0.05 && w.demonMagic > 0 ? [C('computed', 'fictional', `。人の魔石の配分は需要の 5% 未満で、魔導産業の富には魔族の魔法（住民 1 人あたり ${f2(w.demonMagic)}${w.demonMagic < DEMON_MAGIC_MIN ? `。魔法の分類「${MAGIC_LABEL.demonic}」の基準 ${DEMON_MAGIC_MIN} には届かない` : ''}）が入る（魔導産業の稼働度 = 人の割合 × 魔導適性 × 魔石の充足率 + 魔族の魔法）`)] : []), ...magiTimingClaims] : []),
           ...(industryKind === 'trade' ? [C('computed', 'earth', `。100 万人あたりの交易の富は ${tradePerCap.toFixed(2)}、人口の ${pct(geo.coastalShare)} が沿岸に住む`)] : []),
           ...(industryKind === 'mining' && topSp ? [C('model', 'earth', `。生産代理指数で特化している鉱物は${topSp.name}（${topSp.reasons[0]?.text ?? ''}）`)] : []),
         ],

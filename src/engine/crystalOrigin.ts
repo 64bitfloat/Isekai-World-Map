@@ -130,3 +130,181 @@ export function crystalReserveOrigin(h: History, polity: number, year: number): 
       : `このターンは掘っていない。配分の出どころは前のターンの終わりの備蓄 ${yrs(reserveBefore)}で、その入りは${parts.join('と')}${lostText}。備蓄を使い切るまで配分が続き、このターンの終わりの備蓄は ${yrs(reserveEnd)}${capturedNow > 0 ? `（このターンに奪った ${yrs(capturedNow)} を含む）` : ''}`;
   return { polity, year: s.year, deposits, minedNow, reserveBefore, reserveEnd, mined: { total, turns, lastYear }, lost, captures, capturedNow, demandYr, kind, confirmed, issue, text };
 }
+
+// 次の作業 25 周目: 魔石の採掘・配分の時期の形（24 周目 Codex P2「鉱床取得・建国直後の採掘開始時期の説明」）。
+//
+// 魔石の採掘と配分（crystalStep）はターンの初め・戦争と建国の前に、ターンの初めの領土で行う。記録（Snapshot）の領土はターンの終わり。
+// そのため次の形は、記録の上で「鉱床があるのに採掘も配分も 0」「鉱床も配分もない」に見える。どれも記録から辿れるときだけ形を決める。
+//  - foundedThisTurn: そのターンに成立した国（ターンの初めにはまだない）。成立のターンは採掘・配分の対象外で、成立時の鉱床は次のターンから採掘の対象になる
+//  - acquiredThisTurn: ターンの初めの領土に鉱床がなく、そのターンの移転の記録（出来事の moves、無主の州の取り込みは h.expansions）で鉱床の州を得た。得た鉱床は次のターンから採掘の対象になる
+//  - lostDeposits: かつて鉱床を持っていた（または備蓄を奪った）が、鉱床の州をすべて失い、備蓄も空になった（24 周目の備蓄だけの形を通り過ぎた後）
+//  - reserveOnly: 鉱床がなく、貯めた・奪った備蓄だけで配分が続く（24 周目の crystalReserveOrigin の形）
+//  - neverHad: 成立から一度も鉱床を持たず、奪った備蓄もない
+// 「次のターンから採掘の対象になる」は規則で（採掘能力は州の人口に比例するので、人口 0 の鉱床の州は対象でも掘れない）、次のターンの記録（採掘・配分の充足率）があればそれで確かめる。最後の年など次のターンの記録がなければ
+// 確かめられないと書き、掘り始めたとは書かない。歴史・乱数・判定には使わない（表示と監査のための読み取り）。
+export type CrystalTimingKind = 'foundedThisTurn' | 'acquiredThisTurn' | 'lostDeposits' | 'reserveOnly' | 'neverHad';
+
+export interface CrystalTiming {
+  polity: number;
+  year: number;
+  kind: CrystalTimingKind;
+  /** 形を記録で確かめた */
+  confirmed: boolean;
+  /** 確かめられなかった理由 */
+  issue: string | null;
+  /** ターンの終わりの領土の鉱床の州 */
+  depositsEnd: number[];
+  /** ターンの初めの領土（前のターンの終わりの記録）の鉱床の州（成立のターンは空） */
+  depositsStart: number[];
+  /** このターンに得た鉱床の州と、その移転の出来事（年代記の番号・題）。無主の州の取り込み（出来事にしない移転 h.expansions）は event = -2・題は空。記録がない州は event = -1 */
+  acquired: { p: number; event: number; title: string }[];
+  /** 成立の出来事（foundedThisTurn のとき。年代記の番号・題） */
+  founding: { event: number; title: string } | null;
+  /** 次のターンの記録（採掘量 [マナ/年]・充足率）。最後の年・次のターンの記録がなければ null */
+  next: { year: number; mined: number; use: number; milUse: number } | null;
+  /** 次のターンに掘り始めたことを記録で確かめた（true）／記録では掘っていない（false）／次のターンの記録がない（null） */
+  nextStarted: boolean | null;
+  /** lostDeposits: 鉱床の州をすべて失った年・その出来事・最後に配分があった年 */
+  lost: { year: number; events: string[]; lastAllocYear: number | null } | null;
+  /** reserveOnly のときの出どころ（24 周目） */
+  reserve: CrystalReserveOrigin | null;
+  /** 説明の文（富の説明・国の特色に出す） */
+  text: string;
+}
+
+/** 形の表示名（因果の語を含まない。計算値の段の見出しに使う） */
+export const CRYSTAL_TIMING_LABEL: Record<CrystalTimingKind, string> = {
+  foundedThisTurn: '成立のターン（成立時の鉱床は次のターンから採掘の対象）',
+  acquiredThisTurn: '鉱床を得たターン（得た鉱床は次のターンから採掘の対象）',
+  lostDeposits: '鉱床の州をすべて失い、備蓄も空',
+  reserveOnly: '鉱床がなく、貯めた・奪った備蓄だけで配分',
+  neverHad: '成立以来、鉱床も奪った備蓄もない',
+};
+
+const pctOf = (v: number) => `${Math.round(v * 100)}%`;
+
+export function crystalTiming(h: History, polity: number, year: number): CrystalTiming | null {
+  const S = h.snapshots;
+  const k = Math.max(0, Math.min(S.length - 1, Math.round((year - S[0].year) / HISTORY_STEP)));
+  const s = S[k];
+  if (s.capital[polity] === undefined || s.capital[polity] < 0) return null;
+  const P = h.map.provinces;
+  const pol = h.polities[polity];
+  const isDep = (i: number) => P[i].resources.includes('manaCrystal');
+  const depsAt = (j: number) => {
+    const out: number[] = [];
+    for (let i = 0; i < P.length; i++) if (S[j].owner[i] === polity && isDep(i)) out.push(i);
+    return out;
+  };
+  const minedNow = s.crystalMined[polity] ?? 0;
+  const use = s.crystalUse[polity] ?? 0;
+  const milUse = s.crystalMilUse[polity] ?? 0;
+  const reserveEnd = s.crystalReserve[polity] ?? 0;
+  const prev = k > 0 ? S[k - 1] : null;
+  const existedAtStart = !!prev && prev.capital[polity] !== undefined && prev.capital[polity] >= 0;
+  const depositsEnd = depsAt(k);
+  const depositsStart = existedAtStart ? depsAt(k - 1) : [];
+  const nx = k + 1 < S.length ? S[k + 1] : null;
+  const next = nx ? { year: nx.year, mined: nx.crystalMined[polity] ?? 0, use: nx.crystalUse[polity] ?? 0, milUse: nx.crystalMilUse[polity] ?? 0 } : null;
+  const base = { polity, year: s.year, depositsEnd, depositsStart, acquired: [] as CrystalTiming['acquired'], founding: null as CrystalTiming['founding'], next, nextStarted: null as boolean | null, lost: null as CrystalTiming['lost'], reserve: null as CrystalReserveOrigin | null };
+  // このターンの出来事で州 i を自国へ移した記録（最後のもの）
+  const moveInto = (i: number) => {
+    let hit = -1;
+    h.events.forEach((e, idx) => {
+      if (e.year === s.year && (e.moves ?? []).some((m) => m.p === i && m.to === polity && m.from !== polity)) hit = idx;
+    });
+    // 無主の州の取り込み（服属の段）は出来事にしないが、h.expansions に移転として残る（ループ 11 以降の記録。古い写しにはない）
+    if (hit < 0 && (h.expansions ?? []).some((x) => x.year === s.year && x.p === i && x.to === polity)) hit = -2;
+    return hit;
+  };
+  const acqText = (a: { event: number; title: string }[]) => {
+    const t = [...new Set(a.filter((x) => x.event >= 0).map((x) => x.title))];
+    const ex = a.filter((x) => x.event === -2).length;
+    return [...t, ...(ex ? [`無主の州の取り込み ${ex} 州`] : [])].join('・');
+  };
+  const nextText = (deps: number[]) => {
+    if (!deps.length) return { started: null as boolean | null, text: '' };
+    if (!next) return { started: null, text: `。次のターンの記録はない（${s.year} 年が最後の記録）ので、掘り始めたことは記録で確かめられない` };
+    if (next.mined > 0) return { started: true, text: `。記録では次のターン（${next.year} 年）に採掘が始まり（年 ${next.mined.toExponential(2)} マナ）、産業への配分は需要の ${pctOf(next.use)}、軍事は ${pctOf(next.milUse)}` };
+    // 採掘能力は鉱床の州の人口に比例する（MINE_CAPACITY × 人口）。このターンの終わりと次のターンの終わりの記録で人口が 0 なら、掘る人がいない
+    const empty = deps.every((i) => s.population[i] === 0 && nx!.population[i] === 0);
+    return { started: false, text: empty
+      ? `。記録では次のターン（${next.year} 年）も採掘は 0。鉱床の州の人口は ${s.year} 年・${next.year} 年の記録とも 0 で、採掘能力（州の人口に比例）が 0`
+      : `。記録では次のターン（${next.year} 年）も採掘は 0（理由はこの文では区別していない）` };
+  };
+
+  if (!existedAtStart) {
+    if (pol.founded !== s.year) return null;
+    // 成立のターン: ターンの初めにはまだなく、採掘・配分の対象外
+    let fIdx = -1;
+    h.events.forEach((e, idx) => {
+      if (e.year !== s.year) return;
+      if ((['found', 'secession'].includes(e.kind) && e.polities[0] === polity) || (['civilwar', 'collapse'].includes(e.kind) && (e.split?.parties ?? []).includes(polity))) fIdx = idx;
+    });
+    let issue: string | null = null;
+    if (fIdx < 0) issue = '成立の出来事の記録がない';
+    else if (minedNow > 0 || use > 0 || milUse > 0) issue = '成立のターンに採掘・配分の記録がある（成立のターンは対象外のはず）';
+    else if (reserveEnd > 0) issue = '成立のターンの終わりの備蓄が 0 でない';
+    const nt = nextText(depositsEnd);
+    const founding = fIdx >= 0 ? { event: fIdx, title: h.events[fIdx].title } : null;
+    const acquired = depositsEnd.map((p) => { const ev = moveInto(p); return { p, event: ev, title: ev >= 0 ? h.events[ev].title : '' }; });
+    const text = issue
+      ? `成立のターン（${s.year} 年）の魔石の記録を確かめられない: ${issue}`
+      : `${s.year} 年に成立した（${founding!.title}）。魔石の採掘と配分はターンの初め（建国・戦争の前）にその時の領土で行うので、成立のターンは採掘も配分もなく、備蓄 0 で始まる${depositsEnd.length ? `。成立時の領内の鉱床 ${depositsEnd.length} 州は次のターンから採掘の対象になる${nt.text}` : '。領内に魔石の鉱床はない'}`;
+    return { ...base, kind: 'foundedThisTurn', confirmed: issue === null, issue, acquired, founding, nextStarted: nt.started, text };
+  }
+
+  if (minedNow > 0) return null; // 採掘している（ふつうの形）
+  if (depositsEnd.length > 0) {
+    if (depositsStart.length > 0) return null; // ターンの初めに鉱床があるのに掘っていない（枯渇・在庫 0 など。この関数の形ではない）
+    // このターンに鉱床を得た
+    const acquired = depositsEnd.map((p) => { const ev = moveInto(p); return { p, event: ev, title: ev >= 0 ? h.events[ev].title : '' }; });
+    const reserveBefore = prev!.crystalReserve[polity] ?? 0;
+    let issue: string | null = null;
+    if (acquired.some((a) => a.event === -1)) issue = `鉱床の州 ${acquired.filter((a) => a.event === -1).map((a) => `#${a.p}`).join('・')} をこのターンに得た移転の記録がない${h.expansions ? '' : '（無主の州の取り込みの記録 expansions のない古い写し）'}`;
+    else if (!(reserveBefore > 0) && (use > 0 || milUse > 0)) issue = 'ターンの初めの備蓄が 0 で採掘もないのに配分がある';
+    const nt = nextText(depositsEnd);
+    const text = issue
+      ? `このターンに得た鉱床の時期を記録から確かめられない: ${issue}`
+      : `ターンの初め（前のターンの終わりの記録）の領内に鉱床はなく、鉱床 ${depositsEnd.length} 州は ${s.year} 年の移転の記録（${acqText(acquired)}）で得た。魔石の採掘と配分はターンの初め（戦争の前）にその時の領土で行うので、このターンは掘っておらず、${reserveBefore > 0 ? `配分はターンの初めの備蓄から（産業 ${pctOf(use)}・軍事 ${pctOf(milUse)}）` : 'ターンの初めの備蓄も 0 で配分はない'}。得た鉱床は次のターンから採掘の対象になる${nt.text}`;
+    return { ...base, kind: 'acquiredThisTurn', confirmed: issue === null, issue, acquired, nextStarted: nt.started, text };
+  }
+
+  // 鉱床がない
+  if (use > 0 || milUse > 0) {
+    const og = crystalReserveOrigin(h, polity, year);
+    if (!og) return null;
+    return { ...base, kind: 'reserveOnly', confirmed: og.confirmed, issue: og.issue, reserve: og, text: og.text };
+  }
+  let lastDepK = -1, lastAllocYear: number | null = null, minedTotal = 0;
+  for (let j = 0; j < k; j++) {
+    if (S[j].year < pol.founded) continue;
+    if (depsAt(j).length) lastDepK = j;
+    if ((S[j].crystalUse[polity] ?? 0) > 0 || (S[j].crystalMilUse[polity] ?? 0) > 0) lastAllocYear = S[j].year;
+    minedTotal += (S[j].crystalMined[polity] ?? 0) * HISTORY_STEP;
+  }
+  const captured = h.events.filter((e) => isCapture(e, polity) && e.year >= pol.founded && e.year <= s.year);
+  const capturedPos = captured.some((e) => typeof e.capturedReserve !== 'number' || e.capturedReserve > 0);
+  const reserveBefore = prev!.crystalReserve[polity] ?? 0;
+  if (lastDepK < 0 && minedTotal === 0 && !capturedPos) {
+    const issue = reserveBefore > 0 ? 'ターンの初めの備蓄が 0 でない' : null;
+    const text = issue
+      ? `魔石の記録を確かめられない: ${issue}`
+      : `成立（${pol.founded} 年）から ${s.year} 年まで、記録のどのターンにも領内に魔石の鉱床がなく、滅ぼした国から奪った備蓄もない。魔石の配分は自国の採掘と備蓄からだけ行う（交易による魔石の移動はない）ので、成立以来、配分はない`;
+    return { ...base, kind: 'neverHad', confirmed: issue === null, issue, text };
+  }
+  let lost: CrystalTiming['lost'] = null;
+  if (lastDepK >= 0 && lastDepK + 1 <= k) {
+    const ly = S[lastDepK + 1].year;
+    const events = h.events.filter((e) => e.year === ly && (e.moves ?? []).some((m) => m.from === polity && m.to !== polity && isDep(m.p))).map((e) => e.title);
+    lost = { year: ly, events, lastAllocYear };
+  } else lost = { year: s.year, events: [], lastAllocYear };
+  let issue: string | null = null;
+  if (reserveBefore > 0) issue = 'ターンの初めの備蓄が残っているのに配分が 0';
+  else if (lastDepK >= 0 && !lost.events.length) issue = `${lost.year} 年に鉱床の州を失った移転の記録がない`;
+  const lostEndReserve = lastDepK >= 0 ? S[lastDepK + 1].crystalReserve[polity] ?? 0 : null;
+  const text = issue
+    ? `魔石の記録を確かめられない: ${issue}`
+    : `${lastDepK >= 0 ? `${lost.year} 年に鉱床の州をすべて失った（${lost.events.join('・')}。その年の終わりの備蓄は ${lostEndReserve! > 0 ? `${lostEndReserve!.toExponential(2)} マナ` : '0'}）` : '鉱床を持ったことはなく、奪った備蓄で配分した'}。${lastAllocYear !== null ? `記録で最後に配分があったのは ${lastAllocYear} 年で、` : ''}今は鉱床も備蓄もなく、魔石の配分は 0（交易による魔石の移動はない）`;
+  return { ...base, kind: 'lostDeposits', confirmed: issue === null, issue, lost, text };
+}
