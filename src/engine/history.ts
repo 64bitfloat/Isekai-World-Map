@@ -467,6 +467,12 @@ export interface HistEvent {
    * 滅亡の時点まで首都だったことを監査が辿るために使う（claimAudit.ts branchIssues の relocate）。版 28 以前の記録にはない
    */
   lostCapital?: number;
+  /**
+   * 滅亡・講和の後の併合（outcome.how = fall / peaceAnnex）: 勝った国が奪った、滅びた国の魔石の備蓄 [マナ]（次の作業 24 周目）。
+   * 奪った時点（そのターンの魔石の配分の後）の滅びた国の備蓄で、奪わなかった（備蓄がなかった）ときは 0。判定・乱数には使わない。
+   * 鉱床も採掘もない国の魔石の配分の出どころ（crystalOrigin.ts）を記録から辿るために使う。24 周目より前の記録にはない（量は照合できない）
+   */
+  capturedReserve?: number;
   /** 戦争: 攻撃側・防衛側・争う州・加勢した国（polities の並びに頼らず、個別の対象として持つ） */
   roles?: { attacker: number; defender: number; province: number; allies: number[] };
   /**
@@ -1165,6 +1171,9 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   宗教の段より後に首都が動いた（遷都・中央崩壊・独立・建国）次のターンに、国家の選択（adopt の記録）や首都の改宗があっても出来事が出なかった穴の修正
  *   （監査 C63 の echo 2240 年）。スナップショット（領土・首都・宗教・人口ほか）と乱数を引く順は変わらない（6 シードで一致を確認）が、
  *   出来事が増え（6 シードで国教化 +6・首都の改宗 +15）年代記と出来事の番号が変わるので版を上げた。乱数版は 4 のまま
+ * 次の作業 24 周目: 滅亡・講和の後の併合の出来事に、勝った国が奪った魔石の備蓄の量（HistEvent.capturedReserve）を記録として足したが、
+ *   版は上げない（30 のまま。19 周目の起点の記録と同じ扱い）。奪う処理（ledger.captured・reserveOf の移し替え）の値を控えるだけで、
+ *   乱数を引かず判定・確率・候補の集合に使わないので歴史は変わらない。記録のない出来事は表示・監査が「量は照合できない」と扱う
  */
 export const HISTORY_ENGINE_VERSION = 30;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
@@ -3942,8 +3951,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           const lostCapital = capital[b];
           polities[b].fell = year;
           capital[b] = -1;
-          // 滅びた国の魔石の備蓄は、首都を落とした国が奪う
-          ledger.captured += reserveOf.get(b) ?? 0;
+          // 滅びた国の魔石の備蓄は、首都を落とした国が奪う（次の作業 24 周目: 奪った量を出来事に記録する。判定・乱数には使わない）
+          const capturedReserve = reserveOf.get(b) ?? 0;
+          ledger.captured += capturedReserve;
           reserveOf.set(a, (reserveOf.get(a) ?? 0) + (reserveOf.get(b) ?? 0));
           reserveOf.set(b, 0);
           const A = polityRef(a), B = polityRef(b), T = provinceRef(t);
@@ -3964,13 +3974,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               ], facts: [fRatio, tfA.peace, tfA.annex, tfA.total, fRest, fPow], polities: [a, b], province: t,
                 outcome: { winner: a, loser: b, gained: [...terms.taken, ...annexList], how: 'peaceAnnex' },
                 // 同じ年の戦争の講和の移転の二重記録（ループ 9 の P0: 年・題・州の類似ではなく ID で結ぶ）
-                transferOf: warEventId, lostCapital }
+                transferOf: warEventId, lostCapital, capturedReserve }
             : { year, kind: 'fall', title: `${polities[b].name}の滅亡`, chain: [
                 // ループ 7 の P1-3: 段ごとに主語（対象）を書き、条件の計算値の対象と合わせる（占領 = 負けた側と勝った側、残りの領土 = 負けた側）
                 cE(`${polities[b].name}は${polities[a].name}に首都を奪われる`, fCapBy),
                 cE(`→ ${polities[b].name}には残る領土がない`, fLeft),
               ], facts: [fCapBy, fLeft], polities: [b, a], province: t,
-                outcome: { winner: a, loser: b, gained: [], how: 'fall' }, lostCapital });
+                outcome: { winner: a, loser: b, gained: [], how: 'fall' }, lostCapital, capturedReserve });
         } else {
           diag.capitalLost++;
           // 次の作業 8 周目: 残る州で首都の適合度の最も高い州へ移す（版 21 までは人口の最も多い州）

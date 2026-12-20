@@ -4,6 +4,7 @@
 //                 + 魔族の側（魔族の割合 × 補充率 × 上限。魔族は体内エネルギーで魔法を使い、周囲のマナで補充する。魔石は使わない）。
 import { CRYSTAL_DEMAND, DEPLETED, KIND_EFFECT, MAGI_TRADE, MAGI_YIELD, MIL_DEMAND, fact, snapshotAt, type Fact, type History } from './history';
 import { DEMON_MAGIC_CAP, REPLENISH_FULL, demonOrigin } from './demons';
+import { crystalReserveOrigin } from './crystalOrigin';
 
 export interface WealthExplanation {
   total: number;
@@ -100,11 +101,15 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
     chain.push(demonLine
       ? `領内は人の魔導適性がほとんどない → 人の魔導産業は育たない。${demonLine}`
       : '領内はマナが薄いか魔物の脅威が強く、魔導適性がほとんどなく、魔族もいない → 魔導産業は育たず、富は交易だけ');
+    // 次の作業 24 周目: 魔導適性がなくても魔石の配分（軍事・産業）はあるので、鉱床がない国はその出どころを書く（監査 C19・C77）
+    if (deposits === 0 && (use > 0 || milUse > 0)) {
+      chain.push(`魔石: 領内に魔石の鉱床がない。${crystalReserveOrigin(h, polity, year)?.text ?? ''}（産業への配分は需要の ${pct(use)}、軍事への配分は ${pct(milUse)}）`);
+    }
   } else {
     chain.push(
       deposits > 0
         ? `領内に魔石の鉱床が ${deposits} 州${depleted ? `（うち ${depleted} 州は枯渇）` : ''}。掘った魔石は国の備蓄（年間需要の ${reserveYears.toFixed(1)} 年分）に入る`
-        : `領内に魔石の鉱床がなく、掘れるのは小さな産地だけ（備蓄は年間需要の ${reserveYears.toFixed(1)} 年分）`,
+        : `領内に魔石の鉱床がない（鉱床でない州の結晶化は掘らずに地中に残る）。${use > 0 || milUse > 0 ? crystalReserveOrigin(h, polity, year)?.text ?? '' : '掘っておらず、魔石の配分もない'}（備蓄は年間需要の ${reserveYears.toFixed(1)} 年分）`,
       `→ 産業への配分は需要の ${pct(use)}、軍事への配分は ${pct(milUse)}（足りないときは ${pct(milShare)} を軍事に回す国の性格）`,
       `人の側: 魔導適性（マナの濃さ・近くの魔石、人口加重 ${aptitude.toFixed(2)}）× 産業への配分の充足率 → 魔道具の工房が動く`,
       ...(demonLine ? [`魔族の側: ${demonLine}`] : []),
