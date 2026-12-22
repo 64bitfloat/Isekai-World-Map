@@ -12,6 +12,7 @@ import { KOPPEN_INFO } from './climate';
 import { theocracyWhy } from './faithNotes';
 import { demonOrigin } from './demons';
 import { CRYSTAL_TIMING_LABEL, crystalTiming } from './crystalOrigin';
+import { URBAN_ASSUMPTIONS, URBAN_CAPITAL_K, URBAN_SHARE_MAX, URBAN_TRADE_K, nationUrbanization, type NationUrban } from './urbanization';
 
 export interface TraitMaterial<K extends string> {
   kind: K;
@@ -88,6 +89,8 @@ export interface NationTraits {
   magic: TraitMaterial<MagicUse> & { scale: number; dependency: number; sacred: boolean };
   outlook: TraitMaterial<Outlook> & { score: number };
   neighbors: TraitMaterial<NeighborTone> & { list: NeighborRelation[] };
+  /** 都市化率（推定。次の作業 26 周目）。値は urbanization.ts の nationUrbanization をそのまま持つ（表示専用の別計算はしない） */
+  urban: TraitMaterial<'estimate'> & { estimate: NationUrban };
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -644,7 +647,50 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   ];
   const story = claims.map((cs) => `${cs.map((c) => c.text).join('')}。`);
 
-  return { geography: geo, story, claims, industry, food, monsters, magic, outlook, neighbors, regime, specialties: sp };
+  const urban = urbanMaterial(h, id, year);
+  return { geography: geo, story, claims, industry, food, monsters, magic, outlook, neighbors, regime, specialties: sp, urban };
+}
+
+const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
+const popText = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : v >= 1e4 ? `${Math.round(v / 1e4)}万人` : `${Math.round(v)}人`);
+/**
+ * 都市化率（推定）の材料（次の作業 26 周目）。数値はすべて nationUrbanization の値で、文はその値を並べるだけ。
+ * 推定であること・根拠（余剰の食糧・交易・首都）・係数が仮置きであることを文に出し、計算済みの歴史的事実のようには書かない
+ */
+export function urbanMaterial(h: History, id: number, year: number): NationTraits['urban'] {
+  const u = nationUrbanization(h, id, year)!;
+  const per = (v: number) => (u.population > 0 ? v / u.population : 0);
+  const coefW = u.population > 0 ? u.provinces.reduce((a, p) => a + p.surplusCoef * p.population, 0) / u.population : 0;
+  const mobW = u.surplusPop > 0 ? u.provinces.reduce((a, p) => a + p.mobilization * p.surplusPop, 0) / u.surplusPop : 0;
+  const r = u.provinces[0]?.surplusRate ?? 0;
+  const chain = [
+    `推定の都市人口 ${popText(u.urbanPop)} / 国の人口 ${popText(u.population)} = ${pct1(u.rate)}（推定。記録の人口を都市と農村に分けた値ではなく、余剰の食糧・交易・首都から見積もった値）`,
+    `→ 内訳（国の人口に対する割合）: 余剰の食糧だけで ${pct1(per(u.parts.base))}、交易の項で +${pct1(per(u.parts.trade))}、首都の項で +${pct1(per(u.parts.capital))}`,
+    `→ 州ごとの見積もり: 都市人口 = 時代の基準 ${r.toFixed(3)}（穀物の生産のうち農民自身が食べる分を超える割合）× 余剰の係数（穀作の割合 × 今の人口を養えている割合）× 人口 × 動員率（(1 + 交易の通行量 × ${URBAN_TRADE_K} + 首都なら ${URBAN_CAPITAL_K}) / ${1 + URBAN_TRADE_K + URBAN_CAPITAL_K}）。州の人口の ${Math.round(URBAN_SHARE_MAX * 100)}% で切る`,
+    `→ 都市人口は余剰で養える人口（${popText(u.surplusPop)}）を超えない。交易・首都は余剰のうち都市へ回る割合を上げるだけで、他所の余剰を運び込む食糧の輸入は数えない`,
+    ...(u.noSurplusPopShare > 0 ? [`→ 余剰のない州（農耕が始まっていない、または穀作のない牧畜・漁労の州）に人口の ${pct1(u.noSurplusPopShare)} が住み、その州の推定の都市人口は 0`] : []),
+    `→ 首都州が国の人口に占める割合 ${pct1(u.capitalPopShare)} は首都への集中の指標で、都市化率ではない`,
+    `→ 係数（${URBAN_ASSUMPTIONS}）はすべて仮置きで、出典と照合していない。この推定は歴史の計算（交易・宗教・疫病など）には使っていない`,
+  ];
+  return {
+    kind: 'estimate',
+    label: `約 ${Math.round(u.rate * 100)}%（推定）`,
+    estimate: u,
+    facts: [
+      fact('都市化率（推定）= 推定の都市人口 / 国の人口', u.rate),
+      fact('推定の都市人口', u.urbanPop, undefined, undefined, '人'),
+      fact('余剰で養える人口の和（推定の都市人口の上限）', u.surplusPop, undefined, undefined, '人'),
+      fact('時代の基準（穀物の生産のうち農民自身が食べる分を超える割合、仮置き）', r),
+      fact('余剰の係数（穀作の割合 × 今の人口を養えている割合、人口加重）', coefW),
+      fact('動員率（余剰のうち都市へ回る割合、余剰加重）', mobW),
+      fact('内訳: 余剰の食糧だけの都市人口の割合', per(u.parts.base)),
+      fact('内訳: 交易の項による都市人口の割合', per(u.parts.trade)),
+      fact('内訳: 首都の項による都市人口の割合', per(u.parts.capital)),
+      fact('余剰のない州に住む人口の割合', u.noSurplusPopShare),
+      fact('首都州が国の人口に占める割合（都市化率ではない）', u.capitalPopShare),
+    ],
+    chain,
+  };
 }
 
 export const TONE_NAME = TONE_LABEL;

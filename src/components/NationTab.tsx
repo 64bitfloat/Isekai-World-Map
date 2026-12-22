@@ -885,6 +885,8 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
     ['魔法の使われ方', magicText(t.magic), t.magic.facts, t.magic.chain],
     ['気風', traitLabelText(t.outlook.label), t.outlook.facts, t.outlook.chain],
     ['近隣との関係', traitLabelText(t.neighbors.label), t.neighbors.facts, t.neighbors.chain],
+    // 都市化率（次の作業 26 周目）: 推定値。首都州の人口の割合とは別の値であることを小窓に出す
+    ['都市化率', { body: t.urban.label, meta: ['推定（余剰の食糧・交易・首都から見積もる。係数は仮置き）', `首都州の人口の割合 ${Math.round(t.urban.estimate.capitalPopShare * 100)}% とは別`] }, t.urban.facts, t.urban.chain],
     // 水源: 飲める水のある州の割合とマナ水の湖・川（飲用の上限は仮置きで、小窓に注記する）
     ['水源', { body: nationWaterText(t.geography.water), meta: [DRINKABLE_NOTE, ...(t.geography.water.aridLimited ? [ARID_WATER_NOTE] : [])] }, t.geography.facts.filter((f) => f.label.startsWith('飲める水源') || f.label.startsWith('マナ水')), []],
   ];
