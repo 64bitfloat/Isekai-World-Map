@@ -1271,6 +1271,47 @@ export const reachAt = (year: number) => 40 + 80 * smoothstep(0, HISTORY_YEARS, 
 /** 農耕で実現できる人口（収容力に対する比）: 農法・道具の改良で上がる */
 export const farmFracAt = (year: number) => 0.015 + 0.135 * smoothstep(0, HISTORY_YEARS, year);
 
+// ---- 干ばつ・農耕の伝播の式と人口の後追いの速さ（次の作業 30 周目に関数・定数へ切り出しただけ。値・乱数の引き方は同じ）。
+// climateShift.ts が、記録に残していない毎ターンの干ばつを同じ乱数の列から作り直すのに使う
+/** 干ばつの効きやすさの乾燥の重み（州都の気候区分と年降水） */
+export function aridityWeight(world: World, p: Pick<Province, 'center'>): number {
+  const k = world.climate.koppen[p.center];
+  return k === Koppen.BW ? 1 : k === Koppen.BS ? 0.6 : smoothstep(900, 300, world.climate.precipitation[p.center]) * 0.5;
+}
+/** 農耕が隣の州から 1 ターンに伝わる確率（dT = 州都の年平均気温の差） */
+export const farmingSpreadChance = (dT: number, l: Pick<ProvinceLink, 'barrier' | 'kind'>, nomadic: boolean) =>
+  0.35 * Math.exp(-dT / 4) * (1 - 0.8 * l.barrier) * (l.kind === 'sea' ? 0.3 : 1) * (nomadic ? 0.25 : 1);
+export interface DroughtZone { province: number; severity: number }
+/** そのターンの干ばつ域（1〜3 か所の中心の州と強さ）を引く */
+export function drawDroughtZones(trng: Rng, n: number): DroughtZone[] {
+  const k = trng.int(1, 3);
+  const out: DroughtZone[] = [];
+  for (let m = 0; m < k; m++) {
+    const province = trng.int(0, n - 1);
+    out.push({ province, severity: trng.range(0.25, 0.6) });
+  }
+  return out;
+}
+/** 干ばつ域 → 州ごとの干ばつの強さ（人口の目標が下がる割合） */
+export function droughtField(P: readonly Pick<Province, 'center'>[], arid: ArrayLike<number>, zones: readonly DroughtZone[]): Float32Array {
+  const g = getGrid();
+  const d = new Float32Array(P.length);
+  for (const z of zones) {
+    const c = P[z.province].center;
+    for (let i = 0; i < P.length; i++) {
+      const a = P[i].center;
+      const dot = g.vx[a] * g.vx[c] + g.vy[a] * g.vy[c] + g.vz[a] * g.vz[c];
+      const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
+      d[i] = Math.max(d[i], z.severity * Math.exp(-((km / 1500) ** 2)) * (0.4 + 0.6 * arid[i]));
+    }
+  }
+  return d;
+}
+/** 人口が目標へ近づく 1 ターンの割合（目標より少ないとき / 多いとき） */
+export const POP_FOLLOW = { rise: 0.18, fall: 0.5 } as const;
+/** 凶作の条件: 干ばつの強さ > drought、人口 > 目標 × over */
+export const FAMINE_RULE = { drought: 0.25, over: 1.08 } as const;
+
 // ------------------------------------------------------------------ 名前
 const SYL_SETS = [
   ['ア', 'ル', 'カ', 'ディ', 'ア', 'ス', 'ラ', 'ン', 'テ', 'ミ', 'ヴァ', 'ロ'],
@@ -1423,10 +1464,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   // ---- 州の静的な性質
   const lat = P.map((p) => (g.rowLat[Math.floor(p.center / g.W)] * 180) / Math.PI);
   const temp = P.map((p) => world.climate.temperature[p.center]);
-  const arid = P.map((p) => {
-    const k = world.climate.koppen[p.center];
-    return k === Koppen.BW ? 1 : k === Koppen.BS ? 0.6 : smoothstep(900, 300, world.climate.precipitation[p.center]) * 0.5;
-  });
+  const arid = P.map((p) => aridityWeight(world, p));
   const irrigated = P.map((p) => p.cells.some((c) => eco.irrigable[c] === 1));
   /** 遊牧の州と越えやすい陸の境で接する定住の州（遊牧民との境） */
   const nomadFrontier = P.map((p) => !p.nomadic && p.links.some((l) => l.kind !== 'sea' && l.barrier < NOMAD_FRONTIER_BARRIER && P[l.to].nomadic));
@@ -1899,21 +1937,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   };
 
   // ---- 干ばつ: 毎ターン数か所に大規模な干ばつ域（半径 ~1500km）。乾燥地ほど影響が大きい
-  const droughtAt = (trng: Rng) => {
-    const d = new Float32Array(n);
-    const k = trng.int(1, 3);
-    for (let m = 0; m < k; m++) {
-      const c = P[trng.int(0, n - 1)].center;
-      const sev = trng.range(0.25, 0.6);
-      for (let i = 0; i < n; i++) {
-        const a = P[i].center;
-        const dot = g.vx[a] * g.vx[c] + g.vy[a] * g.vy[c] + g.vz[a] * g.vz[c];
-        const km = Math.acos(Math.max(-1, Math.min(1, dot))) * 6371;
-        d[i] = Math.max(d[i], sev * Math.exp(-((km / 1500) ** 2)) * (0.4 + 0.6 * arid[i]));
-      }
-    }
-    return d;
-  };
+  const droughtAt = (trng: Rng) => droughtField(P, arid, drawDroughtZones(trng, n));
 
   const ownedBy = (id: number) => {
     const out: number[] = [];
@@ -2876,7 +2900,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         const j = l.to;
         if (Number.isNaN(agri[j]) || agri[j] > year) continue;
         const dT = Math.abs(temp[i] - temp[j]);
-        const p = 0.35 * Math.exp(-dT / 4) * (1 - 0.8 * l.barrier) * (l.kind === 'sea' ? 0.3 : 1) * (P[i].nomadic ? 0.25 : 1);
+        const p = farmingSpreadChance(dT, l, P[i].nomadic);
         if (p > best) { best = p; from = j; }
       }
       if (from >= 0 && trng.next() < best) {
@@ -2919,9 +2943,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 魔導産業（魔道具による揚水・土壌の賦活・治癒）が農耕の生産性を上げる
       const target = P[i].capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
       targetYr[i] = target;
-      if (pop[i] > target * 1.08 && farming && drought[i] > 0.25) famineUntil[i] = year + HISTORY_STEP;
+      if (pop[i] > target * FAMINE_RULE.over && farming && drought[i] > FAMINE_RULE.drought) famineUntil[i] = year + HISTORY_STEP;
       const before = pop[i];
-      pop[i] += (target - pop[i]) * (pop[i] < target ? 0.18 : 0.5);
+      pop[i] += (target - pop[i]) * (pop[i] < target ? POP_FOLLOW.rise : POP_FOLLOW.fall);
       pop[i] = Math.max(pop[i], 0);
       // 飢饉の死亡（別勘定）: このターンに凶作になった州の人口の更新での減少
       if (famineUntil[i] === year + HISTORY_STEP && pop[i] < before) famineDecline += before - pop[i];

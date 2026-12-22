@@ -224,6 +224,17 @@ export function classifySoil(o: {
   return Soil.Cambisol;
 }
 
+/** 農耕の制限要因のうち気候で決まる 3 つ（年平均気温 t・年較差 amp・年降水 p から）。climateShift.ts の感度の計算も同じ式を使う */
+export function farmClimateFactors(o: { t: number; amp: number; p: number; elevation: number; irrigable: boolean; iced: boolean }): { temp: number; water: number; health: number } {
+  const temp = o.iced ? 0 : smoothstep(9, 18, o.t + o.amp / 2) * (1 - 0.4 * smoothstep(-8, -25, o.t - o.amp / 2));
+  // 水: 降水 / 蒸発散。灌漑できる大河があれば乾燥地でも耕作できる
+  const rain = smoothstep(0.35, 1.0, o.p / potentialEvapotranspiration(o.t));
+  const water = o.irrigable ? Math.max(rain, 0.9) : rain;
+  // 風土病（マラリアなど）: 高温多湿の低地
+  const health = 1 - 0.4 * smoothstep(20, 26, o.t) * smoothstep(1000, 2200, o.p) * (1 - smoothstep(800, 1800, o.elevation));
+  return { temp, water, health };
+}
+
 export function computeEcology(world: World): EcologyField {
   const g = getGrid();
   const N = g.N;
@@ -301,14 +312,10 @@ export function computeEcology(world: World): EcologyField {
     fertility[i] = SOIL_INFO[s].fertility;
 
     // ---- 農耕の制限要因（すべて 0..1, 掛け算 = リービッヒの最小律に近い）
-    const temp = world.ice[i] > 50 ? 0 : smoothstep(9, 18, tWarm) * (1 - 0.4 * smoothstep(-8, -25, t - amp / 2));
-    // 水: 降水 / 蒸発散。灌漑できる大河があれば乾燥地でも耕作できる
-    const rain = smoothstep(0.35, 1.0, aridity);
-    const water = irrigable[i] ? Math.max(rain, 0.9) : rain;
+    // 気温・水・風土病の係数は farmClimateFactors（次の作業 30 周目に切り出し。式・値は同じ）
+    const { temp, water, health } = farmClimateFactors({ t, amp, p, elevation: e, irrigable: irrigable[i] === 1, iced: world.ice[i] > 50 });
     const soilF = 0.1 + 0.9 * Math.pow(fertility[i], 1.3);
     const slopeF = 1 - smoothstep(6, 25, maxS);
-    // 風土病（マラリアなど）: 高温多湿の低地
-    const health = 1 - 0.4 * smoothstep(20, 26, t) * smoothstep(1000, 2200, p) * (1 - smoothstep(800, 1800, e));
     fT[i] = temp; fW[i] = water; fS[i] = soilF; fG[i] = slopeF; fH[i] = health;
     const agri = MAX_AGRI_DENSITY * temp * water * soilF * slopeF * health;
     agriculture[i] = agri;

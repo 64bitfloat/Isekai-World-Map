@@ -71,6 +71,7 @@ import { CAPITAL_CONVERT_CHAIN_SCOPE_NOTE, ORIGIN_AUDIT_SCOPE_NOTE, auditCapital
 import { provinceName } from '../engine/capitals';
 import { eventRecordStatus, personRecordStatus, type RecordStatusInfo } from '../engine/literacy';
 import { eventOutbreaks, outbreakText } from '../engine/contactOutbreak';
+import { climateText, nationClimate } from '../engine/climateShift';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -298,6 +299,25 @@ export function OutbreakLines({ h, k }: { h: History; k: number }) {
   );
 }
 
+/**
+ * 次の作業 30 周目: 国の気候の変化の推定（climateShift.ts の読み取り関数の結果をそのまま出す。表示専用の計算はしない）。
+ * 歴史の計算の干ばつ・凶作（計算済み）と並べ、平年からのずれが推定であることを区別して出す
+ */
+export function ClimateLine({ h, id, year }: { h: History; id: number; year: number }) {
+  const c = nationClimate(h, id, year);
+  if (!c) return null;
+  const t = climateText(c);
+  return (
+    <div className="mt-1 text-[10px] text-slate-400" data-testid="nation-climate" data-state={c.state}>
+      <InfoTip label={`気候の変化: ${t.label}`}>
+        <p className="text-slate-200">{t.text}</p>
+        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{n}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      </InfoTip>
+    </div>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -353,6 +373,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       )}
       {h.events.indexOf(e) >= 0 && <RecordStatusLine info={eventRecordStatus(h, h.events.indexOf(e))} testId="event-record-status" />}
       {e.kind === 'voyage' && h.events.indexOf(e) >= 0 && <OutbreakLines h={h} k={h.events.indexOf(e)} />}
+      {e.kind === 'famine' && e.polities.length > 0 && <ClimateLine h={h} id={e.polities[0]} year={e.year} />}
       {(() => {
         const idx = h.events.indexOf(e);
         const people = idx >= 0 ? personsOf(h).filter((x) => x.event === idx) : [];
@@ -966,6 +987,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
           );
         })}
       </dl>
+      <ClimateLine h={h} id={id} year={year} />
     </div>
   );
 }
