@@ -6162,3 +6162,4 @@ Claude Code のセッションでは `npx` / `npm` の実行に承認が要り�
 - `src/engine/__tests__/nextP26.test.ts`（新規、§6）
 - `docs/fix-report.md`（この節）
 - clone の外: `~/workspace/isekai-map/audit-tools/consistency-audit.ts`（§4。C82〜C86 の追加だけ）、`~/workspace/isekai-map/audit-tools/consistency-audit-next-p26.txt`（新規、§4 の合算）。`audit-result.json` は上書きしていない
+- 追補（調整役、2026-12-22）: 初回push d8a27b4 のPages CI（run 51027898976）は npm test の loopR8 で失敗した。表示文「歴史の計算（交易・宗教・疫病など）には使っていない」の「疫病」が未計算出来事の語として検出されたため（否定の文脈として認められなかった）、文を「歴史の計算（交易・宗教の成立など）には使っていない」に直し、nextP26 の期待語も合わせて loopR8 25件通過を確認して追補pushした。式・値・監査は不変。

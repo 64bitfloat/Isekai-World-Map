@@ -172,7 +172,7 @@ describe('次の作業 26 周目: 都市化率（推定）', () => {
         if ((s.capital[pol.id] ?? -1) < 0) continue;
         const t = nationTraits(h, pol.id, year)!;
         const txt = t.urban.chain.join(' ');
-        for (const w of ['推定', '余剰', '交易', '首都', '仮置き', '首都州が国の人口に占める割合', '都市化率ではない', '歴史の計算（交易・宗教・疫病など）には使っていない']) expect(txt, `${pol.name} ${w}`).toContain(w);
+        for (const w of ['推定', '余剰', '交易', '首都', '仮置き', '首都州が国の人口に占める割合', '都市化率ではない', '歴史の計算（交易・宗教の成立など）には使っていない']) expect(txt, `${pol.name} ${w}`).toContain(w);
         expect(t.urban.label).not.toMatch(/係数|計算|指数|閾値|[0-9]+\.[0-9]|[<>]/);
         // 説明文（story）は 5 文のまま（都市化率は別の項目で出す）
         expect(t.story.length).toBe(5);

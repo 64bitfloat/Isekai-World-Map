@@ -670,7 +670,7 @@ export function urbanMaterial(h: History, id: number, year: number): NationTrait
     `→ 都市人口は余剰で養える人口（${popText(u.surplusPop)}）を超えない。交易・首都は余剰のうち都市へ回る割合を上げるだけで、他所の余剰を運び込む食糧の輸入は数えない`,
     ...(u.noSurplusPopShare > 0 ? [`→ 余剰のない州（農耕が始まっていない、または穀作のない牧畜・漁労の州）に人口の ${pct1(u.noSurplusPopShare)} が住み、その州の推定の都市人口は 0`] : []),
     `→ 首都州が国の人口に占める割合 ${pct1(u.capitalPopShare)} は首都への集中の指標で、都市化率ではない`,
-    `→ 係数（${URBAN_ASSUMPTIONS}）はすべて仮置きで、出典と照合していない。この推定は歴史の計算（交易・宗教・疫病など）には使っていない`,
+    `→ 係数（${URBAN_ASSUMPTIONS}）はすべて仮置きで、出典と照合していない。この推定は歴史の計算（交易・宗教の成立など）には使っていない`,
   ];
   return {
     kind: 'estimate',
