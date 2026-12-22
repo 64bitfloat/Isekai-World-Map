@@ -5,6 +5,7 @@ import { Pencil } from 'lucide-react';
 import type { History } from '../engine/history';
 import { getGrid } from '../engine/sphere';
 import { CATEGORY_LABEL, SPECIALTY_LQ, aggregateRoundingCheck, ceilSig, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
+import { goodShare, goodShareText } from '../engine/goodsShare';
 import { ClaimLegend, ClaimLine } from './NationTab';
 import { InfoTip, SectionTitle } from './ui';
 
@@ -55,7 +56,22 @@ function ItemBasis({ x }: { x: SpecialtyItem }) {
   );
 }
 
-function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id: string, name: string) => void }) {
+/** 次の作業 35 周目: 国内と輸出の割合（goodsShare.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function ShareLine({ h, id, year, good }: { h: History; id: number; year: number; good: string }) {
+  const s = goodShare(h, id, year, good);
+  if (!s) return null;
+  const t = goodShareText(h, s);
+  return (
+    <div className="mt-0.5 text-[10px] text-slate-300" data-testid="specialty-share" data-good={good} data-state={s.state}>
+      <InfoTip label={`行き先: ${t.label}`}>
+        <p className="text-slate-200">{t.text}</p>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      </InfoTip>
+    </div>
+  );
+}
+
+function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: number; year: number; onRename: (id: string, name: string) => void }) {
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState(x.name);
   const P = h.map.provinces;
@@ -95,6 +111,7 @@ function Item({ x, h, onRename }: { x: SpecialtyItem; h: History; onRename: (id:
           }).join('・')}
         </p>
       </div>
+      <ShareLine h={h} id={id} year={year} good={x.id} />
       <div className="mt-0.5 text-[10px] text-slate-500">
         <InfoTip label="なぜ特産か">
           <ItemBasis x={x} />
@@ -125,7 +142,7 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
               <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
                 3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と、鉱物のモデル上の豊度・成因候補（地球の代表値の概数で仮置き。実際の鉱床は確かめていない）。
                 2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる州で 適性 × 人口（× 交易路）。
-                実際の生産量・交易量ではない。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
+                実際の生産量・交易量ではない（産物ごとの「行き先」の量と割合は、この指数に仮置きの必要量を掛けた推定）。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
               </p>
               <ClaimLegend />
             </>
@@ -135,7 +152,7 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
         </SectionTitle>
         {sp.items.length === 0 && <p className="text-[11px] text-slate-500">世界の平均より生産代理指数が偏っている産物はない。</p>}
         <div className="space-y-1">
-          {sp.items.map((x) => <Item key={x.id} x={x} h={h} onRename={rename} />)}
+          {sp.items.map((x) => <Item key={x.id} x={x} h={h} id={id} year={year} onRename={rename} />)}
         </div>
       </div>
       {sp.potential.length > 0 && (
@@ -169,7 +186,7 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
         </SectionTitle>
         {sp.mana.length === 0 && <p className="text-[11px] text-slate-500">マナ由来の目立った産物はない。</p>}
         <div className="space-y-1">
-          {sp.mana.map((x) => <Item key={x.id} x={x} h={h} onRename={rename} />)}
+          {sp.mana.map((x) => <Item key={x.id} x={x} h={h} id={id} year={year} onRename={rename} />)}
         </div>
       </div>
     </div>

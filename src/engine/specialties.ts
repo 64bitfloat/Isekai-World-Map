@@ -842,6 +842,10 @@ export function provinceAvailableFrom(h: History, defId: string): Float64Array {
   const k = DEFS.findIndex((d) => d.id === defId);
   return staticOf(h).availFrom[k];
 }
+/** 州ごとの生産代理指数（特産の判定と同じ値。次の作業 35 周目で、産物の量の割り振りに使う） */
+export function provinceProductionIndex(h: History, defId: string, year: number): Float32Array {
+  return productionAt(h, year).prod[DEFS.findIndex((d) => d.id === defId)];
+}
 export const specialtyHearth = (h: History, defId: string) => staticOf(h).hearth[DEFS.findIndex((d) => d.id === defId)];
 export const provinceEnv = (h: History, i: number) => staticOf(h).env[i];
 /** すべての栽培化・発明の地と年（テスト用） */

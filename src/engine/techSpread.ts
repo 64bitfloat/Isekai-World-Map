@@ -193,8 +193,14 @@ export function techSites(h: History, s: Snapshot): TechSite[] {
   }));
 }
 
-/** 国の組 → 最後に戦った年の一覧（戦争の記録の攻撃側・防衛側） */
-function warYears(h: History): Map<string, number[]> {
+/** 交易網の区間が水運か（(3) の水運と同じ判定: 両端に良い港がある海路、または同じ水系の可航の川でつながる） */
+export function edgeByWater(h: History, e: { a: number; b: number; sea: boolean }): boolean {
+  const b = baseOf(h);
+  return e.sea ? b.port[e.a] && b.port[e.b] : [...b.nav[e.a]].some((x) => b.nav[e.b].has(x));
+}
+
+/** 国の組（番号の小さい方:大きい方）→ 戦った年の一覧（戦争の記録の攻撃側・防衛側） */
+export function warYears(h: History): Map<string, number[]> {
   const out = new Map<string, number[]>();
   for (const e of h.events) if (e.kind === 'war' && e.roles) {
     const k = pairKey(e.roles.attacker, e.roles.defender);
@@ -239,7 +245,7 @@ export function spreadTech(h: History, defs: readonly TechDef[], k: SpreadParams
       for (const e of tr.edges) for (const [a, c] of [[e.a, e.b], [e.b, e.a]] as const) {
         const q = b.index.get(a * n + c)!;
         flow[q] = e.flow;
-        water[q] = (e.sea ? b.port[a] && b.port[c] : [...b.nav[a]].some((x) => b.nav[c].has(x))) ? 1 : 0;
+        water[q] = edgeByWater(h, e) ? 1 : 0;
       }
     }
     const moved = new Float64Array(E), t = turnOf.get(y);
