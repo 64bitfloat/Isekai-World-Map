@@ -70,6 +70,7 @@ import { chainConflict, eventOriginClaims } from '../engine/originClaims';
 import { CAPITAL_CONVERT_CHAIN_SCOPE_NOTE, ORIGIN_AUDIT_SCOPE_NOTE, auditCapitalConvertChain, capitalConvertChainGradeLabel, originEvidence } from '../engine/claimAudit';
 import { provinceName } from '../engine/capitals';
 import { eventRecordStatus, personRecordStatus, type RecordStatusInfo } from '../engine/literacy';
+import { eventOutbreaks, outbreakText } from '../engine/contactOutbreak';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -272,6 +273,31 @@ export function RecordStatusLine({ info, testId }: { info: RecordStatusInfo; tes
   );
 }
 
+/**
+ * 次の作業 29 周目: 外洋の出来事（発見・交易・植民・初接触の人口減少）に、接触による病気の流行の起こりやすさと被害の規模の推定（contactOutbreak.ts の読み取り関数の結果をそのまま出す。
+ * 表示専用の計算はしない）。歴史の計算の初接触の人口減少（計算済み）と並べ、推定であることを区別して出す
+ */
+export function OutbreakLines({ h, k }: { h: History; k: number }) {
+  const list = eventOutbreaks(h, k);
+  if (list.length === 0) return null;
+  return (
+    <div className="text-[10px] text-slate-400" data-testid="event-outbreak">
+      {list.map((est, j) => {
+        const t = outbreakText(est);
+        return (
+          <div key={j} data-side={est.side} data-shared={est.shared ? '1' : '0'}>
+            <InfoTip label={`病気の流行（推定）: ${est.shared ? '接触済み 0' : `被害の推定 ${(est.damage * 100).toFixed(1)}%`}（まとまり #${est.group}）`}>
+              <p className="text-slate-200">{t.text}</p>
+              <p className="mt-1 text-amber-200">{t.computedText}</p>
+              <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+            </InfoTip>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -326,6 +352,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         </div>
       )}
       {h.events.indexOf(e) >= 0 && <RecordStatusLine info={eventRecordStatus(h, h.events.indexOf(e))} testId="event-record-status" />}
+      {e.kind === 'voyage' && h.events.indexOf(e) >= 0 && <OutbreakLines h={h} k={h.events.indexOf(e)} />}
       {(() => {
         const idx = h.events.indexOf(e);
         const people = idx >= 0 ? personsOf(h).filter((x) => x.event === idx) : [];
