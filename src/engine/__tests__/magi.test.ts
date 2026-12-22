@@ -194,7 +194,11 @@ describe('国家の特色の材料（計算値による分類）', () => {
       // 優先度 1 で歴史が変わり、この世界に遊牧民との境だけの辺境伯領が現れた）
       const march = v(t.monsters, '政体が魔物の脅威から生まれた辺境伯領') === 1;
       if (march || T >= 0.3) expect(t.monsters.kind).toBe('conflict');
-      else if (T < 0.1) expect(t.monsters.kind).toBe('indifferent');
+      else if (T < 0.1) {
+        // 次の作業 32 周目: 脅威が低い国は魔族の割合で分ける（以前はすべて無関心で、魔族が多く住む国まで「関わらない」になっていた）
+        const share = v(t.monsters, '住民のうち魔族の割合');
+        expect(t.monsters.kind).toBe(share >= 0.05 ? 'coexist' : share >= 0.01 ? 'partial' : 'indifferent');
+      }
       // 気風は同時代の諸国の上位・下位 25% の値と比べる（閾値は facts の test に書いてある）
       const sc = v(t.outlook, '合計'), hi = v(t.outlook, '同時代の諸国の上位'), lo = v(t.outlook, '同時代の諸国の下位');
       expect(t.outlook.kind).toBe(sc >= hi ? 'innovative' : sc <= lo ? 'conservative' : 'middle');

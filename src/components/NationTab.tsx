@@ -73,6 +73,8 @@ import { eventRecordStatus, personRecordStatus, type RecordStatusInfo } from '..
 import { eventOutbreaks, outbreakText } from '../engine/contactOutbreak';
 import { climateText, nationClimate } from '../engine/climateShift';
 import { herdText, nationHerds } from '../engine/domestication';
+import { crystalText, nationCrystal } from '../engine/crystalDepletion';
+import { demonLandText, nationDemonLand } from '../engine/demonLand';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -336,6 +338,31 @@ export function HerdLine({ h, id, year }: { h: History; id: number; year: number
       </InfoTip>
     </div>
   );
+}
+
+/** 推定の 1 行と小窓: 推定の文・計算済みの文（色で区別）・注記の順（次の作業 32 周目） */
+function EstimateLine({ name, t, ...data }: { name: string; t: { label: string; text: string; computed: string[]; notes: string[] }; 'data-testid': string; 'data-state': string }) {
+  return (
+    <div className="mt-1 text-[10px] text-slate-400" {...data}>
+      <InfoTip label={`${name}: ${t.label}`}>
+        <p className="text-slate-200">{t.text}</p>
+        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{n}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      </InfoTip>
+    </div>
+  );
+}
+
+/** 次の作業 32 周目: 人の人口と切り離した魔族の人口の推定（demonLand.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function DemonLandLine({ h, id, year }: { h: History; id: number; year: number }) {
+  const c = nationDemonLand(h, id, year);
+  return c && <EstimateLine name="魔族の多い土地" t={demonLandText(c)} data-testid="nation-demon-land" data-state={c.own.majority.length ? 'majority' : 'none'} />;
+}
+
+/** 次の作業 32 周目: 魔石の残存年数・枯渇の時期・代替の推定（crystalDepletion.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function CrystalLine({ h, id, year }: { h: History; id: number; year: number }) {
+  const c = nationCrystal(h, id, year);
+  return c && <EstimateLine name="魔石の見通し" t={crystalText(h, c)} data-testid="nation-crystal" data-state={c.state} />;
 }
 
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
@@ -967,7 +994,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
     ['特化部門', { body: `${ind.body}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, meta: ind.meta }, t.industry.facts, t.industry.chain],
     ['統治の形', traitLabelText(t.regime.label), t.regime.facts, t.regime.chain],
     ['食の基盤', traitLabelText(t.food.label), t.food.facts, t.food.chain],
-    ['魔物との関係', traitLabelText(t.monsters.label), t.monsters.facts, t.monsters.chain],
+    ['魔物・魔族との関係', traitLabelText(t.monsters.label), t.monsters.facts, t.monsters.chain],
     ['魔法の使われ方', magicText(t.magic), t.magic.facts, t.magic.chain],
     ['気風', traitLabelText(t.outlook.label), t.outlook.facts, t.outlook.chain],
     ['近隣との関係', traitLabelText(t.neighbors.label), t.neighbors.facts, t.neighbors.chain],
@@ -1009,6 +1036,8 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
       </dl>
       <ClimateLine h={h} id={id} year={year} />
       <HerdLine h={h} id={id} year={year} />
+      <DemonLandLine h={h} id={id} year={year} />
+      <CrystalLine h={h} id={id} year={year} />
     </div>
   );
 }

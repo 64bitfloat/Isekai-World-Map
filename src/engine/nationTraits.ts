@@ -10,7 +10,7 @@ import { specialtiesOf, type NationSpecialties } from './specialties';
 import { explainWealth } from './wealth';
 import { KOPPEN_INFO } from './climate';
 import { theocracyWhy } from './faithNotes';
-import { demonOrigin } from './demons';
+import { TRADE_SHARE, demonOrigin } from './demons';
 import { CRYSTAL_TIMING_LABEL, crystalTiming } from './crystalOrigin';
 import { URBAN_ASSUMPTIONS, URBAN_CAPITAL_K, URBAN_SHARE_MAX, URBAN_TRADE_K, nationUrbanization, type NationUrban } from './urbanization';
 
@@ -24,7 +24,7 @@ export interface TraitMaterial<K extends string> {
 
 export type IndustryKind = 'magi' | 'trade' | 'mining' | 'farming' | 'herding' | 'fishing';
 export type FoodBase = 'farming' | 'herding' | 'fishing';
-export type MonsterRelation = 'conflict' | 'wary' | 'coexist' | 'indifferent';
+export type MonsterRelation = 'conflict' | 'wary' | 'coexist' | 'partial' | 'indifferent';
 export type MagicUse = 'industry' | 'military' | 'balanced' | 'little' | 'demonic';
 export type Outlook = 'innovative' | 'middle' | 'conservative';
 export type NeighborTone = 'hostile' | 'tense' | 'friendly' | 'distant';
@@ -106,7 +106,26 @@ export const INDUSTRY_LABEL: Record<IndustryKind, string> = {
   fishing: '漁業',
 };
 export const FOOD_LABEL: Record<FoodBase, string> = { farming: '農耕', herding: '牧畜', fishing: '漁業' };
-export const MONSTER_LABEL: Record<MonsterRelation, string> = { conflict: '対立', wary: '警戒', coexist: '共存', indifferent: '無関心' };
+export const MONSTER_LABEL: Record<MonsterRelation, string> = { conflict: '対立', wary: '警戒', coexist: '共存', partial: '一部で共存', indifferent: '無関心' };
+/** 魔物の脅威（人口加重）がこれ以上なら「対立」、MONSTER_THREAT_LOW 未満なら魔族の割合で分ける（仮置き） */
+export const MONSTER_THREAT_HIGH = 0.3;
+export const MONSTER_THREAT_LOW = 0.1;
+/** 脅威が低い国で、住民のうち魔族の割合がこれ以上なら「共存」（仮置き。言語接触の「交易で会う」の下限と同じ値） */
+export const DEMON_COEXIST_MIN = TRADE_SHARE;
+/** 脅威が低い国で、魔族の割合がこれ以上なら「一部で共存」、未満だけを「無関心」にする（仮置き） */
+export const DEMON_PRESENT_MIN = 0.01;
+/**
+ * 魔物・魔族との関係の分類（次の作業 32 周目）。魔物の脅威と、住民のうち魔族の割合の 2 つで決める。
+ *  - 魔物の脅威から生まれた辺境伯領、または脅威 ≥ 0.3 → 対立
+ *  - 脅威 0.1〜0.3 → マナを崇める・研究する国なら共存、そうでなければ警戒
+ *  - 脅威 < 0.1 → 魔族の割合 ≥ 5% なら共存、1〜5% なら一部で共存、1% 未満なら無関心
+ * 以前は脅威 < 0.1 をすべて無関心にしていたので、魔族が何百万人も住む国が「ほとんど関わらない」になっていた
+ */
+export function monsterRelationOf(x: { threat: number; marchMonsters: boolean; spiritual: boolean; demonShare: number }): MonsterRelation {
+  if (x.marchMonsters || x.threat >= MONSTER_THREAT_HIGH) return 'conflict';
+  if (x.threat >= MONSTER_THREAT_LOW) return x.spiritual ? 'coexist' : 'wary';
+  return x.demonShare >= DEMON_COEXIST_MIN ? 'coexist' : x.demonShare >= DEMON_PRESENT_MIN ? 'partial' : 'indifferent';
+}
 /** 魔法の使われ方: 実際に測った量（魔石の充足率）に合わせた名前 */
 /** 魔石の実際の充足率の差がこれ以内なら「ほぼ同じ」。差の向きと分類の不等号が必ず一致する */
 export const MAGIC_MARGIN = 0.1;
@@ -279,6 +298,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   const mine: number[] = [];
   let pop = 0, threat = 0, martial = 0, arcane = 0, traffic = 0, temp = 0, precip = 0;
   let agri = 0, herd = 0, fish = 0;
+  let demons = 0, demonContactPop = 0;
   let manaIdx = 0, ley = 0, agg = 0, npp = 0, coastalPop = 0, riverMouths = 0, crystalProvinces = 0;
   const climPop = new Map<number, number>();
   const by = world.mana.crystalBy;
@@ -291,6 +311,9 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     const pr = P[i];
     pop += p;
     threat += p * pr.threat;
+    const od = demonOrigin(world, P, i);
+    demons += p * od.perHuman;
+    if (od.share >= DEMON_COEXIST_MIN) demonContactPop += p;
     martial += p * pr.martial;
     arcane += p * pr.arcane;
     traffic += p * (tr.traffic[i] ?? 0);
@@ -413,12 +436,19 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   // ---- 魔物との関係
   const spiritual = relKind === 'spring' || relKind === 'arcane' || kind === 'arcane' || kind === 'theocracy';
   const spiritualWhy = relKind === 'spring' || relKind === 'arcane' ? `国教が${RELIGION_KIND[relKind]}` : kind === 'arcane' ? '魔導国（マナを研究する国）' : kind === 'theocracy' ? theocracyWhy(basis) : '';
-  const monsterKind: MonsterRelation = marchMonsters || T >= 0.3 ? 'conflict' : T < 0.1 ? 'indifferent' : spiritual ? 'coexist' : 'wary';
+  const monsterKind = monsterRelationOf({ threat: T, marchMonsters, spiritual, demonShare: w.demonShare });
+  const demonPct = sharePct(w.demonShare, [DEMON_PRESENT_MIN, DEMON_COEXIST_MIN]);
+  const demonLine = demons >= 1 ? `魔族は住民の ${demonPct}（${popText(demons)}、概算）` : '領内に魔族はいない（概算で 1 人未満）';
+  const demonContactShare = pw(demonContactPop);
+  const lowThreat = T < MONSTER_THREAT_LOW;
   const monsters: NationTraits['monsters'] = {
     kind: monsterKind,
     label: MONSTER_LABEL[monsterKind],
     facts: [
-      fact('魔物の脅威（人口加重）', T, '≥ 0.3 対立 / < 0.1 無関心', T >= 0.3 || T < 0.1),
+      fact('魔物の脅威（人口加重）', T, `≥ ${MONSTER_THREAT_HIGH} 対立 / < ${MONSTER_THREAT_LOW} は魔族の割合で分ける`, T >= MONSTER_THREAT_HIGH || lowThreat),
+      fact('住民のうち魔族の割合', w.demonShare, `脅威 < ${MONSTER_THREAT_LOW} のとき ≥ ${DEMON_COEXIST_MIN} 共存 / ≥ ${DEMON_PRESENT_MIN} 一部で共存 / 未満 無関心（仮置き）`, lowThreat ? w.demonShare >= DEMON_PRESENT_MIN : undefined),
+      fact('領内の魔族の人口（概算）', demons, undefined, undefined, '人'),
+      fact(`魔族が住民の ${DEMON_COEXIST_MIN * 100}% 以上の州に住む人の割合（分類には使わない）`, demonContactShare),
       fact('政体が魔物の脅威から生まれた辺境伯領（成立理由に「魔物の脅威」）', marchMonsters ? 1 : 0, '= 1 なら対立'),
       fact('政体が遊牧民との境から生まれた辺境伯領（魔物との関係の分類には使わない）', marchNomads ? 1 : 0),
       fact('マナを崇める・研究する国（泉の信仰・魔導の学派・魔導国・教国）', spiritual ? 1 : 0, '脅威が中程度のとき = 1 なら共存、0 なら警戒'),
@@ -426,10 +456,14 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
     chain: [
       `領内の魔物の脅威は ${pct(T)}${marchMonsters ? '。国は魔物と戦う辺境伯領として生まれた' : marchNomads ? '。国は遊牧民との境を守る辺境伯領として生まれた（魔物とは関係しない）' : ''}`,
-      monsterKind === 'conflict' ? '→ 分類は「対立」: 魔物は日常の脅威で、戦う相手とみなされやすい（解釈）'
-      : monsterKind === 'indifferent' ? '→ 分類は「無関心」: 魔物は暮らしにほとんど関わらない（解釈）'
+      `${demonLine}${demonContactShare >= 0.005 ? `。人の ${pct(demonContactShare)} は、魔族が住民の ${DEMON_COEXIST_MIN * 100}% 以上の州に住む` : ''}`,
+      monsterKind === 'conflict' ? '→ 分類は「対立」: 魔物は日常の脅威で、戦う相手とみなされやすい（解釈）。これは魔物の脅威による分類で、領内の魔族との仲は計算していない'
+      : monsterKind === 'indifferent' ? `→ 分類は「無関心」: 脅威が低く、魔族も住民の ${DEMON_PRESENT_MIN * 100}% 未満なので、国全体の暮らしにはほとんど関わらない（解釈）`
+      : monsterKind === 'partial' ? `→ 分類は「一部で共存」: 脅威が低く、魔族は住民の ${DEMON_PRESENT_MIN * 100}% 以上 ${DEMON_COEXIST_MIN * 100}% 未満。国全体では少ないが、同じ国の住民として暮らす（解釈）`
+      : monsterKind === 'coexist' && lowThreat ? `→ 分類は「共存」: 脅威が低く、魔族が住民の ${DEMON_COEXIST_MIN * 100}% 以上。関わらないのではなく、同じ国の住民として日常に関わる（解釈）`
       : monsterKind === 'coexist' ? `→ 分類は「共存」: 脅威は中程度で、${spiritualWhy}。魔物を排除せずに折り合う余地がある（解釈）`
       : '→ 分類は「警戒」: 脅威は中程度で、国教・政体ともマナを崇める・研究するものではない（解釈）',
+      `→ 境目（脅威 ${MONSTER_THREAT_HIGH}・${MONSTER_THREAT_LOW}、魔族の割合 ${DEMON_COEXIST_MIN * 100}%・${DEMON_PRESENT_MIN * 100}%）は仮置き。関係が歴史の中でどう変わったかは計算していない`,
     ],
   };
 
@@ -630,10 +664,12 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
           ...(industryKind === 'mining' && topSp ? [C('model', 'earth', `。生産代理指数で特化している鉱物は${topSp.name}（${topSp.reasons[0]?.text ?? ''}）`)] : []),
         ],
     monsterKind === 'conflict'
-      ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)}${marchMonsters ? '。国は魔物と戦う辺境伯領として生まれた' : ''}`), C('inference', 'fictional', '。魔物とは対立していると考えられる')]
+      ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)}${marchMonsters ? '。国は魔物と戦う辺境伯領として生まれた' : ''}${demons >= 1 ? `。${demonLine}` : ''}`), C('inference', 'fictional', '。魔物とは対立していると考えられる')]
       : monsterKind === 'indifferent'
-        ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と小さい`, 'monsters'), C('inference', 'fictional', '。暮らしにはほとんど関わらないと考えられる')]
-        : [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と中程度`, 'monsters'), C('inference', 'fictional', monsterKind === 'coexist' ? `。${spiritualWhy}なので、魔物と折り合う余地があると考えられる` : '。マナを崇める・研究する国ではなく、魔物を警戒していると考えられる')],
+        ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と小さく、${demonLine}`, 'monsters'), C('inference', 'fictional', '。国全体の暮らしにはほとんど関わらないと考えられる')]
+      : lowThreat
+        ? [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と小さく、${demonLine}`, 'monsters'), C('inference', 'fictional', monsterKind === 'coexist' ? '。魔族は同じ国の住民として日常に関わり、共存していると考えられる' : '。国全体では少ないが、一部の土地で魔族と共に暮らしていると考えられる')]
+        : [C('computed', 'fictional', `魔物の脅威は ${pct(T)} と中程度${demons >= 1 ? `で、${demonLine}` : ''}`, 'monsters'), C('inference', 'fictional', monsterKind === 'coexist' ? `。${spiritualWhy}なので、魔物と折り合う余地があると考えられる` : '。マナを崇める・研究する国ではなく、魔物を警戒していると考えられる')],
     magicKind === 'demonic'
       ? [C('computed', 'fictional', `魔族（住民の ${pct(w.demonShare)}）が体内のマナで魔法を使い、住民 1 人あたりの魔族の魔法は ${f2(w.demonMagic)}（人の魔石による側は ${f2(humanMagic)}）。分類は「${MAGIC_LABEL.demonic}」`), C('model', 'fictional', '（魔族の数と魔法の上限は仮置きの係数）')]
       : magicKind === 'little'
@@ -651,6 +687,14 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   return { geography: geo, story, claims, industry, food, monsters, magic, outlook, neighbors, regime, specialties: sp, urban };
 }
 
+/** 割合を % で書く。丸めた表示が閾値の反対側（またはちょうど）に見えない桁まで出す */
+export function sharePct(v: number, thresholds: number[]): string {
+  for (let d = v < 0.1 ? 1 : 0; d <= 6; d++) {
+    const t = (v * 100).toFixed(d);
+    if (thresholds.every((x) => Math.sign(Number(t) - x * 100) === Math.sign(v - x))) return `${t}%`;
+  }
+  return `${v * 100}%`;
+}
 const pct1 = (v: number) => `${(v * 100).toFixed(1)}%`;
 const popText = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : v >= 1e4 ? `${Math.round(v / 1e4)}万人` : `${Math.round(v)}人`);
 /**

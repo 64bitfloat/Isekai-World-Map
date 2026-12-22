@@ -1226,7 +1226,7 @@ export const LARGE_STATE = 8;
 /** 征服地とみなす期間 [年]（この間は反乱・分立の火種になる） */
 export const CONQUEST_MEMORY = 200;
 /** 魔石の在庫: 農耕以前に蓄積した年数、枯渇とみなす残量（初期在庫に対する比） */
-const CRYSTAL_ACCUM_YEARS = 3000;
+export const CRYSTAL_ACCUM_YEARS = 3000;
 export const DEPLETED = 0.05;
 /**
  * 魔石の 1 人あたり年間需要 [マナ / 人 / 年]。標準のマナ噴出量（×1）で、
