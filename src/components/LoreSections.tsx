@@ -13,7 +13,8 @@ import { demonLanguages } from '../engine/demonLanguage';
 import { DEMON_POP_NOTE, demonLanguageSpeakers } from '../engine/demonPopulation';
 import { CONTACT_LABEL, REGISTER_LABEL, speciesName } from '../engine/demons';
 import { languageName } from '../engine/language';
-import { Chain, ClaimLegend, ClaimLine, fmtPop } from './NationTab';
+import { Chain, ClaimLegend, ClaimLine, RecordStatusLine, fmtPop } from './NationTab';
+import { personRecordStatus } from '../engine/literacy';
 import { InfoTip, SectionTitle, splitMeta } from './ui';
 import { cityNameOf } from './names';
 
@@ -152,6 +153,7 @@ export function PersonsSection({ h, polity, year }: { h: History; polity: number
           <li key={p.id} className="text-[11px]">
             <span className="font-mono text-[10px] text-slate-500">{p.year}年</span> <span className="font-bold text-amber-100">{p.name}</span> <span className="text-slate-400">{ROLE_NAME[p.role]}</span>
             <div className="pl-2">{p.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
+            <div className="pl-2"><RecordStatusLine info={personRecordStatus(h, p)} testId="person-record-status" /></div>
           </li>
         ))}
       </ul>
@@ -383,6 +385,7 @@ function ReligionDetailView({ h, religion, year }: { h: History; religion: numbe
           </InfoTip>
         </p>
       )}
+      {prophet && <RecordStatusLine info={personRecordStatus(h, prophet)} testId="person-record-status" />}
       <details className="rounded bg-slate-900/70 px-1.5 py-0.5">
         <summary className="cursor-pointer text-[10px] text-sky-300">起源（成立の連鎖）</summary>
         <Chain chain={d.origin} />

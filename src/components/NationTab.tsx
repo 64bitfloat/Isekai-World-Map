@@ -69,6 +69,7 @@ import { SEA_WAR_NOTE, seaWar, seaWarLines } from '../engine/footholdWars';
 import { chainConflict, eventOriginClaims } from '../engine/originClaims';
 import { CAPITAL_CONVERT_CHAIN_SCOPE_NOTE, ORIGIN_AUDIT_SCOPE_NOTE, auditCapitalConvertChain, capitalConvertChainGradeLabel, originEvidence } from '../engine/claimAudit';
 import { provinceName } from '../engine/capitals';
+import { eventRecordStatus, personRecordStatus, type RecordStatusInfo } from '../engine/literacy';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -256,6 +257,21 @@ function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
   );
 }
 
+/**
+ * 次の作業 27 周目: 同時代の記録／伝承の区別（literacy.ts の読み取り関数の結果をそのまま出す。表示専用の計算はしない）。
+ * 本文はラベルだけ、文・由来（発明／借用の起点）・仮置きの条件・注記は小窓に出す
+ */
+export function RecordStatusLine({ info, testId }: { info: RecordStatusInfo; testId?: string }) {
+  return (
+    <div className={`text-[10px] ${info.status === 'contemporary' ? 'text-teal-300' : 'text-slate-400'}`} data-testid={testId} data-status={info.status}>
+      <InfoTip label={info.label}>
+        <p className="text-slate-200">{info.text}</p>
+        <div className="mt-1 space-y-0.5 text-slate-400">{info.notes.map((n, k) => <p key={k}>{n}</p>)}</div>
+      </InfoTip>
+    </div>
+  );
+}
+
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
   const selectPolity = useWorldStore((s) => s.selectPolity);
@@ -309,6 +325,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
           })}
         </div>
       )}
+      {h.events.indexOf(e) >= 0 && <RecordStatusLine info={eventRecordStatus(h, h.events.indexOf(e))} testId="event-record-status" />}
       {(() => {
         const idx = h.events.indexOf(e);
         const people = idx >= 0 ? personsOf(h).filter((x) => x.event === idx) : [];
@@ -321,6 +338,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
                   <p className="text-amber-200">出来事から生やした架空の代表者</p>
                   <div className="text-slate-300">{person.reasons.map((c, k) => <div key={k}>{term(c.text)}</div>)}</div>
                 </InfoTip>
+                <RecordStatusLine info={personRecordStatus(h, person)} testId="person-record-status" />
               </div>
             ))}
           </div>
