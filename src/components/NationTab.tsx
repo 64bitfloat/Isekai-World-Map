@@ -75,6 +75,7 @@ import { climateText, nationClimate } from '../engine/climateShift';
 import { herdText, nationHerds } from '../engine/domestication';
 import { crystalText, nationCrystal } from '../engine/crystalDepletion';
 import { demonLandText, nationDemonLand } from '../engine/demonLand';
+import { factionText, nationFaction } from '../engine/factions';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -357,6 +358,12 @@ function EstimateLine({ name, t, ...data }: { name: string; t: { label: string; 
 export function DemonLandLine({ h, id, year }: { h: History; id: number; year: number }) {
   const c = nationDemonLand(h, id, year);
   return c && <EstimateLine name="魔族の多い土地" t={demonLandText(c)} data-testid="nation-demon-land" data-state={c.own.majority.length ? 'majority' : 'none'} />;
+}
+
+/** 次の作業 33 周目: 迎合派・排斥派の勢力比、国の類型、対立の強さの推定（factions.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function FactionLine({ h, id, year }: { h: History; id: number; year: number }) {
+  const f = nationFaction(h, id, year);
+  return f && <EstimateLine name="魔族をめぐる派閥" t={factionText(h, f)} data-testid="nation-faction" data-state={f.type} />;
 }
 
 /** 次の作業 32 周目: 魔石の残存年数・枯渇の時期・代替の推定（crystalDepletion.ts の結果をそのまま出す。表示専用の計算はしない） */
@@ -1037,6 +1044,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
       <ClimateLine h={h} id={id} year={year} />
       <HerdLine h={h} id={id} year={year} />
       <DemonLandLine h={h} id={id} year={year} />
+      <FactionLine h={h} id={id} year={year} />
       <CrystalLine h={h} id={id} year={year} />
     </div>
   );
