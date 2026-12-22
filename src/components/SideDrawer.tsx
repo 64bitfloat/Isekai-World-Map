@@ -9,6 +9,7 @@ import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { InfoTip, KeepScroll, SectionTitle } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
+import { provinceWaterway, riverNamer, riverNavText, riverNavigation } from '../engine/navigation';
 import { getGrid } from '../engine/sphere';
 import { plateSpeedCmPerYear, plateVelocity } from '../engine/plates';
 import { BoundaryType } from '../types/world';
@@ -92,6 +93,7 @@ function PointTab() {
       </div>
       <ClimateSection i={i} />
       <ProvinceWaterSection i={i} />
+      <ProvinceWaterwaySection i={i} />
       <ProvinceLandformSection i={i} />
       <ExplainSection i={i} />
     </div>
@@ -219,7 +221,39 @@ function ClimateSection({ i }: { i: number }) {
       {!ocean && sysId >= 0 && (
         <Row k="大河川" v={`水系 #${sysId}（本流 ${h.systems[sysId].length} セル）`} />
       )}
+      {!ocean && <RiverNavRows i={i} />}
     </div>
+  );
+}
+
+/**
+ * 次の作業 28 周目: この地点を通る川の区間の可航限界（推定）。値と文は navigation.ts の読み取り関数（表示・試験・監査で同じ）。
+ * 歴史の計算には使っていない（小窓に注記）
+ */
+function RiverNavRows({ i }: { i: number }) {
+  const world = useWorldStore((s) => s.world)!;
+  const hist = useWorldStore((s) => s.history);
+  const navs = riverNavigation(world).filter((r) => world.hydrology.rivers[r.segment].cells.slice(0, r.endIndex + 1).includes(i));
+  if (!navs.length) return null;
+  const name = hist && hist.world === world ? riverNamer(hist) : undefined;
+  return (
+    <>
+      {navs.map((r) => {
+        const t = riverNavText(r, name);
+        const here = r.navCells.includes(i);
+        return (
+          <div key={r.segment} className="border-b border-slate-800/70 py-1 text-[11px] leading-snug text-slate-200" data-testid="river-nav">
+            <span className="text-slate-400">可航（推定）: </span>
+            {here ? 'この地点は可航限界より下流 ・ ' : 'この地点は可航限界より上流 ・ '}
+            <InfoTip label={t.body}>
+              <ul className="space-y-0.5 text-slate-300">
+                {t.meta.map((m, k) => <li key={k}>{m}</li>)}
+              </ul>
+            </InfoTip>
+          </div>
+        );
+      })}
+    </>
   );
 }
 
@@ -252,6 +286,27 @@ function ProvinceWaterSection({ i }: { i: number }) {
           </InfoTip>
         </p>
       )}
+    </div>
+  );
+}
+
+/** 州の水辺（次の作業 28 周目）: 港の条件（3 つの代理の等級）と州を流れる川の可航（推定）。値と文は navigation.ts の provinceWaterway */
+function ProvinceWaterwaySection({ i }: { i: number }) {
+  const hist = useWorldStore((s) => s.history);
+  if (!hist) return null;
+  const p = hist.map.cellProvince[i];
+  if (p === undefined || p < 0) return null;
+  const t = provinceWaterway(hist.world, hist.map.provinces[p], riverNamer(hist));
+  return (
+    <div>
+      <SectionTitle>州の水辺（港・可航の川、推定）</SectionTitle>
+      <p className="text-[11px] leading-snug text-slate-200" data-testid="province-waterway">
+        <InfoTip label={t.body}>
+          <ul className="space-y-0.5 text-slate-300">
+            {t.meta.map((m, k) => <li key={k}>{m}</li>)}
+          </ul>
+        </InfoTip>
+      </p>
     </div>
   );
 }
