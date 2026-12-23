@@ -73,9 +73,9 @@ export function TextbookReader({ h, b, onClose }: { h: History; b: Textbook; onC
   const show = useWorldStore((s) => s.showBookPlace), narrow = useNarrow();
   return (
     <div className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-200" data-testid="textbook-reader">
-      <div className="flex items-center gap-2"><p className="min-w-0 flex-1 text-slate-300">0〜{b.until}年の内容。年の付いたボタンを押すと、その年の地図へ移り、場所に印を付ける。</p><button type="button" onClick={onClose} className={`${BTN} shrink-0 max-sm:min-h-11`}>閉じる</button></div>
+      <div className="flex items-center gap-2"><p className="min-w-0 flex-1 text-slate-300">0〜{b.until}年の内容。年のボタンで、その年の地図へ移る。出来事や国など、場所のある項目には印が付く。</p><button type="button" onClick={onClose} className={`${BTN} shrink-0 max-sm:min-h-11`}>閉じる</button></div>
       {b.chapters.map((c) => <Chapter key={c.number} h={h} c={c} go={(x) => show(x, narrow)} open={c.number === 1} />)}
-      <details className="text-[10px] text-slate-400"><summary className="cursor-pointer max-sm:py-3">この記録の読み方</summary><ul className="list-disc pl-4">{b.notes.map((n, k) => <li key={k}>{term(n)}</li>)}</ul>{b.rejected.length > 0 && <p>主張検査を通らず本文から外した出来事が {b.rejected.length} 件ある。</p>}</details>
+      <details className="text-[10px] text-slate-400"><summary className="cursor-pointer max-sm:py-3.5">この記録の読み方</summary><ul className="list-disc pl-4">{b.notes.map((n, k) => <li key={k}>{term(n)}</li>)}</ul>{b.rejected.length > 0 && <p>主張検査を通らず本文から外した出来事が {b.rejected.length} 件ある。</p>}</details>
     </div>
   );
 }

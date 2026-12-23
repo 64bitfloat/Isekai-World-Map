@@ -22,6 +22,8 @@ import { faithNotes } from '../engine/faithNotes';
 import { CompareSummary, NationCompare, capitalName } from './NationCompare';
 import { CohesionSummary, NationCohesion } from './NationCohesion';
 import { OverseasView, TradeDepsView, WaterDepsView } from './NationDeps';
+import { NationFoodLand } from './NationFoodLand';
+import { CultureRemains } from './CultureRemains';
 import { landNeighbors } from '../engine/nationDeps';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
@@ -362,6 +364,8 @@ export function NationPopup() {
         )}
         <CompareSummary h={history} id={polity} year={year} onOpen={() => { setTab('history'); setHistView('compare'); }} />
         <CohesionSummary h={history} id={polity} year={year} onOpen={() => { setTab('history'); setHistView('cohesion'); }} />
+        {/* 滅亡後だけ: 旧領土の今の持ち主・代表の言語と宗教・旧首都の今（次の作業 47 周目） */}
+        {phase === 'after' && <CultureRemains key={`remains-${polity}`} h={history} id={polity} year={year} onSelect={(id) => selectPolity(id, popupAt)} />}
         <div>
           <SectionTitle
             info={
@@ -400,6 +404,7 @@ export function NationPopup() {
         {cur ? (
           <>
             <TraitsSection h={history} id={polity} year={year} />
+            <NationFoodLand key={`food-${polity}`} h={history} id={polity} year={year} />
             {snap.culture[snap.capital[polity]] >= 0 && (
               <div>
                 <h4 className="text-xs font-semibold text-slate-300">言語（首都の民族）</h4>

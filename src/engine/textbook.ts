@@ -200,7 +200,7 @@ export function seatsOf(h: History, before: number, to: number): Seat[] {
 /**
  * 計算値の ID → 値。ID の形: `pop@年`・`states@年`・`ruled@年`・`born@年-年`・`fell@年-年`・`wars@年-年`・`year@年`・
  * `moved@ev:番号`・`movedPop@ev:番号`・`movedShare@ev:番号`・`polity@年/国`・`faith@年/宗教`
- * `kept・lost・fresh・brief・came・seats・seatCapital・seatMajor・seatRest・seatUnknown@前の年-年`・`land@年/大陸`・`landDiff@前の年-年/大陸`・`topRank@年`・`rank@年/州`
+ * `kept・lost・fresh・brief・came・seats・seatCapital・seatMajor・seatRest・seatUnknown@前の年-年`・`land@年/大陸`・`landDiff@前の年-年/大陸`・`topRank@年`・`minRealm@年`・`rank@年/州`
  */
 export function bookFact(h: History, id: string): Fact {
   const [head, arg] = id.split('@');
@@ -241,6 +241,7 @@ export function bookFact(h: History, id: string): Fact {
     case 'ruled': return mk('国の領内に住む人の割合', share(popWhere(s, (i) => s.owner[i] >= 0), all), year, undefined);
     case 'polity': return mk('世界の人口に占める国の割合', share(popWhere(s, (i) => s.owner[i] === Number(which)), all), year, undefined, `polity:${which}`);
     case 'land': return mk('世界の人口に占める大陸の割合', which === 'all' ? shownLand(h, year, 'all') / 100 : landShareOf(h, year, which), year, undefined, `land:${which}`);
+    case 'minRealm': return mk('人口の順位を見る国の州の数の下限', NC.minRealm, year, '州');
     case 'topRank': return mk('人口の多い州とみなす順位', NC.top, year, '位');
     case 'rank': return mk('持ち主の国の中での人口の順位', rankIn(s, Number(which)), year, '位', `province:${which}`);
     case 'faith': return mk('世界の人口に占める宗教の割合', share(popWhere(s, (i) => s.religion[i] === Number(which)), all), year, undefined, `religion:${which}`);
@@ -414,7 +415,7 @@ export function chapterChanges(h: History, before: number, to: number): BookChan
     before, to, nations: nations.map((x) => compose(h, x)),
     lands: [...continents(h).map((_, k) => row(k, R(`land:${k}`), String(k))), row(-1, 'そのほかの陸地', 'rest'), row(-2, '合計', 'all')],
     seats: (all.length ? [
-      ['この章の間に滅びた', F('seats'), 'か国の首都だった州は、', Y(to), '年の記録で、', F('seatCapital'), 'か国の分が別の国の首都の州、', F('seatMajor'), 'か国の分が首都ではないが持ち主の国で人口が', N(`topRank@${to}`), '位までの州、', F('seatRest'), 'か国の分がそのどちらでもない。'],
+      ['この章の間に滅びた', F('seats'), 'か国の首都だった州は、', Y(to), '年の記録で、', F('seatCapital'), 'か国の分が別の国の首都の州、', F('seatMajor'), 'か国の分が、首都ではないが、', N(`minRealm@${to}`), '州以上の国の中で人口が', N(`topRank@${to}`), '位までの州、', F('seatRest'), 'か国の分がそのどちらでもない。'],
       ...(n('seatUnknown') ? [['残る', F('seatUnknown'), 'か国は、首都が記録から分からない。']] : []),
       ...(live.length ? [] : [['受け継ぎに当たる例はない。']]),
     ] : [['この章の間に滅びた国はない。']]).map((x) => compose(h, x)),
@@ -512,7 +513,7 @@ export const BOOK_TEMPLATES: ReadonlySet<string> = new Set([
   '{数}年の記録にあった{数}か国のうち、{数}年の記録にも残るのは{数}か国、残っていないのは{数}か国。', '{数}年の記録に国はない。',
   'この章の間に成り立った{数}か国のうち、{数}年の記録に残るのは{数}か国、残っていないのは{数}か国。', 'この章の間に成り立った国はない。', '前からの{数}か国と、新しい{数}か国を合わせて、{数}年の国は{数}か国。',
   'そのほかの陸地', '合計', '{数}ポイント', '+{数}ポイント',
-  'この章の間に滅びた{数}か国の首都だった州は、{数}年の記録で、{数}か国の分が別の国の首都の州、{数}か国の分が首都ではないが持ち主の国で人口が{数}位までの州、{数}か国の分がそのどちらでもない。',
+  'この章の間に滅びた{数}か国の首都だった州は、{数}年の記録で、{数}か国の分が別の国の首都の州、{数}か国の分が、首都ではないが、{数}州以上の国の中で人口が{数}位までの州、{数}か国の分がそのどちらでもない。',
   '残る{数}か国は、首都が記録から分からない。', '受け継ぎに当たる例はない。', 'この章の間に滅びた国はない。',
   '{名}は{数}年に滅びた。{数}年の記録で首都だった州は、{名}。{数}年の記録では、{名}の首都の州。', '{名}は{数}年に滅びた。{数}年の記録で首都だった州は、{名}。{数}年の記録では、{名}の領内で人口が{数}位の州で、首都は別の州。',
   '{名}', '{数}年', '{数}', '{数}（{数}年）', '—',
