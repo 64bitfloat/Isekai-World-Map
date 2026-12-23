@@ -9,6 +9,7 @@ import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec
 import { HistorySession, parseSave, type NameOverrides, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
 import { capitalPairLit, type CapitalPair } from '../engine/nationCompare';
 import { placeLit } from '../engine/placeLabel';
+import type { BookPlace } from '../engine/textbook';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
 export type PoliticalMode = 'nation' | 'culture' | 'family' | 'religion';
@@ -18,10 +19,12 @@ export interface Selection {
   gy: number;
 }
 
-/** 地図で灯す項目。province は特産の産地（good = どの特産の産地として押したか）。capitals は遷都の旧首都と新首都（id = 新首都の区画。次の作業 43 周目） */
+/** 地図で灯す項目。province は特産の産地（good = どの特産の産地として押したか）。capitals は遷都の旧首都と新首都（id = 新首都の区画。次の作業 43 周目）。
+ *  book は教科書から移ってきた場所（id = 区画、−1 = 場所のない章の年。label = 教科書の文。次の作業 46 周目） */
 export type Highlight =
   | { kind: 'culture' | 'religion' | 'demonLanguage' | 'province'; id: number; good?: string }
-  | { kind: 'capitals'; id: number; pair: CapitalPair };
+  | { kind: 'capitals'; id: number; pair: CapitalPair }
+  | { kind: 'book'; id: number; year: number; polity: number | null; label: string };
 
 export type DrawerTab = 'nation' | 'language' | 'religion' | 'point' | 'stats' | 'history' | 'settings';
 
@@ -134,6 +137,11 @@ interface WorldState {
   focusProvince: (prov: number, zoom?: number) => void;
   /** 遷都の旧首都と新首都を地図に灯し、両方が見える位置へ動かす（null なら消す）。狭い画面では、地図を覆う詳細を帯だけに畳む（次の作業 43 周目） */
   showCapitals: (pair: CapitalPair | null) => void;
+  /**
+   * 教科書の章・出来事・国から、その年の地図へ移る（次の作業 46 周目）。年・国・地図の種類を合わせ、場所に印を付けて動かす。
+   * 狭い画面では地図を覆う引き出しを閉じ、国の詳細は出さずに戻り先を覚える
+   */
+  showBookPlace: (x: Omit<BookPlace, 'province'> & { province: number | null; label: string }, narrow: boolean) => void;
   /** 狭い画面で、首都の位置を見せるために詳細を畳んでいるか（灯している間だけ効く） */
   detailMini: boolean;
   setDetailMini: (v: boolean) => void;
@@ -529,6 +537,17 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       focus: { x: (ax + dx / 2 + RENDER_W) % RENDER_W, y: (ay + by) / 2, zoom: 0, rev: (get().focus?.rev ?? 0) + 1, fit: { w: Math.abs(dx), h: Math.abs(by - ay) } },
     });
   },
+  showBookPlace: (x, narrow) => {
+    const { drawer, detailRev, focus, history: h } = get();
+    if (!h) return;
+    const at = x.province !== null && h.map.provinces[x.province] ? provincePixel(h, x.province) : null;
+    set({
+      layer: 'political', politicalMode: x.mode, year: x.year, polity: x.polity, popupAt: null, detailMini: true, detailRev: detailRev + (narrow ? 1 : 0), foldedDrawer: null, mapFilter: 'all',
+      highlight: { kind: 'book', id: at ? x.province! : -1, year: x.year, polity: x.polity, label: x.label },
+      ...(narrow ? { drawer: null, detailFrom: 'history' as const, popupPos: null } : { drawer, detailFrom: null }),
+      ...(at ? { focus: { x: at[0], y: at[1], zoom: 0, rev: (focus?.rev ?? 0) + 1 } } : {}),
+    });
+  },
   detailMini: false,
   setDetailMini: (detailMini) => set({ detailMini }),
   cardsCollapsed: false,
@@ -539,7 +558,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     const hk = get().highlight?.kind;
     const keep = drawer === 'language' || drawer === 'religion' ? ((drawer === 'language' ? hk === 'culture' || hk === 'demonLanguage' : hk === 'religion') ? get().highlight : null) : null;
     const reveal = drawer !== null && drawer === get().foldedDrawer ? { listReveal: get().listReveal + 1 } : {};
-    set(drawer ? { drawer, cardsCollapsed: true, highlight: keep, foldedDrawer: null, ...reveal } : { drawer, highlight: null });
+    set(drawer ? { drawer, cardsCollapsed: true, highlight: keep, foldedDrawer: null, ...reveal } : { drawer, highlight: get().highlight?.kind === 'book' ? get().highlight : null });
   },
   foldedDrawer: null,
   listReveal: 0,
@@ -550,7 +569,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     if (narrow) {
       if (!detail || !drawer) return;
       // 言語・宗教の分布の強調は、引き出しを閉じた時と同じく消す。詳細から出した印（産地・新旧の首都）は残す。寄せた小窓の位置は忘れる
-      const own = highlight?.kind === 'province' || highlight?.kind === 'capitals';
+      const own = highlight?.kind === 'province' || highlight?.kind === 'capitals' || highlight?.kind === 'book';
       set({ drawer: null, detailFrom: drawer, foldedDrawer: drawer, popupPos: null, ...(own ? {} : { highlight: null }) });
     } else if (foldedDrawer) {
       set({ foldedDrawer: null, ...(detail && !drawer && detailFrom === foldedDrawer ? { drawer: foldedDrawer, detailFrom: null, cardsCollapsed: true, listReveal: listReveal + 1 } : {}) });
@@ -625,6 +644,11 @@ useWorldStore.subscribe((st, prev) => {
 // 年は年送り・再生・取り消し・やり直しなど多くの操作で変わるので、操作ごとではなく、状態が変わったここで 1 か所にまとめて確かめる
 useWorldStore.subscribe((st, prev) => {
   const hl = st.highlight;
+  // 教科書から移ってきた印は、その年を見ている間だけ残す。別の国を選んだ・別の歴史になったときも消す（国の詳細を閉じただけなら残す）
+  if (hl?.kind === 'book') {
+    if (st.year !== hl.year || st.history !== prev.history || (st.polity !== null && st.polity !== hl.polity)) useWorldStore.setState({ highlight: null });
+    return;
+  }
   if ((hl?.kind !== 'province' && hl?.kind !== 'capitals') || !st.history) return;
   if (st.year === prev.year && st.polity === prev.polity && st.history === prev.history && st.sessionRev === prev.sessionRev && hl === prev.highlight) return;
   // 新旧の首都は、その遷都の年より前や、やり直して遷都がなくなった歴史では消す（次の作業 43 周目）

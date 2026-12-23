@@ -43,6 +43,7 @@ import { provinceName } from '../engine/capitals';
 import { faithLabel } from '../engine/faithNames';
 import { ControlBar } from './Timeline';
 import { NationPopup, freeCenterX } from './NationPopup';
+import { BookPlaceBar } from './BookPlaceBar';
 import { DecisionCards } from './DecisionCards';
 import { MANA_FLOW, airLossAt, airVelocityAt, airVelocityCell, ambientLevel, manaFlowField, spawnCell } from '../renderer/manaFlow';
 import { pathPolylines, voyageLines, type VoyageLine } from '../renderer/voyageRoutes';
@@ -470,8 +471,8 @@ export function MapCanvas() {
     }
     // 言語・宗教の一覧で開いた項目の分布（表示年のスナップショットの州ごとの民族・宗教）。どの地図の層でも灯す
     const hl = st.highlight;
-    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : hl.kind === 'capitals' ? false : hl.kind === 'province' ? polityRef.current !== null && hist.map.provinces[hl.id] : demonLanguages(hist)[hl.id])) {
-      const dc = distributionCanvas(hist, yearRef.current, hl.kind as Exclude<typeof hl.kind, 'capitals'>, hl.id);
+    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : hl.kind === 'capitals' || hl.kind === 'book' ? false : hl.kind === 'province' ? polityRef.current !== null && hist.map.provinces[hl.id] : demonLanguages(hist)[hl.id])) {
+      const dc = distributionCanvas(hist, yearRef.current, hl.kind as Exclude<typeof hl.kind, 'capitals' | 'book'>, hl.id);
       for (const x of tiles) ctx.drawImage(dc, x, top, tw, th);
     }
 
@@ -1197,6 +1198,17 @@ export function MapCanvas() {
       ctx.restore();
     }
 
+    // 教科書から移ってきた場所（次の作業 46 周目）: 区画の輪郭と輪
+    if (hist && hl?.kind === 'book' && hl.id >= 0) {
+      const [ax, ay] = provincePixel(hist, hl.id), ol = provinceOutline(hist, hl.id);
+      ctx.save();
+      for (const x0 of tiles) {
+        if (ol) ctx.drawImage(ol.canvas, x0 + ol.x0 * s, top + ol.y0 * s, ol.canvas.width * s, ol.canvas.height * s);
+        for (const [c, lw] of [['rgba(255,255,255,0.95)', 5.5], ['#9f1239', 2.6]] as const) { ctx.strokeStyle = c; ctx.lineWidth = lw; ctx.beginPath(); ctx.arc(x0 + ax * s, top + ay * s, 12, 0, Math.PI * 2); ctx.stroke(); }
+      }
+      ctx.restore();
+    }
+
     // 提示中の分岐点の対象地域: 輪郭と目印（カードを出している間、地図で場所がわかるように）
     if (pend && hist) {
       const ol = provinceOutline(hist, pend.province);
@@ -1272,6 +1284,7 @@ export function MapCanvas() {
   const mapFilter = useWorldStore((s) => s.mapFilter);
   const sessionRev = useWorldStore((s) => s.sessionRev);
   const focus = useWorldStore((s) => s.focus);
+  // 狭い画面で教科書から場所を見ている間は、矢印の凡例が印を覆うので出さない（印を消すと出る。次の作業 46 周目）
   const highlight = useWorldStore((s) => s.highlight);
   useEffect(() => requestDraw(), [history, year, polity, showTrade, showGoods, politicalMode, mapFilter, sessionRev, highlight, showLangMoves, showPeopleMoves, showFaithMoves, requestDraw]);
   // 「対象地域を見る」: その地点を中心に拡大する
@@ -1829,7 +1842,7 @@ export function MapCanvas() {
         </div>
       )}
       {voyage && (voyage.lines.length > 0 || voyage.legacy > 0) && (
-        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[18rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="voyage-legend">
+        <div className={`pointer-events-none absolute bottom-16 right-3 max-w-[18rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow ${highlight?.kind === 'book' ? 'max-sm:hidden' : ''}`} data-testid="voyage-legend">
           <div className="font-semibold">外洋の帆走経路（記録した航路）</div>
           <div className="flex items-center gap-1.5">
             <svg width="24" height="8" aria-hidden="true"><line x1="1" y1="4" x2="17" y2="4" stroke="#005c6e" strokeWidth="2" /><path d="M16 1 L22 4 L16 7 Z" fill="#005c6e" /></svg>
@@ -1858,7 +1871,7 @@ export function MapCanvas() {
         </div>
       )}
       {moves && (
-        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="moves-legend">
+        <div className={`pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow ${highlight?.kind === 'book' ? 'max-sm:hidden' : ''}`} data-testid="moves-legend">
           <div className="font-semibold">言語と人の移動（{moves.year} 年の記録まで）</div>
           <div className="flex flex-wrap gap-1">
             <button type="button" className={MOVE_BTN} aria-pressed={showLangMoves} onClick={() => setShowLangMoves(!showLangMoves)}>
@@ -1908,7 +1921,7 @@ export function MapCanvas() {
         </div>
       )}
       {faith && (
-        <div className="pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="faith-legend">
+        <div className={`pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow ${highlight?.kind === 'book' ? 'max-sm:hidden' : ''}`} data-testid="faith-legend">
           <div className="font-semibold">宗教の伝播（区画の代表宗教の 10 年ごとの記録の変化。{faith.year} 年の記録から {FAITH_ARROWS.window} 年前まで）</div>
           <button type="button" className={MOVE_BTN} aria-pressed={showFaithMoves} onClick={() => setShowFaithMoves(!showFaithMoves)}>
             {showFaithMoves ? '宗教の伝播を隠す' : '宗教の伝播を出す'}
@@ -1941,6 +1954,7 @@ export function MapCanvas() {
         </div>
       )}
       {world && <ControlBar />}
+      {layerRef.current === 'political' && <BookPlaceBar />}
       {layerRef.current === 'political' && <NationPopup />}
       {history && history.world === world && <DecisionCards />}
       <div className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-slate-950/70 px-2.5 py-0.5 text-[10px] text-slate-400">

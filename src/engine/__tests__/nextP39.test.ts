@@ -83,7 +83,7 @@ describe('書き出し', () => {
     for (const n of BOOK_NOTES) expect(frame).toContain(n);
     expect(UNMODELED_RECORD_TERMS.test(frame)).toBe(false);
     expect(html).not.toMatch(/NaN|Infinity|undefined|<script|https?:/);
-    expect((html.match(/<figure>/g) ?? []).length).toBe(2 + b.chapters.length);
+    expect((html.match(/<figure>/g) ?? []).length).toBe(3 + b.chapters.length); // 推移の図 2 枚・大陸の番号（46 周目）・章ごとの地図
   });
   it('改名した名前などの記号は、文字として書き出す', () => {
     const html = textbookHtml(hist('isekai'), book('isekai'), { world: '<b>&"', tx: (s) => `${s}<img src=x>` });

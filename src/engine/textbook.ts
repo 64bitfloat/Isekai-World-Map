@@ -11,9 +11,18 @@
 //   (2) 種類の最初の記録を年の順に、次に規模の大きい順に取る。既に取った境目・始まり・終わりから gap 年以上離れたものだけを境目にする
 //   (3) 章 = 境目の出来事の年から、次の境目の 1 ターン前まで。章の名前は境目の出来事の題だけで作り、評価の語を付けない
 //   (4) 章の出来事 = 4 つの分野ごとに、規模（かかわる人口の割合）の大きい順に perTheme 件。境目の出来事と、種類の最初の記録は必ず入れる
+//   (5) 章の間で変わったもの（次の作業 46 周目）= 章の始まる直前の記録（前の章の終わり。最初の章は 0 年）と、章の終わりの記録の比較。
+//       国 = 前の記録にあった国を「残る・残っていない」、章の間に成り立った国を「残る・残っていない」に分ける（1 か国は 1 度だけ数える）
+//       大陸 = 陸の隣り合いだけでたどれる区画の集まりのうち、陸地の面積の landShare 以上のもの。人口は人間だけ
+//       首都 = 章の間に滅びた国の、滅亡前に最後に記録された首都の州が、章の終わりの記録でどうなっているか（州が同じかだけを見る。建物・都市の続き方は計算していない）
 import { CAUSAL_TERMS, INTERPRETIVE_TERMS, UNMODELED_RECORD_TERMS, auditClaimQuantities, verifyEventRecord, type VerifiedEventRecord } from './claimAudit';
 import { q, toClaimQuantity, type ClaimQuantity, type QuantityForm } from './claims';
 import { eventFaithText } from './faithNames';
+import { landMass } from './nationDeps';
+import { NC } from './nationCompare';
+import { placeCoords, placeLabel } from './placeLabel';
+import { eventPolityText, polityLabel } from './polityNames';
+import { getGrid } from './sphere';
 import { HISTORY_STEP, KIND_NAME, RELIGION_KIND, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from './history';
 
 /** 係数はすべて仮置き（史料・教科書との照合なし） */
@@ -27,6 +36,8 @@ export const TB = {
   /** 章の表に載せる国の数 */
   states: 5,
 } as const;
+/** 章の間で変わったものの載せ方（仮置き。次の作業 46 周目）: 大陸とみなす陸地の面積の割合（terrainStats.ts と同じ）・載せる首都の例の数 */
+export const TB_CHANGE = { landShare: 0.02, examples: 3 } as const;
 export type BookParams = { [K in keyof typeof TB]: number };
 /** 時代の分け方の感度: 間隔と規模を 1 つずつ半分と 2 倍（perTheme・states は載せる数だけで、分け方に効かない） */
 export const BOOK_VARIANTS: readonly { name: string; p: BookParams }[] = ([['gap', '間隔'], ['share', '規模']] as const)
@@ -49,7 +60,20 @@ export interface BookEntry extends BookText {
   /** 年代記の計算値の段のうち、主張検査を通ったもの（同じ名前の宗教に識別子を添えるほかは、原文のまま） */
   evidence: string[];
 }
-export interface BookState { polity: number; name: BookText; cells: BookText[] }
+export interface BookState { polity: number; name: BookText; cells: BookText[]; /** 章の間で割合が最大の年 */ peak: number }
+/** 章の間で変わったもの。before = 比べる前の記録の年（前の章の終わり）、to = 章の終わり */
+export interface BookChanges {
+  before: number;
+  to: number;
+  nations: BookText[];
+  /** 大陸ごとの人口の割合（名前・before・to・変化）。land は continents の並びの番号、−1 = そのほかの陸地、−2 = 合計 */
+  lands: { land: number; cells: BookText[] }[];
+  seats: BookText[];
+  /** 首都だった州が、別の国の首都か人口の多い州として残る例 */
+  examples: (BookText & { polity: number; province: number; holder: number })[];
+  /** 載せなかった例の数 */
+  moreExamples: number;
+}
 export interface BookBoundary {
   event: number;
   year: number;
@@ -67,6 +91,7 @@ export interface BookChapter {
   boundary: BookBoundary | null;
   title: BookText;
   overview: BookText[];
+  changes: BookChanges;
   themes: Record<BookTheme, BookEntry[]>;
   /** 載せなかった出来事の数（分野ごと） */
   omitted: Record<BookTheme, number>;
@@ -80,6 +105,8 @@ export interface Textbook {
   /** 主張検査を通らず、本文から外した出来事 */
   rejected: { event: number; reason: string }[];
   notes: string[];
+  /** 大陸の番号と位置 */
+  lands: BookLand[];
 }
 
 export const BOOK_NOTES: readonly string[] = [
@@ -89,6 +116,12 @@ export const BOOK_NOTES: readonly string[] = [
   '人口は、書き分けていない所も含めてすべて人間だけの数で、魔族は含まない。年ごとの記録は 10 年おきで、出来事の人口はその年の記録の値。',
   '宗教の割合は、州ごとの代表の宗教にその州の人口をすべて割り当てた概算。',
   '同じ名前の宗教が 2 つ以上ある年の記録では、成立年（ほかの宗教から分かれたものは「改革派」も）を名前に添えて区別した。後の年に成り立つ宗教のことは、それより前の年の記録には書かない。',
+  '同じ名前の国が 2 つ以上成り立っている年の記録では、成立年を国の名前に添えて区別した。どちらの国か記録から決まらないときは、両方の成立年を書いた。',
+  '章の間で変わったものは、章の始まる直前の記録（前の章の終わりの年。最初の章は 0 年）と、章の終わりの年の記録を比べた。国があるかは、その年の記録に首都があるかで決め、1 つの国は 1 度だけ数えた。',
+  `大陸は、海を渡らずに陸の隣り合いだけでたどれる州の集まりで、陸地の面積の ${TB_CHANGE.landShare * 100}% 以上のもの（仮置き）。面積の大きい順に番号を付けた。それより小さい陸地は「そのほかの陸地」にまとめた。`,
+  '大陸ごとの割合は 1 つずつ小数第 1 位に丸めた。合計と変化は、丸めた割合を足し引きした数なので、合計が 100% にならないことがある。0.0% は、人がいない場合と、0.05% 未満の場合がある。',
+  `首都だった州は、滅亡前に最後に記録された首都の州。章の終わりに同じ州が別の国の首都か、持ち主の国で人口が ${NC.top} 位までか（${NC.minRealm} 州以上の国だけ）を見た。建物や都市が続いたかは計算していない。`,
+  '出来事の「地図」の番号は州の番号で、緯度と経度は州の中心。',
   '州は計算のために陸を区切った単位で、行政区分ではない。',
   '戦争による併合、国の滅亡、遷都、首都の改宗の出来事は、本文にも「ほかに」の件数にも入れていない。年代記にはある。',
   '貨幣と物価、派閥、婚姻の素地などの推定は載せていない。',
@@ -101,9 +134,73 @@ const popWhere = (s: Snapshot, ok: (i: number) => boolean) => { let v = 0; for (
 /** 出来事で持ち主の国が変わった州（同じ州は 1 度だけ） */
 export const movedProvinces = (e: HistEvent): number[] => [...new Set((e.moves ?? []).map((m) => m.p))];
 
+// ------------------------------------------------------------------ 章の間で変わったもの（次の作業 46 周目）
+export interface BookLand { /** 陸地の番号（landMass） */ mass: number; /** 中ほどの州 */ province: number; /** 陸地の面積の割合 */ share: number }
+const landCache = new WeakMap<object, BookLand[]>();
+/** 大陸（面積の大きい順） */
+export function continents(h: Pick<History, 'map'>): BookLand[] {
+  const hit = landCache.get(h.map);
+  if (hit) return hit;
+  const mass = landMass(h), P = h.map.provinces, g = getGrid(), all = P.reduce((a, p) => a + p.areaKm2, 0), of = new Map<number, number[]>();
+  mass.forEach((m, i) => { const a = of.get(m); if (a) a.push(i); else of.set(m, [i]); });
+  const out = [...of].map(([m, ps]): BookLand => {
+    // 中ほど = 面積で重みを付けた向きの平均に最も近い州
+    const v = [g.vx, g.vy, g.vz].map((w) => ps.reduce((a, i) => a + w[P[i].center] * P[i].areaKm2, 0)), near = (i: number) => { const c = P[i].center; return g.vx[c] * v[0] + g.vy[c] * v[1] + g.vz[c] * v[2]; };
+    return { mass: m, share: share(ps.reduce((a, i) => a + P[i].areaKm2, 0), all), province: ps.reduce((a, i) => (near(i) > near(a) ? i : a)) };
+  }).filter((x) => x.share >= TB_CHANGE.landShare).sort((a, b) => b.share - a.share || a.mass - b.mass);
+  landCache.set(h.map, out);
+  return out;
+}
+/** 章の表の行: 大陸の並びの番号、rest = そのほかの陸地 */
+const landShareOf = (h: History, year: number, key: string): number => {
+  const s = snapshotAt(h, year), mass = landMass(h), lands = continents(h), big = new Set(lands.map((x) => x.mass));
+  return share(popWhere(s, (i) => (key === 'rest' ? !big.has(mass[i]) : mass[i] === lands[Number(key)].mass)), sum(s.population));
+};
+/** 表に出す割合 [%]（小数第 1 位）。合計と変化は、この数を足し引きする */
+const shownPct = (v: number) => Number((v * 100).toFixed(1));
+const landKeys = (h: History) => [...continents(h).keys()].map(String).concat('rest');
+const shownLand = (h: History, year: number, key: string): number => (key === 'all' ? landKeys(h).reduce((a, k) => a + shownPct(landShareOf(h, year, k)), 0) : shownPct(landShareOf(h, year, key)));
+
+/** 比べる期間（before より後、to まで）に入る年か。最初の章は 0 年も含む */
+const during = (y: number | null, before: number, to: number) => y !== null && y <= to && (y > before || (before === 0 && y === 0));
+const aliveIn = (s: Snapshot, id: number) => (s.capital[id] ?? -1) >= 0;
+/** 国の出入り: 前の記録の国 = kept + lost、章の間に成り立った国 = fresh + brief。同じ国が 2 つの組に入ることはない */
+export function turnover(h: History, before: number, to: number): Record<'kept' | 'lost' | 'fresh' | 'brief', number[]> {
+  const a = snapshotAt(h, before), b = snapshotAt(h, to), out = { kept: [] as number[], lost: [] as number[], fresh: [] as number[], brief: [] as number[] };
+  for (const p of h.polities) {
+    if (aliveIn(a, p.id)) out[aliveIn(b, p.id) ? 'kept' : 'lost'].push(p.id);
+    else if (during(p.founded, before, to)) out[aliveIn(b, p.id) ? 'fresh' : 'brief'].push(p.id);
+  }
+  return out;
+}
+/** 滅びた国の、滅亡前に最後に記録された首都の州と、その記録の年（capitals.ts の ruinsAt と同じ決め方）。記録がなければ null */
+export function lastSeat(h: History, id: number): { province: number; seen: number } | null {
+  const p = h.polities[id];
+  if (p.fell === null) return null;
+  for (let y = Math.floor(p.fell / HISTORY_STEP) * HISTORY_STEP; y >= Math.max(0, p.founded - HISTORY_STEP); y -= HISTORY_STEP) { const c = snapshotAt(h, y).capital[id] ?? -1; if (c >= 0) return { province: c, seen: y }; }
+  return null;
+}
+/** 持ち主の国の中での人口の順位（持ち主がなければ 0） */
+const rankIn = (s: Snapshot, p: number) => { let r = 1; for (let i = 0; i < s.owner.length; i++) if (i !== p && s.owner[i] === s.owner[p] && (s.population[i] > s.population[p] || (s.population[i] === s.population[p] && i < p))) r++; return s.owner[p] < 0 ? 0 : r; };
+export type SeatFate = 'capital' | 'major' | 'rest' | 'unknown';
+export interface Seat { polity: number; province: number; seen: number; fate: SeatFate; /** その州を持つ国（なければ −1） */ holder: number }
+/** 章の間に滅びた国ごとに、首都だった州が章の終わりの記録でどうなっているか */
+export function seatsOf(h: History, before: number, to: number): Seat[] {
+  const s = snapshotAt(h, to), size = new Map<number, number>();
+  for (const o of s.owner) size.set(o, (size.get(o) ?? 0) + 1);
+  return h.polities.filter((p) => during(p.fell, before, to)).map((p): Seat => {
+    const seat = lastSeat(h, p.id);
+    if (!seat) return { polity: p.id, province: -1, seen: -1, fate: 'unknown', holder: -1 };
+    const at = s.capital.indexOf(seat.province), holder = at >= 0 ? at : s.owner[seat.province];
+    const fate: SeatFate = at >= 0 ? 'capital' : holder >= 0 && size.get(holder)! >= NC.minRealm && rankIn(s, seat.province) <= NC.top ? 'major' : 'rest';
+    return { polity: p.id, ...seat, fate, holder };
+  });
+}
+
 /**
  * 計算値の ID → 値。ID の形: `pop@年`・`states@年`・`ruled@年`・`born@年-年`・`fell@年-年`・`wars@年-年`・`year@年`・
  * `moved@ev:番号`・`movedPop@ev:番号`・`movedShare@ev:番号`・`polity@年/国`・`faith@年/宗教`
+ * `kept・lost・fresh・brief・came・seats・seatCapital・seatMajor・seatRest・seatUnknown@前の年-年`・`land@年/大陸`・`landDiff@前の年-年/大陸`・`topRank@年`・`rank@年/州`
  */
 export function bookFact(h: History, id: string): Fact {
   const [head, arg] = id.split('@');
@@ -118,7 +215,24 @@ export function bookFact(h: History, id: string): Fact {
     if (head === 'wars') return mk('戦争の件数', h.events.filter((e) => e.kind === 'war' && inside(e.year)).length, b, '件');
     return head === 'born' ? mk('成り立った国の数', h.polities.filter((p) => inside(p.founded)).length, b, 'か国') : mk('滅びた国の数', h.polities.filter((p) => inside(p.fell)).length, b, 'か国');
   }
-  const [ys, which] = arg.split('/'), year = Number(ys);
+  const [ys, which] = arg.split('/'), pair = ys.split('-').map(Number);
+  if (head === 'landDiff') return mk('表に出した割合の差', Math.round((shownLand(h, pair[1], which) - shownLand(h, pair[0], which)) * 10) / 10 + 0, pair[1], 'ポイント', `land:${which}`);
+  if (pair.length === 2) {
+    const [a, b] = pair, seat = (f: SeatFate) => seatsOf(h, a, b).filter((x) => x.fate === f).length;
+    switch (head) {
+      case 'kept': return mk('前の記録にあり、残る国の数', turnover(h, a, b).kept.length, b, 'か国');
+      case 'lost': return mk('前の記録にあり、残っていない国の数', turnover(h, a, b).lost.length, b, 'か国');
+      case 'fresh': return mk('間に成り立ち、残る国の数', turnover(h, a, b).fresh.length, b, 'か国');
+      case 'brief': return mk('間に成り立ち、残っていない国の数', turnover(h, a, b).brief.length, b, 'か国');
+      case 'came': { const t = turnover(h, a, b); return mk('間に成り立った国の数', t.fresh.length + t.brief.length, b, 'か国'); }
+      case 'seats': return mk('間に滅びた国の数', seatsOf(h, a, b).length, b, 'か国');
+      case 'seatCapital': return mk('首都だった州が別の国の首都の国の数', seat('capital'), b, 'か国');
+      case 'seatMajor': return mk('首都だった州が人口の多い州の国の数', seat('major'), b, 'か国');
+      case 'seatRest': return mk('首都だった州がそのどちらでもない国の数', seat('rest'), b, 'か国');
+      case 'seatUnknown': return mk('首都が記録から分からない国の数', seat('unknown'), b, 'か国');
+    }
+  }
+  const year = pair[0];
   if (head === 'year') return mk('年', year, year, '年');
   const s = snapshotAt(h, year), all = sum(s.population);
   switch (head) {
@@ -126,6 +240,9 @@ export function bookFact(h: History, id: string): Fact {
     case 'states': return mk('国の数', s.capital.filter((c) => c >= 0).length, year, 'か国');
     case 'ruled': return mk('国の領内に住む人の割合', share(popWhere(s, (i) => s.owner[i] >= 0), all), year, undefined);
     case 'polity': return mk('世界の人口に占める国の割合', share(popWhere(s, (i) => s.owner[i] === Number(which)), all), year, undefined, `polity:${which}`);
+    case 'land': return mk('世界の人口に占める大陸の割合', which === 'all' ? shownLand(h, year, 'all') / 100 : landShareOf(h, year, which), year, undefined, `land:${which}`);
+    case 'topRank': return mk('人口の多い州とみなす順位', NC.top, year, '位');
+    case 'rank': return mk('持ち主の国の中での人口の順位', rankIn(s, Number(which)), year, '位', `province:${which}`);
     case 'faith': return mk('世界の人口に占める宗教の割合', share(popWhere(s, (i) => s.religion[i] === Number(which)), all), year, undefined, `religion:${which}`);
   }
   throw new Error(`計算値の ID が分からない: ${id}`);
@@ -141,15 +258,19 @@ export function firstKey(e: HistEvent): string | null {
 }
 /** 名前の参照 → 名前（記録から作り直す） */
 export function bookName(h: History, ref: string): string | null {
-  const [t, v] = ref.split(':'), n = Number(v);
+  const [t, v] = ref.split(':'), [n, y] = v.split('@').map(Number), of = (id: number | undefined, year: number) => (id !== undefined && h.polities[id] ? polityLabel(h, id, year) : null);
+  const title = (e: HistEvent) => eventPolityText(h, e, 'title', eventFaithText(h, e, 'title').text).text;
   switch (t) {
-    // 同じ名前の宗教は、出来事の年までに成り立っていたものと区別できる名前にする（faithNames.ts）
-    case 'title': return h.events[n] ? eventFaithText(h, h.events[n], 'title').text : null;
+    // 同じ名前の宗教と国は、出来事の年までに成り立っていたものと区別できる名前にする（faithNames.ts・polityNames.ts）
+    case 'title': return h.events[n] ? title(h.events[n]) : null;
     // 章の名前用: 分裂の出来事は、題の括弧（分立した国の一覧）を除いた形
-    case 'short': { const e = h.events[n]; return e?.split ? `${h.polities[e.split.from]?.name}の${e.kind === 'collapse' ? '中央崩壊' : '内戦'}` : e ? eventFaithText(h, e, 'title').text : null; }
-    case 'winner': return h.polities[h.events[n]?.outcome?.winner ?? -1]?.name ?? null;
-    case 'loser': return h.polities[h.events[n]?.outcome?.loser ?? -1]?.name ?? null;
-    case 'polity': return h.polities[n]?.name ?? null;
+    case 'short': { const e = h.events[n]; return e?.split ? `${of(e.split.from, e.year)}の${e.kind === 'collapse' ? '中央崩壊' : '内戦'}` : e ? title(e) : null; }
+    case 'winner': return of(h.events[n]?.outcome?.winner, h.events[n]?.year);
+    case 'loser': return of(h.events[n]?.outcome?.loser, h.events[n]?.year);
+    // 国と州は、表示する記録の年を @ の後に持つ
+    case 'polity': return of(n, y);
+    case 'place': return h.map.provinces[n] ? placeLabel(h, n, y) : null;
+    case 'land': { const x = continents(h)[n]; return x ? `大陸${n + 1}（${placeCoords(h, x.province)}）` : null; }
     case 'polityKind': return h.polities[n] ? KIND_NAME[h.polities[n].kind] : null;
     case 'religionKind': return h.religions[n] ? RELIGION_KIND[h.religions[n].kind] : null;
     case 'first': return h.events[n] ? FIRST_NAME[firstKey(h.events[n]) ?? ''] ?? null : null;
@@ -157,8 +278,8 @@ export function bookName(h: History, ref: string): string | null {
   return null;
 }
 
-/** 主張検査を通った段の文を、出来事の年の宗教の識別子つきにする */
-export const bookEvidence = (h: History, k: number, computed: readonly string[]): string[] => computed.map((t) => { const e = h.events[k], j = e.chain.indexOf(t); return j < 0 ? t : eventFaithText(h, e, j).text; });
+/** 主張検査を通った段の文を、出来事の年の宗教と国の識別子つきにする */
+export const bookEvidence = (h: History, k: number, computed: readonly string[]): string[] => computed.map((t) => { const e = h.events[k], j = e.chain.indexOf(t); return j < 0 ? t : eventPolityText(h, e, j, eventFaithText(h, e, j).text).text; });
 
 type Part = string | { fact: string; form: QuantityForm; digits: number } | { ref: string };
 const N = (fact: string, form: QuantityForm = 'int', digits = 0): Part => ({ fact, form, digits });
@@ -269,11 +390,57 @@ function chapterStates(h: History, from: number, to: number, count: number): Boo
   return [...total.keys()].filter((id) => total[id] > 0).sort((a, b) => total[b] - total[a] || a - b).slice(0, count).map((id) => {
     const p = h.polities[id], pct = (y: number) => N(`polity@${y}/${id}`, 'pct', 1);
     return {
-      polity: id, name: compose(h, [R(`polity:${id}`)]),
+      polity: id, peak: when[id], name: compose(h, [R(`polity:${id}@${to}`)]),
       cells: [[R(`polityKind:${id}`)], [Y(p.founded), '年'], p.fell !== null && p.fell <= to ? [Y(p.fell), '年'] : ['—'], [pct(from)], [pct(when[id]), '（', Y(when[id]), '年）'], [pct(to)]].map((x) => compose(h, x as Part[])),
     };
   });
 }
+
+/** 章の間で変わったもの（式 (5)） */
+export function chapterChanges(h: History, before: number, to: number): BookChanges {
+  const span = `${before}-${to}`, n = (key: string) => bookFact(h, `${key}@${span}`).value, F = (key: string) => N(`${key}@${span}`);
+  const had = bookFact(h, `states@${before}`).value, has = bookFact(h, `states@${to}`).value;
+  const nations: Part[][] = [
+    had ? [Y(before), '年の記録にあった', N(`states@${before}`), 'か国のうち、', Y(to), '年の記録にも残るのは', F('kept'), 'か国、残っていないのは', F('lost'), 'か国。'] : [Y(before), '年の記録に国はない。'],
+    n('came') ? ['この章の間に成り立った', F('came'), 'か国のうち、', Y(to), '年の記録に残るのは', F('fresh'), 'か国、残っていないのは', F('brief'), 'か国。'] : ['この章の間に成り立った国はない。'],
+    ...(has ? [['前からの', F('kept'), 'か国と、新しい', F('fresh'), 'か国を合わせて、', Y(to), '年の国は', N(`states@${to}`), 'か国。']] : []),
+  ];
+  const row = (land: number, name: Part, key: string) => ({ land, cells: [[name], [N(`land@${before}/${key}`, 'pct', 1)], [N(`land@${to}/${key}`, 'pct', 1)], [...(bookFact(h, `landDiff@${span}/${key}`).value > 0 ? ['+'] : []), N(`landDiff@${span}/${key}`, 'fixed', 1), 'ポイント']].map((x) => compose(h, x)) });
+  const all = seatsOf(h, before, to), s = snapshotAt(h, to), live = all.filter((x) => x.fate === 'capital' || x.fate === 'major');
+  // 例: 別の国の首都になっている州を先に、州の人口の多い順。同じ州は 1 度だけ
+  const ranked = live.sort((a, b) => Number(b.fate === 'capital') - Number(a.fate === 'capital') || s.population[b.province] - s.population[a.province] || b.seen - a.seen || a.polity - b.polity);
+  const shown = ranked.filter((x, k) => ranked.findIndex((z) => z.province === x.province) === k).slice(0, TB_CHANGE.examples);
+  return {
+    before, to, nations: nations.map((x) => compose(h, x)),
+    lands: [...continents(h).map((_, k) => row(k, R(`land:${k}`), String(k))), row(-1, 'そのほかの陸地', 'rest'), row(-2, '合計', 'all')],
+    seats: (all.length ? [
+      ['この章の間に滅びた', F('seats'), 'か国の首都だった州は、', Y(to), '年の記録で、', F('seatCapital'), 'か国の分が別の国の首都の州、', F('seatMajor'), 'か国の分が首都ではないが持ち主の国で人口が', N(`topRank@${to}`), '位までの州、', F('seatRest'), 'か国の分がそのどちらでもない。'],
+      ...(n('seatUnknown') ? [['残る', F('seatUnknown'), 'か国は、首都が記録から分からない。']] : []),
+      ...(live.length ? [] : [['受け継ぎに当たる例はない。']]),
+    ] : [['この章の間に滅びた国はない。']]).map((x) => compose(h, x)),
+    examples: shown.map((x) => ({
+      polity: x.polity, province: x.province, holder: x.holder,
+      ...compose(h, [R(`polity:${x.polity}@${h.polities[x.polity].fell}`), 'は', Y(h.polities[x.polity].fell!), '年に滅びた。', Y(x.seen), '年の記録で首都だった州は、', R(`place:${x.province}@${to}`), '。', Y(to), '年の記録では、', R(`polity:${x.holder}@${to}`),
+        ...(x.fate === 'capital' ? ['の首都の州。'] : ['の領内で人口が', N(`rank@${to}/${x.province}`), '位の州で、首都は別の州。'])]),
+    })),
+    moreExamples: live.length - shown.length,
+  };
+}
+
+/** 出来事を地図で見るときの行き先: その年・州・国（その年の記録に残る国。勝った国を先に）と、国家・民族・宗教のどの地図か */
+export interface BookPlace { year: number; province: number; polity: number | null; mode: 'nation' | 'culture' | 'religion' }
+export function entryPlace(h: History, k: number): BookPlace {
+  const e = h.events[k], s = snapshotAt(h, e.year), mode = e.kind === 'religion' ? 'religion' : e.kind === 'culture' ? 'culture' : 'nation';
+  const polity = mode === 'nation' ? [e.outcome?.winner ?? -1, ...e.polities].find((id) => aliveIn(s, id)) ?? null : null;
+  return { year: e.year, province: e.province, polity, mode };
+}
+/** 国を地図で見るときの行き先: 章の終わりに残っていればその年、なければ割合が最大だった年の、首都の州 */
+export function statePlace(h: History, x: BookState, to: number): BookPlace {
+  const year = aliveIn(snapshotAt(h, to), x.polity) ? to : x.peak;
+  return { year, province: snapshotAt(h, year).capital[x.polity], polity: x.polity, mode: 'nation' };
+}
+/** 州の番号と位置（出来事に添える） */
+export const placeMark = (h: History, p: number): string => `州 #${p}・${placeCoords(h, p)}`;
 
 /** 教科書の形の記録。until 年より後の記録は使わない */
 export function buildTextbook(h: History, untilYear: number, p: BookParams = TB): Textbook {
@@ -324,10 +491,10 @@ export function buildTextbook(h: History, untilYear: number, p: BookParams = TB)
         compose(h, [Y(to), '年には、人間の人口は', N(`pop@${to}`, 'pop'), '人、国は', N(`states@${to}`), 'か国になった。国の領内に住む人は世界の人間の人口の', N(`ruled@${to}`, 'pct'), '。']),
         compose(h, ['この章の間に', N(`born@${span}`), 'か国が成り立ち、', N(`fell@${span}`), 'か国が滅びた。戦争の記録は', N(`wars@${span}`), '件。']),
       ],
-      themes, omitted, states: chapterStates(h, from, to, p.states),
+      changes: chapterChanges(h, before, to), themes, omitted, states: chapterStates(h, from, to, p.states),
     };
   });
-  return { until, chapters, chapterRange: [Math.min(...counts), Math.max(...counts)], rejected: rejected.sort((a, b) => a.event - b.event), notes: [...BOOK_NOTES] };
+  return { until, chapters, chapterRange: [Math.min(...counts), Math.max(...counts)], rejected: rejected.sort((a, b) => a.event - b.event), notes: [...BOOK_NOTES], lands: continents(h) };
 }
 
 // ------------------------------------------------------------------ 本文の照合
@@ -342,6 +509,12 @@ export const BOOK_TEMPLATES: ReadonlySet<string> = new Set([
   '{数}年の記録で、世界の人間の人口は{数}人、国は{数}か国だった。', '{数}年には、人間の人口は{数}人、国は{数}か国になった。国の領内に住む人は世界の人間の人口の{数}。',
   'この章の間に{数}か国が成り立ち、{数}か国が滅びた。戦争の記録は{数}件。',
   '記録の始まりから「{名}」の前まで', '記録の始まりから{数}年まで', '「{名}」から「{名}」の前まで', '「{名}」から{数}年まで',
+  '{数}年の記録にあった{数}か国のうち、{数}年の記録にも残るのは{数}か国、残っていないのは{数}か国。', '{数}年の記録に国はない。',
+  'この章の間に成り立った{数}か国のうち、{数}年の記録に残るのは{数}か国、残っていないのは{数}か国。', 'この章の間に成り立った国はない。', '前からの{数}か国と、新しい{数}か国を合わせて、{数}年の国は{数}か国。',
+  'そのほかの陸地', '合計', '{数}ポイント', '+{数}ポイント',
+  'この章の間に滅びた{数}か国の首都だった州は、{数}年の記録で、{数}か国の分が別の国の首都の州、{数}か国の分が首都ではないが持ち主の国で人口が{数}位までの州、{数}か国の分がそのどちらでもない。',
+  '残る{数}か国は、首都が記録から分からない。', '受け継ぎに当たる例はない。', 'この章の間に滅びた国はない。',
+  '{名}は{数}年に滅びた。{数}年の記録で首都だった州は、{名}。{数}年の記録では、{名}の首都の州。', '{名}は{数}年に滅びた。{数}年の記録で首都だった州は、{名}。{数}年の記録では、{名}の領内で人口が{数}位の州で、首都は別の州。',
   '{名}', '{数}年', '{数}', '{数}（{数}年）', '—',
 ]);
 export function bookSkeleton(t: BookText): string {
@@ -366,9 +539,11 @@ export function checkBookText(h: History, t: BookText): string[] {
   if (un) out.push(`計算していない語: ${un[0]}`);
   return out;
 }
+/** 章の間で変わったものの文（書き出す順） */
+export const changeTexts = (x: BookChanges): BookText[] => [...x.nations, ...x.lands.flatMap((r) => r.cells), ...x.seats, ...x.examples];
 /** 本文のすべての文（書き出しの照合に使う） */
 export function bookTexts(b: Textbook): BookText[] {
-  return b.chapters.flatMap((c) => [c.title, ...c.overview, ...THEMES.flatMap((t) => c.themes[t]), ...c.states.flatMap((s) => [s.name, ...s.cells])]);
+  return b.chapters.flatMap((c) => [c.title, ...c.overview, ...changeTexts(c.changes), ...THEMES.flatMap((t) => c.themes[t]), ...c.states.flatMap((s) => [s.name, ...s.cells])]);
 }
 /** 教科書全体の照合。問題の一覧を返す（空なら、本文は検査を通った主張と計算値だけ） */
 export function checkTextbook(h: History, b: Textbook): string[] {
@@ -376,6 +551,11 @@ export function checkTextbook(h: History, b: Textbook): string[] {
   const early = (k: number) => { const key = firstKey(h.events[k]); return key !== null && !h.events.slice(0, k).some((e) => firstKey(e) === key); };
   b.chapters.forEach((c, n) => {
     if (c.from !== (n ? b.chapters[n - 1].to + HISTORY_STEP : 0) || c.to < c.from) out.push(`第${c.number}章の年がつながらない`);
+    // 章の間で変わったもの: 比べる年が前の章の終わりで、記録から作り直したものと同じ。国の数の収支が、章のはじめの文の数と合う
+    const x = c.changes, before = n ? b.chapters[n - 1].to : 0, num = (id: string) => bookFact(h, id).value, span = `${before}-${c.to}`;
+    if (x.before !== before || x.to !== c.to || JSON.stringify(x) !== JSON.stringify(chapterChanges(h, before, c.to))) out.push(`第${c.number}章の変わったものが記録と違う`);
+    if (num(`kept@${span}`) + num(`lost@${span}`) !== num(`states@${before}`) || num(`kept@${span}`) + num(`fresh@${span}`) !== num(`states@${c.to}`) || num(`came@${span}`) !== num(`born@${c.from}-${c.to}`) || num(`lost@${span}`) + num(`brief@${span}`) !== num(`fell@${c.from}-${c.to}`)
+      || num(`seats@${span}`) !== num(`fell@${c.from}-${c.to}`)) out.push(`第${c.number}章の国の数の収支が合わない`);
     if (c.boundary && c.boundary.year !== c.from) out.push(`第${c.number}章の境目の年が違う`);
     for (const x of [c.title, ...THEMES.flatMap((t) => c.themes[t])]) for (const m of x.names) if (/^(title|short):/.test(m.ref) && verifyEventRecord(h, Number(m.ref.split(':')[1])).titleProblem) out.push(`検査を通らない題: ${m.label}`);
     for (const t of THEMES) for (const x of c.themes[t]) {

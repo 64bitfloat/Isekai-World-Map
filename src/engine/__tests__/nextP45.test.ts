@@ -131,7 +131,7 @@ describe('交易の通り道への依存（仮定）', () => {
   });
   it('仮定であることと選び方を文の中に書き、代わりの道がある場合とない場合を書き分ける', () => {
     expect(CHOKE_ASSUME).toMatch(/^もし.*仮定の計算。実際に通れなくなった記録ではない$/);
-    const c: Choke = { province: 1, owner: -1, traffic: 0.5, hit: [{ other: 1, before: 2, after: null }, { other: 2, before: 3, after: 10 }], lost: 1, detour: 1, work: 10, workLost: 5, workFar: 2, workKept: 3, salt: 0, range: { lost: [1, 2], detour: [1, 1], added: [7, 9] } };
+    const c: Choke = { province: 1, owner: -1, traffic: 0.5, hit: [{ other: 1, before: 2, after: null }, { other: 2, before: 3, after: 10 }], lost: 1, detour: 1, work: 10, workLost: 5, workFar: 2, workKept: 3, salt: 0, range: { lost: [1, 2], detour: [1, 1], added: [7, 9], shown: [7, 9] } };
     const t: TradeDeps = { year: 3000, reach: 4, work: 20, salt: 0, chokes: [c], passed: 3 }, x = chokeText(t, c);
     expect(x.why).toBe('届く 4 か国のうち 2 か国への道が、ここを通る。売り買いの推定では、手間で量って 50% が通る。');
     expect(x.reach).toBe('ここを通れないと仮定すると、1 か国へは交易網の区間に代わりの道がなく、届かない。1 か国へは代わりの道があり、追加は最大で 7 日。');

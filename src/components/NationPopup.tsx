@@ -177,6 +177,8 @@ export function NationPopup() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, popupAt, popupPos, polity]);
   if (!open) return null;
+  // 狭い画面で教科書から移ってきた間は、地図を見せるために詳細を出さない（BookPlaceBar の「国の詳細」で開く）
+  if (narrow && detailMini && highlight?.kind === 'book') return null;
 
   // 上の帯のドラッグ（Pointer Events: マウス・タッチ・ペン）。ボタン・入力欄の上では始めない。文字の選択と地図のパンは起こさない
   const onDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {

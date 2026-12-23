@@ -129,6 +129,11 @@ export function overseas(h: History, id: number, year: number): Overseas | null 
     shocks: (h.oceanRoutes ?? []).flatMap((r) => r.contacts ?? []).filter((c) => c.year <= y && c.group === group && c.rate > 0).map((c) => ({ year: c.year, rate: c.rate })).sort((a, b) => a.year - b.year),
   };
 }
+/** 航路が今の交易網の区間か。複数あるときは、日数を出した最短の航路と、全体の本数を分けて書く（次の作業 46 周目。45 周目の P2-1） */
+export const oceanUse = (xs: readonly OceanLink[]): string => {
+  const one = xs[0].traded ? '今の交易網の区間' : '今の交易網の区間ではない';
+  return xs.length > 1 ? `この航路は${one}。全 ${xs.length} 本のうち、今の交易網の区間は ${xs.filter((r) => r.traded).length} 本` : one;
+};
 /** 1 か国分の文: 項目の名前と中身。ないものは「ない」と書く */
 export function partnerText(h: History, x: OverseasPartner, year: number, name: NameOf = (i) => h.polities[i].name): { link: [string, string][]; relation: [string, string][] } {
   const tons = (v: number) => (v > 0 && v < 1 ? '1 t 未満' : `${Math.round(v).toLocaleString()} t`), o = x.ocean[0], ys = x.contacts.map((k) => h.events[k].year);
@@ -136,7 +141,7 @@ export function partnerText(h: History, x: OverseasPartner, year: number, name: 
   return {
     link: [
       ['近海の海路', x.near ? `${x.near.links} 本（最も近い所で海 ${x.near.cells} マス・約 ${days(x.near.days)}）` : 'ない'],
-      ['外洋の航路', o ? `${x.ocean.length} 本（行き ${days(o.there)}・帰り ${days(o.back)}。${o.year} 年に${name(o.by)}が開いた${x.ocean.some((r) => r.traded) ? '。今の交易網の区間' : '。今の交易網の区間ではない'}）` : 'ない'],
+      ['外洋の航路', o ? `${x.ocean.length} 本（${x.ocean.length > 1 ? '往復の日数が最も短い航路は、' : ''}行き ${days(o.there)}・帰り ${days(o.back)}。${o.year} 年に${name(o.by)}が開いた。${oceanUse(x.ocean)}）` : 'ない'],
       ['交易網の道', x.net ? `届く（運ぶ手間で約 ${days(x.net.haul)}。海を渡る区間 ${x.net.sea}${x.net.ocean ? `（うち外洋 ${x.net.ocean}）` : ''}・途中の他国 ${x.net.via}）` : '届かない'],
     ],
     relation: [
@@ -296,8 +301,11 @@ export interface Choke {
   /** ここを通り抜ける塩の輸出入 [t/年]（計算済み。塩の道は交易網の区間に限らないので、代わりの道は見ていない） */
   salt: number;
   /** 係数を振ったときの、届かない国・代わりの道のある国の数と、追加の日数の最大（[最小, 最大]） */
-  range: { lost: [number, number]; detour: [number, number]; added: [number, number] };
+  range: { lost: [number, number]; detour: [number, number]; added: [number, number]; /** 画面に出す追加の日数（shownAdd）の最大 */ shown: [number, number] };
 }
+/** 画面に出す追加の日数: 四捨五入した日数どうしの差。並べて出す 2 つの日数から検算できる（次の作業 46 周目。45 周目の P2-2） */
+export const shownAdd = (x: DetourTo): number => (x.after === null ? 0 : Math.round(x.after) - Math.round(x.before));
+const addText = (shown: number, real: number) => (shown > 0 ? `${shown} 日` : real < 1e-9 ? '0 日' : '1 日未満');
 export interface TradeDeps { year: number; /** 避ける道で届く国 */ reach: number; /** 売り買いの合計 [人日/年]・塩の輸出入の合計 [t/年] */ work: number; salt: number; /** 依存の大きい順 */ chokes: Choke[]; /** 通り抜ける区画の総数 */ passed: number }
 /** 評価する区画の数（仮置き） */
 export const CHOKES = 3;
@@ -333,7 +341,7 @@ export function tradeDeps(h: History, id: number, year: number): TradeDeps | nul
     return {
       province: v, owner: own[v], traffic: te.traffic[v], hit, lost: hit.filter((x) => x.after === null).length, detour: hit.filter((x) => x.after !== null).length, work: c.work, workLost, workFar, workKept,
       salt: salt.reduce((a, q) => a + (q.path.slice(1, -1).includes(v) ? q.tons : 0), 0),
-      range: { lost: span((q) => q.filter((x) => x.after === null).length), detour: span((q) => q.filter((x) => x.after !== null).length), added: span((q) => Math.max(0, ...q.map((x) => (x.after === null ? 0 : x.after - x.before)))) },
+      range: { lost: span((q) => q.filter((x) => x.after === null).length), detour: span((q) => q.filter((x) => x.after !== null).length), added: span((q) => Math.max(0, ...q.map((x) => (x.after === null ? 0 : x.after - x.before)))), shown: span((q) => Math.max(0, ...q.map(shownAdd))) },
     };
   });
   return { year: y, reach: base.days.size, work: deals.reduce((a, x) => a + x.work, 0), salt: salt.reduce((a, q) => a + q.tons, 0), chokes, passed: count.size };
@@ -350,13 +358,13 @@ export function chokeText(t: TradeDeps, c: Choke): { why: string; reach: string;
   const most = Math.max(0, ...c.hit.map((x) => (x.after === null ? 0 : x.after - x.before)));
   return {
     why: `${t.reach ? `届く ${t.reach} か国のうち ${c.hit.length} か国への道が、ここを通る。` : 'この国から届く国はないので、他国が売りに来る道だけを見た。'}${t.work > 0 ? `売り買いの推定では、手間で量って ${share(c.work / t.work)} が通る。` : '売り買いの推定はない。'}`,
-    reach: !t.reach ? 'ここを通れないと仮定した影響は、他国が売りに来る分だけに出る（この国から届く国は、もともとない）。' : !c.hit.length ? 'ここを通れないと仮定しても、この国から届く国への道は変わらない（他国からの買い付けの道だけが通る）。' : `ここを通れないと仮定すると、${c.lost ? `${c.lost} か国へは交易網の区間に代わりの道がなく、届かない` : '届かなくなる国はない'}。${c.detour ? `${c.detour} か国へは代わりの道があり、追加は最大で ${days(most)}` : '代わりの道のある国はない'}。`,
+    reach: !t.reach ? 'ここを通れないと仮定した影響は、他国が売りに来る分だけに出る（この国から届く国は、もともとない）。' : !c.hit.length ? 'ここを通れないと仮定しても、この国から届く国への道は変わらない（他国からの買い付けの道だけが通る）。' : `ここを通れないと仮定すると、${c.lost ? `${c.lost} か国へは交易網の区間に代わりの道がなく、届かない` : '届かなくなる国はない'}。${c.detour ? `${c.detour} か国へは代わりの道があり、追加は最大で ${addText(Math.max(0, ...c.hit.map(shownAdd)), most)}` : '代わりの道のある国はない'}。`,
     goods: c.work > 0 ? `通る売り買いのうち、届かない分 ${share(c.workLost / c.work)}・代わりの道では遠すぎて見合わない分 ${share(c.workFar / c.work)}・代わりの道で続けられる分 ${share(c.workKept / c.work)}（推定）。` : 'ここを通る売り買いは、推定では 0。',
     salt: t.salt > 0 ? `塩の輸出入（計算済み）${Math.round(t.salt).toLocaleString()} t/年のうち、ここを通り抜けるのは ${c.salt > 0 && c.salt < 0.5 ? '1 t 未満' : `${Math.round(c.salt).toLocaleString()} t`}/年。塩の代わりの道は計算していない。` : '塩の輸出入はない。',
-    range: `係数を半分〜2 倍に振ると、届かない国 ${span(c.range.lost)}・代わりの道のある国 ${span(c.range.detour)}・追加の日数の最大 ${span(c.range.added)} 日。`,
+    range: `係数を半分〜2 倍に振ると、届かない国 ${span(c.range.lost)}・代わりの道のある国 ${span(c.range.detour)}・追加の日数の最大 ${span(c.range.shown)} 日。`,
   };
 }
 /** 1 か国への道の文 */
-export const detourText = (x: DetourTo): string => (x.after === null ? `いまの道 ${days(x.before)} → 代わりの道なし` : `いまの道 ${days(x.before)} → 代わりの道 ${days(x.after)}（追加 ${x.after - x.before < 1e-9 ? '0 日' : days(x.after - x.before)}）`);
-export const CHOKE_NOTE = `道は交易網の区間（交易量の多いもの）だけをたどる。「届かない」はその区間の上でのことで、ほかの隣り合う区画を抜ける道があるかは見ていない。日数は運ぶ手間の日数で、自国の領内の移動は入らない。最近戦った国は ${RT.hostileYears} 年以内（仮置き）。相手国の最初の区画は、着くだけなので通り抜けると数えない`;
+export const detourText = (x: DetourTo): string => (x.after === null ? `いまの道 ${days(x.before)} → 代わりの道なし` : `いまの道 ${days(x.before)} → 代わりの道 ${days(x.after)}（追加 ${addText(shownAdd(x), x.after - x.before)}）`);
+export const CHOKE_NOTE = `道は交易網の区間（交易量の多いもの）だけをたどる。「届かない」はその区間の上でのことで、ほかの隣り合う区画を抜ける道があるかは見ていない。日数は運ぶ手間の日数で、自国の領内の移動は入らない。日数は四捨五入し、追加の日数はその差で出す。最近戦った国は ${RT.hostileYears} 年以内（仮置き）。相手国の最初の区画は、着くだけなので通り抜けると数えない`;
 export const CHOKE_GOODS_NOTE = '売り買いは特産の輸出入の推定を、作る手間（人日）に直して足したもの。通れないと仮定しても、生産・値段・売る相手は変えていない。振った係数は、最近戦ったとみなす年数と、水運の速さ（売り買いの割合は、振らない値だけ）。割合の和が 100% にならないのは丸めのため';
