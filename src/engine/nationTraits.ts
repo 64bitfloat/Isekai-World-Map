@@ -572,7 +572,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
   const toneKind = (Object.keys(counts) as NeighborTone[]).reduce((a, b) => (counts[b] > counts[a] ? b : a), 'hostile');
   const neighbors: NationTraits['neighbors'] = {
     kind: list.length ? toneKind : 'distant',
-    label: list.length ? `${TONE_LABEL[toneKind]}が多い（隣国 ${list.length}）` : '隣国なし',
+    label: list.length ? `${TONE_LABEL[toneKind]}が多い（隣国 ${list.length}）` : '陸と近海で隣り合う国はない',
     list,
     facts: [
       fact('隣国の数', list.length),
@@ -583,7 +583,7 @@ export function nationTraits(h: History, id: number, year: number): NationTraits
     ],
     chain: list.length
       ? [`隣国 ${list.length} か国のうち 敵対 ${counts.hostile}・緊張 ${counts.tense}・友好 ${counts.friendly}・疎遠 ${counts.distant}（戦争の履歴・同じ国教・交易路の数による分類）`]
-      : ['隣接する国がない'],
+      : ['陸と近海で隣り合う国はない'],
   };
 
   // ---- 地理まで遡る: 各材料の chain の先頭に、その材料を決めた地理の値を置く（値は geography.facts）

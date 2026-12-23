@@ -93,7 +93,7 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
       : `商業共和国（港で成立）の制度の効果として、沿岸・河口の州の交易の富 ×${eff.portTrade}（仮置きの係数。商人組合の取り分は計算していない）`);
   }
   if (eff.magi !== 1) kindNote.push(`魔導国は学院が魔道具の技術を集めるので、魔導産業の富 ×${eff.magi}（仮置きの係数）`);
-  const chain: string[] = [`交易路の通行量（領内の合計 ${traffic.toFixed(2)}）から通行税・関税を取る → 交易の富 ${trade.toFixed(2)}`, ...kindNote.map((x) => `→ ${x}`)];
+  const chain: string[] = [`交易路の通行量（領内の合計 ${traffic.toFixed(2)}。領内どうしの行き来も含む）から通行税・関税を取る → 交易の富 ${trade.toFixed(2)}`, ...kindNote.map((x) => `→ ${x}`)];
   const demonLine = demonMagic > 0
     ? `魔族（住民の ${pct(demonShare)}）は体内エネルギーで魔法を使い、領内のマナで補充する（魔石は使わない。住民 1 人あたりの魔族の魔法 ${demonMagic.toFixed(2)}、上限は魔石を需要どおり使う人の ${DEMON_MAGIC_CAP} 倍）→ 魔導産業の富のうち ${magiDemon.toFixed(2)}`
     : null;
@@ -120,7 +120,7 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
       `→ 産業への配分は需要の ${pct(use)}、軍事への配分は ${pct(milUse)}（足りないときは ${pct(milShare)} を軍事に回す国の性格）`,
       `人の側: 魔導適性（マナの濃さ・近くの魔石、人口加重 ${aptitude.toFixed(2)}）× 産業への配分の充足率 → 魔道具の工房が動く`,
       ...(demonLine ? [`魔族の側: ${demonLine}`] : []),
-      `→ 魔道具を交易路で売り、魔導産業の富 ${magi.toFixed(2)}（富の ${pct(magiShare)}）`,
+      `→ 魔道具を領内の市場と領内を通る交易路で売り（国の外へ売った量は計算していない）、魔導産業の富 ${magi.toFixed(2)}（富の ${pct(magiShare)}）`,
       `→ 魔道具による揚水・土壌の賦活・治癒で農地の収量が上がり、人口の約 ${pct(magiPopShare)} を養う`,
     );
     if (depleted > 0) chain.push('→ 枯渇した鉱山で掘れるのは年々の結晶化量だけ。備蓄とほかの鉱山で補えなければ、配分の充足率とともに魔導産業の富と人口の上乗せが下がる');

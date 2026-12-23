@@ -140,7 +140,7 @@ export function nationWaterText(w: NationWater): string {
   // 乾燥地の水の上限（次の作業 11 周目）: 領内の収容力がどれだけ水で抑えられているか
   if (w.aridLimited && w.uncapped && w.capacity !== undefined && w.uncapped > w.capacity) {
     const cut = Math.round((1 - w.capacity / w.uncapped) * 100);
-    return `${text}。乾燥地で常時の水源がなく水が人口を抑える州 ${w.aridLimited} 州（領内の人口収容力は水の上限で ${cut}% 減）`;
+    return `飲み水: ${text}。農耕と暮らしの水の量: 乾いた土地に年中使える川・湖がなく水が人口を抑える州 ${w.aridLimited} 州（領内の人口収容力は水の上限で ${cut}% 減）`;
   }
   return text;
 }
@@ -199,7 +199,7 @@ export function aridWaterText(w: AridWater): { body: string; meta: string[] } | 
   const cut = w.uncapped > 0 ? 1 - w.capacity / w.uncapped : 0;
   // limited=0 は「常時の水源がある」とは限らない: ワジ・オアシス・水源なしでも元の収容力が上限以下なら効かない（Codexレビュー11周目P2）
   const body = w.limited
-    ? `乾燥地の水が人口を抑える: 人口収容力 ${man(w.capacity)}（水の上限がなければ ${man(w.uncapped)}。${Math.round(cut * 100)}% 減）`
+    ? `農耕と暮らしの水の量: 乾燥地の水が人口を抑える。人口収容力 ${man(w.capacity)}（水の上限がなければ ${man(w.uncapped)}。${Math.round(cut * 100)}% 減）`
     : w.cells.perennial === arid
       ? `乾燥気候の区画はあるが、水の上限は効いていない（乾燥気候の区画はすべて常時の水源がある）`
       : `乾燥気候の区画はあるが、水の上限による収容力の減少はない（元の収容力が水の上限以下）`;

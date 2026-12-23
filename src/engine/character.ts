@@ -158,7 +158,7 @@ export function regionalTraits(world: World, i: number, threshold = TRAIT_SHOW_T
     score: isCoast ? (bigRiver ? 0.9 : 0.25 + 0.5 * smoothstep(5, 40, cap)) : bigRiver ? 0.35 : 0,
     chain: [
       isCoast ? '海に面している' : '内陸',
-      bigRiver ? `流量 ${Math.round(hyd.flux[i])} m³/s の大河が流れる（内陸への水運路）` : '大河はない',
+      bigRiver ? `流量 ${Math.round(hyd.flux[i])} m³/s の川が流れる（内陸への水運路）` : 'この地点に水運路になる大きさの川はない',
       isCoast && bigRiver ? '→ 内陸と海を結ぶ結節点で、物資が集まる' : '→ 地域の物資の集散地',
       '→ 港湾・交易都市になりやすい（河口を押さえる者が流域の交易を握る）',
     ],
@@ -171,7 +171,7 @@ export function regionalTraits(world: World, i: number, threshold = TRAIT_SHOW_T
     score: smoothstep(35, 80, eco.agriculture[i]),
     chain: [
       `農耕で ${f1(eco.agriculture[i])} 人/km² を養える`,
-      eco.irrigable[i] ? '→ 大河の水で灌漑できる' : '→ 雨と土壌に恵まれる',
+      eco.irrigable[i] ? `→ 流量 ${Math.round(hyd.flux[i])} m³/s の川の水で灌漑できる` : '→ 雨と土壌に恵まれる',
       '→ 人口が多く、国家の財政と兵站の基盤になる（だからこそ周辺から狙われる）',
     ],
   });

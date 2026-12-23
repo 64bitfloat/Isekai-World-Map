@@ -208,6 +208,15 @@ export function routeText(r: TradeRoute, name: (id: number) => string): string {
   return `道のり 約 ${day(r.travel)}（運ぶ手間では ${day(r.haul)}分）。${throughText(r, name)}。${r.through.length ? `中継地の候補は途中 ${r.through.length} 州のうち ${r.relays.length} 州${kinds ? `（${kinds}）` : ''}。` : ''}${gap}`;
 }
 
+/** 隣国のない国の外交の文（次の作業 40 周目）: 隣り合うこと（陸と近海）と、交易網で届くことは別なので、並べて書く。該当の国が年 year になければ null */
+export function noNeighborText(h: History, id: number, year: number): string | null {
+  const xs = nationRoutes(h, id, year);
+  if (!xs) return null;
+  return xs.length
+    ? `陸と近海で隣り合う国はないが、交易網をたどれば ${xs.length} か国に届く（推定。特色の「交易の道と中継地」）`
+    : '陸と近海で隣り合う国はなく、交易網をたどって届く国もない（推定）';
+}
+
 const span = ([lo, hi]: [number, number]) => (lo === hi ? `${lo}` : `${lo}〜${hi}`);
 /** 数と、係数を振った範囲（動かなければ数だけ） */
 const withSpan = (v: number, r: [number, number]) => (r[0] === r[1] ? `${v}` : `${v}（係数しだいで ${span(r)}）`);

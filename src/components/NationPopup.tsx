@@ -1,6 +1,7 @@
 // 国の詳細のポップアップ: 地図で国を押すと、押した点の近くに開く（一覧から選んだときは地図の左上）。タブで 概要・特色・歴史・外交 を切り替える。
 // 高さは固定（内容が多いタブは中でスクロール）で、タブを切り替えてもタブの列は動かない。上の帯をドラッグして動かせる（位置と大きさの基準は上辺）
 import { LINEAGE_NOTE } from '../engine/overview';
+import { noNeighborText } from '../engine/tradeRoutes';
 import { DEMON_POP_NOTE, nationPopulation } from '../engine/demonPopulation';
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { GripHorizontal, Pencil, X } from 'lucide-react';
@@ -337,9 +338,9 @@ export function NationPopup() {
               >
                 隣国との関係
               </SectionTitle>
-              <p className="mb-1.5 text-[11px] text-slate-300">{traitLabelText(traits.neighbors.label).body}</p>
+              {/* 隣り合う国がないときは、交易網で届く国の数を並べた文だけを出す（次の作業 40 周目） */}
+              <p className="mb-1.5 text-[11px] text-slate-300">{traits.neighbors.list.length > 0 ? traitLabelText(traits.neighbors.label).body : noNeighborText(history, polity, year)}</p>
               <TiesLine h={history} id={polity} year={year} testId="popup-ties" />
-              {traits.neighbors.list.length === 0 && <p className="text-[11px] text-slate-500">隣接する国がありません。</p>}
               <ul className="space-y-1">
                 {traits.neighbors.list
                   .slice()

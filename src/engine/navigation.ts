@@ -378,7 +378,7 @@ export function provinceWaterway(world: World, p: Province, riverName?: (system:
   const navR = rivers.filter((r) => r.navHere.length > 0);
   if (navR.length) parts.push(`可航の川（推定）: ${navR.map((r) => segName(r.nav, riverName)).join('・')}（州内は可航限界より下流）`);
   else if (rivers.length) parts.push('州を流れる川はすべて可航限界より上流（推定）');
-  else parts.push('州を流れる大河なし');
+  else parts.push('地図に線で描く長い川は州を流れない（短い川の流量は「成り立ち」に出す）');
   const meta: string[] = [];
   if (port) meta.push(...portGradeText(port).meta.slice(0, 3));
   for (const r of rivers) {

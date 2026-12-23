@@ -204,17 +204,17 @@ export function explainCell(world: World, i: number): Explanation[] {
       reasons.push({ cause: `風上 ${fmt(tr.oceanKm)} km に海`, effect: '湿った海風が直接吹き込む', sign: 'up' });
     } else {
       reasons.push({
-        cause: tr.oceanKm === null ? '風上をたどっても海が遠い' : `風上の海まで ${fmt(tr.oceanKm)} km`,
-        effect: '内陸へ運ばれる途中で水蒸気が雨として落ちきる（大陸度）',
+        cause: tr.oceanKm === null ? '風の来る向きにたどった先では海が遠い' : `風の来る向きにたどった海まで ${fmt(tr.oceanKm)} km`,
+        effect: '内陸へ運ばれる途中で水蒸気が雨として落ち、減っていく（大陸度）',
         sign: 'down',
       });
     }
     const coastKm = nearestOceanKm(world, i);
     if (coastKm !== null && coastKm <= 500 && (tr.oceanKm === null || tr.oceanKm > 400)) {
-      reasons.push({ cause: `海岸から約 ${fmt(coastKm)} km`, effect: '卓越風は陸から吹くが、海陸風・季節風や低気圧の渦で海の湿気が入り込む', sign: 'up' });
+      reasons.push({ cause: `向きを問わず最も近い海まで約 ${fmt(coastKm)} km`, effect: '卓越風は陸から吹くが、海陸風・季節風や低気圧の渦で海の湿気が入り込む', sign: 'up' });
     }
     if (coastKm !== null && coastKm <= 650 && e > 800) {
-      reasons.push({ cause: `海に近い標高 ${fmt(e)} m の山地`, effect: '湿った空気が山にぶつかって持ち上げられ、大量の雨になる', sign: 'up' });
+      reasons.push({ cause: `向きを問わず最も近い海から約 ${fmt(coastKm)} km、標高 ${fmt(e)} m の山地`, effect: '湿った空気が山にぶつかって持ち上げられ、大量の雨になる', sign: 'up' });
     }
     if (coastKm === null && tr.oceanKm !== null && tr.oceanKm > 800 && p > 900) {
       reasons.push({ cause: '内陸でも湿潤', effect: '森林の蒸散で水分が再循環し、雨が繰り返し降る（アマゾン型）', sign: 'up' });
@@ -296,7 +296,7 @@ export function explainCell(world: World, i: number): Explanation[] {
     const s = eco.soil[i];
     const hyd = world.hydrology;
     const why: Record<number, string> = {
-      [Soil.Alluvial]: `流量 ${fmt(hyd.flux[i])} m³/s の大河が氾濫し、上流の養分を毎年運んでくる`,
+      [Soil.Alluvial]: `流量 ${fmt(hyd.flux[i])} m³/s の川が氾濫し、上流の養分を毎年運んでくる`,
       [Soil.Andosol]: '近くの火山弧・リフトの火山灰が鉱物養分を供給する',
       [Soil.Chernozem]: '半乾燥の草原で、草の根が毎年枯れて厚い腐植層になる',
       [Soil.Cambisol]: '温帯の落葉樹林で、落ち葉がほどよく分解される',
@@ -323,7 +323,7 @@ export function explainCell(world: World, i: number): Explanation[] {
       { cause: `生育期の気温 ${pct(f.temperature)}`, effect: '最暖月 9〜18°C で作物が育つようになる', sign: f.temperature[i] > 0.8 ? 'up' : 'down' },
       {
         cause: `水 ${pct(f.water)}`,
-        effect: eco.irrigable[i] ? '大河の水で灌漑できる' : `降水と蒸発散の比（灌漑には流量 ${fmt(world.hydrology.riverThreshold * IRRIGATION_RATIO)} m³/s 以上の川が必要）`,
+        effect: eco.irrigable[i] ? `この地点を流れる流量 ${fmt(world.hydrology.flux[i])} m³/s の川の水で灌漑できる` : `降水と蒸発散の比（灌漑には流量 ${fmt(world.hydrology.riverThreshold * IRRIGATION_RATIO)} m³/s 以上の川が必要）`,
         sign: f.water[i] > 0.8 ? 'up' : 'down',
       },
       { cause: `土壌 ${pct(f.soil)}`, effect: SOIL_INFO[eco.soil[i]].name, sign: f.soil[i] > 0.6 ? 'up' : 'down' },
@@ -334,12 +334,12 @@ export function explainCell(world: World, i: number): Explanation[] {
     if (eco.fishing[i] > 2) reasons.push({ cause: '豊かな漁場に面する', effect: `漁労で +${fmt(eco.fishing[i], 1)} 人/km²`, sign: 'up' });
     // 乾燥地の水の上限（次の作業 11 周目）: 区分と上限の内訳（ecology.ts の計算と同じ関数）
     const acc = eco.waterAccess[i];
-    if (acc === WaterAccess.Perennial) reasons.push({ cause: `乾燥気候だが${WATER_ACCESS_NAME[acc]}がある`, effect: '水の上限は掛からない', sign: 'up' });
+    if (acc === WaterAccess.Perennial) reasons.push({ cause: `乾燥気候だが、農耕と暮らしの水の量をまかなう${WATER_ACCESS_NAME[acc]}がある`, effect: '水の上限は掛からない', sign: 'up' });
     else if (acc !== WaterAccess.Rain && eco.waterCeiling[i] >= 0) {
       const km2 = getGrid().area[i] * 4 * Math.PI * 6371 * 6371;
       const ac = aridCeiling(world.climate.koppen[i], acc === WaterAccess.Wadi, eco.recharge[i], km2);
       reasons.push({
-        cause: `乾燥気候で常時の水源がない（${WATER_ACCESS_NAME[acc]}）`,
+        cause: `乾燥気候で、農耕と暮らしの水の量をまかなえる年中の川・湖がない（区分: ${WATER_ACCESS_NAME[acc]}。飲める水の有無とは別）`,
         effect: `水で決まる上限 ${fmt(ac.ceiling, 2)} 人/km²（水源なし${acc === WaterAccess.Wadi ? `×ワジ ${ARID_WATER.wadiMult}` : ''} ${fmt(ac.dry, 2)} ＋ 地下水 ${fmt(ac.groundwater, 2)}: 河道の伝達損失 ${fmt(eco.recharge[i], 2)} m³/s の ${ARID_WATER.gwUsable} を 1 人年 ${ARID_WATER.waterPerCapita} m³ で割った人数 ÷ ${PREMODERN_SHARE}）${eco.waterFactor[i] < 1 ? `。上限で収容力 × ${fmt(eco.waterFactor[i], 2)}` : '。上限より低いので効いていない'}。ワジは流量 ${fmt(world.hydrology.riverThreshold * WADI_RATIO)} m³/s 以上。係数は仮置き`,
         sign: eco.waterFactor[i] < 1 ? 'down' : 'neutral',
       });

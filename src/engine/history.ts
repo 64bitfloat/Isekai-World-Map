@@ -13,7 +13,7 @@ import { SEA_ERA, buildProvinces, linkOpenAt, STRATEGIC, type Province, type Pro
 import { RESOURCE_INFO, type ResourceType } from './resources';
 import { MinHeap } from './hydrology';
 import { Rng } from './random';
-import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, logistic, motiveSubject, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
+import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, leadMotive, logistic, motiveSubject, otherMotives, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticCityScore, staticSuitability } from './citySuitability';
@@ -2735,7 +2735,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   };
   const borderName = (k: string) => BORDER_NAME[k] ?? k;
   /** 戦争の分岐点を立場ごとに見る。facts は計算値、chain はそれを攻撃側・防衛側の思惑の言葉にした解釈 */
-  const warViews = (a: number, b: number, t: number, best: { motives: Motive[]; border: number; kind: string }, groups: ReturnType<typeof groupByCause>,
+  const warViews = (a: number, b: number, t: number, best: { border: number; kind: string }, groups: ReturnType<typeof groupByCause>,
     ratio: number, pWin: number, allies: number[], hasRes: Set<ResourceType>, year: number): DecisionView[] => {
     const tp = P[t];
     const aProv = ownedBy(a), bProv = ownedBy(b);
@@ -2755,11 +2755,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const famineA = aProv.filter((i) => famineUntil[i] > year).length / Math.max(1, aProv.length);
     const crisisB = crisisUntil[b] >= year;
 
-    // ---- 攻撃側の思惑: 動機（共通因果ごとの代表）を「何を求めているか」の言葉にする
-    const aims = groups.slice(0, 4).map((gr) => {
-      const m = gr.motives[0];
-      return `${MOTIVE_AIM[m.kind](motiveSubject(m))}（${gr.factors[0].name}、圧力 ${gr.weight.toFixed(2)}）`;
-    });
+    // ---- 主な動機は攻撃側と防衛側で共有する（次の作業 40 周目: 防衛側だけ計算した順の先頭の動機を読み、同じ判断の説明が食い違っていた）
+    const lead = leadMotive(groups);
+    const others = otherMotives(groups).map((m) => MOTIVE_INFO[m.kind].name).join('・');
+
+    // ---- 攻撃側の思惑: 主な動機を「何を求めているか」の言葉にし、ほかの動機は名前で添える
     const attacker: DecisionView = {
       title: `${polities[a].name}（攻撃側）の思惑`,
       facts: [
@@ -2771,7 +2771,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         fact('相手は王位継承の危機', crisisB ? 1 : 0),
       ],
       chain: [
-        `${polities[a].name}が${regionName(t)}に求めているもの: ${aims.join('、')}`,
+        `${polities[a].name}が${regionName(t)}に求めているもの: ${MOTIVE_AIM[lead.kind](motiveSubject(lead))}（主な動機は${MOTIVE_INFO[lead.kind].name}。${groups[0].factors[0].name}、圧力 ${groups[0].weight.toFixed(2)}）`,
+        ...(others ? [`→ 関連する事情: ${others}`] : []),
         pWin >= 0.75 ? `→ 兵力は約 ${ratio.toFixed(1)} 倍。勝てると踏んでいる（勝つ見込み ${pct(pWin)}）`
         : pWin >= 0.55 ? `→ 兵力は約 ${ratio.toFixed(1)} 倍。分は良いが、負ける恐れも残る（勝つ見込み ${pct(pWin)}）`
         : `→ 兵力は約 ${ratio.toFixed(1)} 倍で、勝算は五分に近い（勝つ見込み ${pct(pWin)}）。それでも動機が強ければ賭けに出る`,
@@ -2782,11 +2783,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
 
     // ---- 防衛側の見方: 失うものと、攻撃側の動機をどう受け取るか
     const bShare = pop[t] / Math.max(1, bPop);
-    const top = best.motives[0];
     const read: Record<MotiveKind, string> = {
       food: `飢えた隣国が穀物を奪いに来る。土地を守れば、${polities[a].name}は他所を探すしかない`,
       nomad: '草原から騎馬が略奪に来る。追い返しても、干ばつが続けばまた来る',
-      resource: `${motiveSubject(top) ?? '資源'}の産地を狙われている。交易で譲るか、守り抜くかの選択になる`,
+      resource: `${motiveSubject(lead) ?? '資源'}の産地を狙われている。交易で譲るか、守り抜くかの選択になる`,
       rivermouth: '河口を奪われれば、流域の産物の出口を握られる',
       basin: '同じ川の流域を一つにまとめたい相手の野心の的になっている',
       sea: '海への出口を求める相手にとって、この港は代わりがない。簡単にはあきらめない',
@@ -2814,9 +2814,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ...(isCap ? ['→ 落ちれば遷都に追い込まれ、国の存続が危うい'] : nearCap ? ['→ 失えば首都が前線になる'] : []),
         ...(tCrystal && bCrystal.length === 1 ? ['→ 国で唯一の、掘れる魔石の鉱床。失えば魔石は備蓄と輸入だけになる'] : tCrystal ? [`→ 国の魔石鉱床 ${bCrystal.length} 州のひとつ`] : []),
         ...(traffic[t] / Math.max(1e-9, bTraffic) > 0.3 ? [`→ 国の交易の ${pct(traffic[t] / Math.max(1e-9, bTraffic))} がここを通る。失えば富が大きく減る`] : []),
-        `→ 相手の狙い（${MOTIVE_INFO[top.kind].name}）の受け取り方: ${read[top.kind]}（解釈）`,
+        `→ 相手の主な狙い（${MOTIVE_INFO[lead.kind].name}）の受け取り方: ${read[lead.kind]}（解釈）`,
+        ...(others ? [`→ 相手の関連する事情: ${others}`] : []),
         allies.length ? `→ ${allies.map((c) => polities[c].name).join('・')}が${polities[a].name}の膨張を警戒して加勢する見込み` : `→ 加勢する国はなく、単独で守る`,
-        pWin >= 0.75 ? '→ 単独で守りきるのは難しい' : pWin >= 0.55 ? '→ 守りきれる可能性もある' : '→ 守りきれる見込みが十分ある',
+        pWin >= 0.75 ? (allies.length ? '→ 加勢があっても守りきるのは難しい' : '→ 単独で守りきるのは難しい') : pWin >= 0.55 ? '→ 守りきれる可能性もある' : '→ 守りきれる見込みが十分ある',
       ],
     };
 

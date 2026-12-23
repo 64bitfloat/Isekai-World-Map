@@ -66,7 +66,7 @@ export const FACTORS: FactorDef[] = [
   X('armament-race', '隣国の総合軍事力の伸長への先制', 'conflict', '選択と外交', '伸長する隣国を、強くなりきる前に叩く', ['X02', 'I06']),
   X('holy-war', '聖戦（異教徒の討伐）', 'conflict', '長期の政治・文化', '教義が異教徒との戦いを正当化する', ['W11', 'R05']),
   X('ethnic-secession', '異民族・異教の地方の独立', 'consequence', '長期の政治・文化', '言葉も信仰も違う地方が、民族として独立する', ['F03', 'F05']),
-  C('W08', 'consequence', '選択と外交', '継承争いが地方の有力者どうしの内戦になり、国が割れる', '大国（8 州以上）の継承危機が、首都から遠い地方の分立になる場合だけ'),
+  C('W08', 'consequence', '選択と外交', '継承争いが地方の有力者どうしの内戦になり、国が割れる', '8 州以上を持つ国の継承危機が、首都から遠い地方の分立になる場合だけ'),
   X('conquest-momentum', '征服の勢い（連勝による正のフィードバック）', 'consequence', '選択と外交', '勝つたびに兵と名声が集まり、次の征服に向かう。周りの小国は服属する', ['W05', 'X01']),
 ];
 
@@ -126,6 +126,14 @@ export function groupByCause(motives: Motive[]): CauseGroup[] {
     })
     .sort((a, b) => b.weight - a.weight);
 }
+
+/**
+ * 分岐カードの主な動機（次の作業 40 周目）: 圧力が最も大きい共通因果の、最も重い動機。攻撃側の思惑と防衛側の見方は、どちらもこれを主な動機として書く。
+ * 動機の配列の先頭（計算した順）は主な動機とは限らないので、説明には使わない
+ */
+export const leadMotive = (groups: CauseGroup[]): Motive => groups[0].motives[0];
+/** 主な動機のほかの動機（圧力の大きい共通因果の順）。同じ共通因果の動機は圧力に数えないが、事情としては残す */
+export const otherMotives = (groups: CauseGroup[]): Motive[] => groups.flatMap((g) => g.motives).slice(1);
 
 /** 共通因果の圧力の合計（同じ共通因果の動機は最大値だけを数える） */
 export const causePressure = (groups: CauseGroup[]) => groups.reduce((s, g) => s + g.weight, 0);
