@@ -7,7 +7,7 @@ import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
 import { merchantFoundingNote, nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
+import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TiesLine, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
 import { fmtArea } from './terms';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
@@ -338,6 +338,7 @@ export function NationPopup() {
                 隣国との関係
               </SectionTitle>
               <p className="mb-1.5 text-[11px] text-slate-300">{traitLabelText(traits.neighbors.label).body}</p>
+              <TiesLine h={history} id={polity} year={year} testId="popup-ties" />
               {traits.neighbors.list.length === 0 && <p className="text-[11px] text-slate-500">隣接する国がありません。</p>}
               <ul className="space-y-1">
                 {traits.neighbors.list

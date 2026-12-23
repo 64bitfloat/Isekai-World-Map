@@ -78,6 +78,7 @@ import { demonLandText, nationDemonLand } from '../engine/demonLand';
 import { factionText, nationFaction } from '../engine/factions';
 import { nationTech, techText } from '../engine/techSpread';
 import { nationPriceText, priceRanges, rangeText } from '../engine/goodsPrice';
+import { tiesText } from '../engine/dynasticTies';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -385,6 +386,12 @@ function LevelRange({ h, id, year }: { h: History; id: number; year: number }) {
 export function PriceLevelLine({ h, id, year }: { h: History; id: number; year: number }) {
   const t = nationPriceText(h, id, year);
   return t && <EstimateLine name="貨幣と物価" t={t} more={<LevelRange h={h} id={id} year={year} />} data-testid="nation-price" data-state={`${t.coin}:${t.grade}`} />;
+}
+
+/** 次の作業 37 周目: 国どうしの婚姻の素地と人質の素地の推定（dynasticTies.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function TiesLine({ h, id, year, testId = 'nation-ties' }: { h: History; id: number; year: number; testId?: string }) {
+  const t = tiesText(h, id, year, (x) => polityNameOf(h, x));
+  return t && <EstimateLine name="婚姻と人質の素地" t={t} data-testid={testId} data-state={t.state} />;
 }
 
 /** 次の作業 32 周目: 魔石の残存年数・枯渇の時期・代替の推定（crystalDepletion.ts の結果をそのまま出す。表示専用の計算はしない） */
@@ -1069,6 +1076,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
       <CrystalLine h={h} id={id} year={year} />
       <TechLine h={h} id={id} year={year} />
       <PriceLevelLine h={h} id={id} year={year} />
+      <TiesLine h={h} id={id} year={year} />
     </div>
   );
 }
