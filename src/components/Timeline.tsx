@@ -10,6 +10,7 @@ import { BLANK_INFO, blankCounts, MAP_FILTER_NAME, polityTiers, TIER_NAME, CONFL
 import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
 import { BTN, BTN_ACCENT, BTN_DANGER, BTN_PRIMARY, SectionTitle } from './ui';
+import { saveBlob } from './saveBlob';
 import { CELL_NOTE, TERRAIN_VERSION_ORDER, terrainVersionLabel } from './terms';
 
 export function eraName(year: number): string {
@@ -522,12 +523,7 @@ function BarExtras({ viewYear }: { viewYear: number }) {
 }
 
 function exportSave(save: SessionSave, seed: string, year: number) {
-  const blob = new Blob([JSON.stringify(save)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `isekai-history-${seed}-${year}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  saveBlob(new Blob([JSON.stringify(save)], { type: 'application/json' }), `isekai-history-${seed}-${year}.json`);
 }
 
 /** 統計タブ（フェーズ 2）: 国の数と、国に属さない土地の内訳 */

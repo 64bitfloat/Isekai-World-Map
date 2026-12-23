@@ -3,6 +3,7 @@ import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
 import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown, Castle, Ship } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { TextbookSection } from './TextbookSection';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
 import { nationTraits, type NationTraits } from '../engine/nationTraits';
@@ -835,6 +836,7 @@ export function HistoryTab() {
   const recent = history.events.filter((e) => e.year <= year && e.kind !== 'agriculture').slice(-20).reverse();
   return (
     <div className="space-y-4">
+      <TextbookSection h={history} year={year} />
       {session && (
         <div>
           <SectionTitle>選択の履歴（{session.choices.length} 回・新しい順）</SectionTitle>
