@@ -6,6 +6,7 @@ import type { History } from '../engine/history';
 import { getGrid } from '../engine/sphere';
 import { CATEGORY_LABEL, SPECIALTY_LQ, aggregateRoundingCheck, ceilSig, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
 import { goodShare, goodShareText } from '../engine/goodsShare';
+import { goodPrice, goodPriceText, nationPrices, priceRanges, rangeText } from '../engine/goodsPrice';
 import { ClaimLegend, ClaimLine } from './NationTab';
 import { InfoTip, SectionTitle } from './ui';
 
@@ -71,6 +72,27 @@ export function ShareLine({ h, id, year, good }: { h: History; id: number; year:
   );
 }
 
+/** 係数を振ったときの範囲。解き直しが要るので、小窓を開いたときだけ描く */
+function GoodRange({ h, id, year, good }: { h: History; id: number; year: number; good: string }) {
+  const x = goodPrice(nationPrices(h, id, year)!, good), r = x && priceRanges(h, year).get(id)?.pools.get(x.key);
+  return r ? <p className="mt-1 text-slate-300">{rangeText(r, '作る手間に対する倍率')}</p> : null;
+}
+
+/** 次の作業 36 周目: 値段の目安（goodsPrice.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function PriceLine({ h, id, year, good }: { h: History; id: number; year: number; good: string }) {
+  const t = goodPriceText(h, id, year, good);
+  if (!t) return null;
+  return (
+    <div className="mt-0.5 text-[10px] text-slate-300" data-testid="specialty-price" data-good={good}>
+      <InfoTip label={`値段の目安: ${t.label}`}>
+        <p className="text-slate-200">{t.text}</p>
+        <GoodRange h={h} id={id} year={year} good={good} />
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      </InfoTip>
+    </div>
+  );
+}
+
 function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: number; year: number; onRename: (id: string, name: string) => void }) {
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState(x.name);
@@ -112,6 +134,7 @@ function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: 
         </p>
       </div>
       <ShareLine h={h} id={id} year={year} good={x.id} />
+      <PriceLine h={h} id={id} year={year} good={x.id} />
       <div className="mt-0.5 text-[10px] text-slate-500">
         <InfoTip label="なぜ特産か">
           <ItemBasis x={x} />

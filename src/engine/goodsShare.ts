@@ -136,7 +136,13 @@ export interface GoodsYear {
   shares: Map<number, Map<string, GoodShare>>;
   /** 国 → 届く国への日数（戦った国を避けた場合・避けない場合） */
   reach: Map<number, { open: Map<number, number>; any: Map<number, number> }>;
+  /** 組ごとの収支（人の分と魔族だけの分は別の組。塩と魔石は入らない）。物価の推定（goodsPrice.ts）が読む */
+  pools: GoodsPool[];
 }
+/** 組の収支。配列と sales の from・to は nations の並びの位置 */
+export interface GoodsPool extends ReturnType<typeof settleTrade> { key: string; goods: readonly GoodSpec[]; made: number[]; need: number[] }
+/** 組の名前の後ろに付く、魔族だけが食べる分の印 */
+export const MANA_POOL = '/mana';
 
 const cache = new WeakMap<History, Map<number, GoodsYear>>();
 export function goodsAt(h: History, year: number): GoodsYear {
@@ -185,13 +191,13 @@ function reaches(h: History, year: number, nations: readonly number[]): GoodsYea
   return new Map(nations.map((id) => { const f = foes.get(id)!, any = walk(id, none); return [id, { any, open: f.size ? walk(id, f) : any }]; }));
 }
 
-/** 全部の国の割合を解く。p は測定・試験用に差し替えられる（控えには入れない） */
-export function computeGoods(h: History, year: number, p: GoodsParams = GS): GoodsYear {
+/** 全部の国の割合を解く。p・specs は測定・試験・感度の確認用に差し替えられる（控えには入れない）。known = 係数によらない、届く国の一覧（解き直しを省く） */
+export function computeGoods(h: History, year: number, p: GoodsParams = GS, specs: readonly GoodSpec[] = GOOD_SPECS, known?: GoodsYear['reach']): GoodsYear {
   const s = snapshotAt(h, year), P = h.map.provinces, n = P.length, te = tradeAt(h, s.year);
   const nations: number[] = [];
   for (let id = 0; id < s.capital.length; id++) if (s.capital[id] >= 0) nations.push(id);
   const at = new Map(nations.map((id, a) => [id, a])), own = Array.from(s.owner, (o) => at.get(o) ?? -1);
-  const reach = reaches(h, s.year, nations);
+  const reach = known ?? reaches(h, s.year, nations);
   const urban = P.map((_, i) => provinceUrban(h, i, s.year)), all = inhabitantsAt(h, s.year);
   const mana = P.map((_, i) => provinceEnv(h, i).magicBiomass > DM_MANA_FOOD_MAX);
   // (3) 量: 組（人の分・魔族だけの分）ごとに集める
@@ -199,7 +205,7 @@ export function computeGoods(h: History, year: number, p: GoodsParams = GS): Goo
   const pools: Pool[] = [];
   const labor = new Float64Array(n);
   const byGroup = new Map<string, GoodSpec[]>();
-  for (const g of GOOD_SPECS) (byGroup.get(g.group) ?? byGroup.set(g.group, []).get(g.group)!).push(g);
+  for (const g of specs) (byGroup.get(g.group) ?? byGroup.set(g.group, []).get(g.group)!).push(g);
   for (const [group, goods] of byGroup) {
     const g0 = goods[0], idx = goods.map((g) => provinceProductionIndex(h, g.id, s.year));
     if (group === 'staple') {
@@ -223,7 +229,7 @@ export function computeGoods(h: History, year: number, p: GoodsParams = GS): Goo
         return free[k].map((v, i) => (suit ? Math.min(v, suit[i] * P[i].areaKm2 * p[g.land!.kind] * g.land!.yield) : v));
       });
       goods.forEach((g, k) => { for (let i = 0; i < n; i++) labor[i] += make[k][i] / g.out; });
-      pools.push({ key: forMana && g0.who === 'eat' ? `${group}/mana` : group, goods, make, free, need });
+      pools.push({ key: forMana && g0.who === 'eat' ? `${group}${MANA_POOL}` : group, goods, make, free, need });
     }
   }
   const room = urbanSurplusRateAt(s.year), fit = P.map((_, i) => (labor[i] > 0 ? Math.min(1, room * s.population[i] / labor[i]) : 1));
@@ -231,18 +237,20 @@ export function computeGoods(h: History, year: number, p: GoodsParams = GS): Goo
   const byNation = (x: ArrayLike<number>) => { const out = nations.map(() => 0); for (let i = 0; i < n; i++) if (own[i] >= 0) out[own[i]] += x[i]; return out; };
   // (5)〜(8)
   const shares = new Map<number, Map<string, GoodShare>>(nations.map((id) => [id, new Map()]));
+  const settled: GoodsPool[] = [];
   const seal = (x: GoodShare) => { x.exportShare = x.made > 0 ? x.exported / x.made : 0; x.homeShare = x.made > 0 ? 1 - x.exportShare : 0; return x; };
   for (const q of pools) {
     const make = q.make.map(byNation), free = q.free.map(byNation), need = byNation(q.need), made = nations.map((_, a) => make.reduce((v, m) => v + m[a], 0));
     const days = reachOf(q.goods[0], p), pairs: Pair[] = [];
     nations.forEach((id, a) => { for (const [to, d] of reach.get(id)!.open) if (d <= days) pairs.push({ from: a, to: at.get(to)!, days: d }); });
     const r = settleTrade(made, need, pairs);
+    settled.push({ key: q.key, goods: q.goods, made, need, ...r });
     nations.forEach((id, a) => q.goods.forEach((g, k) => {
       const part = made[a] > 0 ? make[k][a] / made[a] : 0, { open, any } = reach.get(id)!;
       const state: GoodState = !(make[k][a] > 0) ? 'none' : r.exported[a] > 0 ? 'export' : !(r.left[a] > DUST * made[a]) ? 'home' : !any.size ? 'alone' : !open.size ? 'hostile' : ![...open.values()].some((d) => d <= days) ? 'far' : 'filled';
       const x: GoodShare = {
         good: g.id, basis: 'estimate', unit: g.unit ?? 'kg', state, made: make[k][a], used: r.used[a] * part, left: r.left[a] * part, exported: r.exported[a] * part, homeShare: 0, exportShare: 0,
-        need: need[a], imported: r.imported[a], short: r.short[a], manaMade: q.key.endsWith('/mana') || g.who === 'demon' ? make[k][a] : 0, uncapped: free[k][a], work: workOf(g, p),
+        need: need[a], imported: r.imported[a], short: r.short[a], manaMade: q.key.endsWith(MANA_POOL) || g.who === 'demon' ? make[k][a] : 0, uncapped: free[k][a], work: workOf(g, p),
         buyers: r.sales.filter((v) => v.from === a).map((v) => ({ id: nations[v.to], days: v.days, amount: v.amount * part })).filter((v) => v.amount > 0),
       };
       const old = shares.get(id)!.get(g.id);
@@ -275,7 +283,7 @@ export function computeGoods(h: History, year: number, p: GoodsParams = GS): Goo
     shares.get(id)!.set(CRYSTAL_GOOD, { good: CRYSTAL_GOOD, basis: 'computed', unit: 'マナ', state: mined > 0 ? 'sealed' : 'none', made: mined, used: mined, left: 0, exported: 0, homeShare: 0, exportShare: 0, need: 0, imported: 0, short: 0, manaMade: 0, uncapped: mined, work: null, buyers: [] });
     for (const x of shares.get(id)!.values()) { seal(x); x.buyers.sort((u, v) => v.amount - u.amount || u.id - v.id); }
   });
-  return { year: s.year, nations, shares, reach };
+  return { year: s.year, nations, shares, reach, pools: settled };
 }
 const rank = (s: GoodState) => ['none', 'home', 'sealed', 'far', 'hostile', 'alone', 'filled', 'export'].indexOf(s);
 
@@ -289,10 +297,12 @@ export function percentPair(exportShare: number): [string, string] {
   const e = Math.round(exportShare * 100);
   return [`${100 - e}%`, `${e}%`];
 }
-const num = (v: number) => (v >= 1e8 ? `${(v / 1e8).toFixed(1)} 億` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : v >= 10 ? v.toFixed(0) : v >= 0.01 ? v.toFixed(2) : v > 0 ? v.toExponential(1) : '0');
+export const num = (v: number) => (v >= 1e8 ? `${(v / 1e8).toFixed(1)} 億` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : v >= 10 ? v.toFixed(0) : v >= 0.01 ? v.toFixed(2) : v > 0 ? v.toExponential(1) : '0');
 export const amountText = (v: number, unit: GoodShare['unit']) => (unit === 'kg' && v >= 1000 ? `${num(v / 1000)} t` : `${num(v)} ${unit}`);
 
-export const GS_NOTE = '生産・国内・輸出の量と割合は、仮置きの必要量と手間から推定した表示専用の値で、歴史の計算（富・交易・人口・戦争）には使っていない。取引を出来事として記録したものではなく、物の値段も計算していない';
+export const GS_NOTE = '生産・国内・輸出の量と割合は、仮置きの必要量と手間から推定した表示専用の値で、歴史の計算（富・交易・人口・戦争）には使っていない。取引を出来事として記録したものではない。物の値段は量の決め方に入れていない（値段の目安は別の推定）';
+/** 買い手のない余りの読み方（次の作業 36 周目） */
+export const GS_LEFT_NOTE = '生産は、世界の必要な量を割り振った推定上の量。買い手のない余りを、実際に作ったとも、作らずに済ませたとも決めていない';
 export const GS_SALT_NOTE = '塩は歴史の計算の収支（計算済み）。岩塩と海塩は分けずに合計で示す。採れる量のうち使わない分は作らないとみなし、生産に数えない。塩の運び方は交易網の相手や戦いの有無を見ない';
 export const GS_CRYSTAL_NOTE = '魔石は歴史の計算の採掘量（計算済み）。国ごとの備蓄に入り、国の外へは出ない決まりなので、輸出は 0% になる';
 export const GS_FOOD_NOTE = `マナの多い州（魔性生物量が陸の中央値の ${DM_MANA_FOOD_MAX} 倍を超える）の陸の食べ物は、人は食べられないので、魔族だけが食べる分として分けて数える。穀物は、マナをためない種類を育てるとみなして分けない。魔族が普通の食べ物も食べる分は数えない`;
@@ -304,9 +314,9 @@ export function goodShareText(h: History, x: GoodShare): { label: string; text: 
   const mark = x.basis === 'computed' ? '計算済み' : '推定', q = (v: number) => amountText(v, x.unit);
   if (x.state === 'none') return { label: `生産なし（${mark}）`, text: `この年は${GOOD_STATE_NAME.none}（${mark}）`, notes: [x.basis === 'estimate' ? GS_NOTE : x.good === CRYSTAL_GOOD ? GS_CRYSTAL_NOTE : GS_SALT_NOTE] };
   const [home, out] = percentPair(x.exportShare);
-  const text = `生産 ${q(x.made)}/年 = 国内 ${q(x.made - x.exported)}（${home}）+ 輸出 ${q(x.exported)}（${out}）。${GOOD_STATE_NAME[x.state]}（${mark}）`;
+  const text = `${x.basis === 'estimate' ? '推定上の' : ''}生産 ${q(x.made)}/年 = 国内 ${q(x.made - x.exported)}（${home}）+ 輸出 ${q(x.exported)}（${out}）。${GOOD_STATE_NAME[x.state]}（${mark}）`;
   const notes: string[] = [];
-  if (x.left > 0) notes.push(`国内の量のうち、必要を満たす分は ${q(x.used)}、買い手のない余り（国内で余分に使う・ためる・捨てる分。内訳は分けない）は ${q(x.left)}`);
+  if (x.left > 0) notes.push(`国内の量のうち、必要を満たす分は ${q(x.used)}、買い手のない余り（国内で余分に使う・ためる・捨てる分。内訳は分けない）は ${q(x.left)}`, ...(x.left > DUST * x.made ? [GS_LEFT_NOTE] : []));
   if (x.buyers.length) notes.push(`売り先: ${x.buyers.slice(0, 3).map((b) => `${b.id >= 0 ? h.polities[b.id].name : 'どの国でもない土地'} ${q(b.amount)}（約 ${Math.max(1, Math.round(b.days))} 日）`).join('、')}${x.buyers.length > 3 ? `、ほか ${x.buyers.length - 3} か所` : ''}`);
   if (x.basis === 'computed') return { label: `国内 ${home}・輸出 ${out}（${mark}）`, text, notes: [...notes, x.good === CRYSTAL_GOOD ? GS_CRYSTAL_NOTE : GS_SALT_NOTE] };
   const g = GOOD_SPECS.find((v) => v.id === x.good)!, group = GROUP_NAME[g.group];
