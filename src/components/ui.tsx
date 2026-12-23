@@ -1,5 +1,6 @@
 // 画面の共通部品: ボタンの見た目、タブ、スクロール位置を保つ領域、メタ情報のポップオーバー
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { createPortal } from 'react-dom';
 
 /** 主な操作（茶色の地に白文字、丸い角） */
@@ -10,6 +11,75 @@ export const BTN = 'rounded-full border border-slate-700 bg-slate-950/70 px-2.5 
 export const BTN_ACCENT = 'rounded-full border border-amber-600 bg-amber-950/80 px-2.5 py-0.5 text-[11px] font-bold text-amber-200 transition-colors hover:bg-amber-900 disabled:opacity-40';
 /** 注意の操作（朱の縁取り） */
 export const BTN_DANGER = 'rounded-full border border-rose-500 bg-rose-950/80 px-2.5 py-0.5 text-[11px] text-rose-200 transition-colors hover:bg-rose-900 disabled:opacity-40';
+
+/** 狭い画面の境目（Tailwind の sm 未満 = 640 px 未満。仮置き）。引き出しと国の詳細が同時に並ばない幅 */
+export const NARROW_QUERY = '(max-width: 639px)';
+const narrowNow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW_QUERY).matches;
+/** 狭い画面か（幅が変わったら描き直す） */
+export function useNarrow(): boolean {
+  const sub = useCallback((f: () => void) => {
+    const m = window.matchMedia(NARROW_QUERY);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return useSyncExternalStore(sub, narrowNow, narrowNow);
+}
+
+/** 横に続く列の、左右に隠れている側（1 px 以下の端数は隠れていないとみなす） */
+export function scrollEdges(e: { scrollLeft: number; clientWidth: number; scrollWidth: number }): { left: boolean; right: boolean } {
+  return { left: e.scrollLeft > 1, right: e.scrollLeft + e.clientWidth < e.scrollWidth - 1 };
+}
+
+/**
+ * 横に続く列（次の作業 42 周目）: 隠れている側の端を薄れさせて矢印を出す。矢印を押しても送れる。全部見えていれば何も出さない。
+ * active が変わったら、選んでいる項目（aria-pressed）が見える位置まで送る
+ */
+export function ScrollRow({ label, active, className = '', children }: { label: string; active: string; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const [edge, setEdge] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const e = scrollEdges(el);
+    setEdge((p) => (p.left === e.left && p.right === e.right ? p : e));
+  }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measure]);
+  useLayoutEffect(() => {
+    const el = ref.current, on = el?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (el && on) el.scrollLeft = on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2;
+    measure();
+  }, [active, measure]);
+  const move = (dir: 1 | -1) => {
+    const el = ref.current;
+    if (!el) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollBy({ left: dir * el.clientWidth * 0.7, behavior: still ? 'auto' : 'smooth' });
+  };
+  const arrow = 'absolute inset-y-0 flex w-8 items-center from-slate-950 from-50% to-transparent text-sky-300';
+  return (
+    <div className={`relative flex min-w-0 overflow-hidden ${className}`}>
+      <nav ref={ref} onScroll={measure} className="relative flex min-w-0 items-center gap-0.5 overflow-x-auto p-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label={label}>
+        {children}
+      </nav>
+      {edge.left && (
+        <button type="button" onClick={() => move(-1)} className={`${arrow} left-0 justify-start bg-gradient-to-r`} aria-label={`${label}の左の続きを見る`} title="左に続きがあります">
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      )}
+      {edge.right && (
+        <button type="button" onClick={() => move(1)} className={`${arrow} right-0 justify-end bg-gradient-to-l`} aria-label={`${label}の右の続きを見る`} title="右に続きがあります">
+          <ChevronRight className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
+}
 
 /**
  * 隠しても中身を消さず、スクロール位置を覚えておく領域。

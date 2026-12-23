@@ -9,7 +9,7 @@ import { drawnEdges, goodsFlowLegend, saltFlows } from '../engine/goodsFlow';
 import { BLANK_INFO, blankCounts, MAP_FILTER_NAME, polityTiers, TIER_NAME, CONFLICT_WINDOW, type BlankKind, type MapFilter, type PolityTier } from '../engine/mapStatus';
 import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
-import { BTN, BTN_ACCENT, BTN_DANGER, BTN_PRIMARY, SectionTitle } from './ui';
+import { BTN, BTN_ACCENT, BTN_DANGER, BTN_PRIMARY, SectionTitle, useNarrow } from './ui';
 import { saveBlob } from './saveBlob';
 import { CELL_NOTE, TERRAIN_VERSION_ORDER, terrainVersionLabel } from './terms';
 
@@ -31,7 +31,9 @@ function useRightInset(): string {
   useWorldStore((s) => s.sessionRev);
   const collapsed = useWorldStore((s) => s.cardsCollapsed);
   const drawer = useWorldStore((s) => s.drawer);
-  if (drawer) return '22rem';
+  const narrow = useNarrow();
+  // 狭い画面では引き出しがバーの上を覆うので、避けない（避けると幅が 0 になる）
+  if (drawer) return narrow ? '0px' : '22rem';
   if (session?.pending && !collapsed) return 'min(480px, 48%)';
   return '0px';
 }
@@ -225,8 +227,6 @@ function HistoryBar() {
   useWorldStore((s) => s.sessionRev);
   const busy = useWorldStore((s) => s.busy);
   const advance = useWorldStore((s) => s.advanceHistory);
-  const stepBack = useWorldStore((s) => s.stepBack);
-  const backToChoice = useWorldStore((s) => s.backToChoice);
   const autoRun = useWorldStore((s) => s.autoRun);
   const startAutoRun = useWorldStore((s) => s.startAutoRun);
   const stopAutoRun = useWorldStore((s) => s.stopAutoRun);
@@ -256,17 +256,14 @@ function HistoryBar() {
 
   const latest = maxYear;
   const running = !!autoRun;
+  const done = session.done && !running;
   const dis = !!busy || !!session.pending || session.done || running;
-  const canBack = !busy && !running && (session.year > 0 || !!session.pending);
-  const lastIdx = session.choices.length - 1;
-  const last = session.choices[lastIdx];
-  const sameYear = last ? session.choices.filter((c) => c.year === last.year) : [];
   const progress = autoRun ? (latest - autoRun.from) / Math.max(1, HISTORY_YEARS - autoRun.from) : 0;
 
   return (
     <div className="space-y-1.5">
       {/* 補助の段: 上側に足す（畳むとここだけが消え、下の段は動かない） */}
-      {!collapsed && <BarExtras viewYear={year} />}
+      {!collapsed && <BarExtras viewYear={year} back={done} />}
       {session.mismatch && <div className="rounded-lg bg-amber-900 px-2 py-0.5 text-[11px] text-amber-200">注意: {session.mismatch}</div>}
 
       {/* 年と進行の状態 */}
@@ -277,7 +274,7 @@ function HistoryBar() {
             if (!playing && year >= maxYear) setYear(0);
             setPlaying(!playing);
           }}
-          className="flex h-7 w-7 items-center justify-center rounded-full bg-sky-600 text-white transition-colors hover:bg-sky-500"
+          className="flex h-7 w-7 shrink-0 items-center max-sm:h-9 max-sm:w-9 justify-center rounded-full bg-sky-600 text-white transition-colors hover:bg-sky-500"
           title={playing ? '再生を止める' : '計算済みの歴史を再生する'}
           aria-label={playing ? '再生を止める' : '再生'}
         >
@@ -288,7 +285,7 @@ function HistoryBar() {
           <span className="ml-0.5 text-xs">年</span>
         </span>
         <span className="text-[11px] text-slate-400">{eraName(year)}</span>
-        <span className="text-[11px] text-slate-400" title="歴史を計算した最後の年（進めるのはここから）">
+        <span className={`text-[11px] text-slate-400 ${done ? 'max-sm:hidden' : ''}`} title="歴史を計算した最後の年（進めるのはここから）">
           ／ 進行の最新 <span className="font-mono font-bold text-slate-200">{latest}</span> 年
         </span>
         {year < latest && (
@@ -304,16 +301,16 @@ function HistoryBar() {
             onClick={() => setCollapsed(!collapsed)}
             className="flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
             aria-expanded={!collapsed}
-            title={collapsed ? '表示の切り替えとやり直しを出す' : '表示の切り替えとやり直しを畳む'}
+            title={`表示の切り替え${done ? '・戻る操作' : ''}とやり直しを${collapsed ? '出す' : '畳む'}`}
           >
             {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-            {collapsed ? '表示・やり直し' : '畳む'}
+            {collapsed ? (done ? '表示・戻る・やり直し' : '表示・やり直し') : '畳む'}
           </button>
         </span>
       </div>
 
-      {/* 進める・戻る */}
-      <div className="flex flex-wrap items-center gap-1">
+      {/* 進める・戻る。3000 年まで計算し終えたら進められないので畳み、「戻る」は補助の段へ移す（次の作業 42 周目） */}
+      {!done && <div className="flex flex-wrap items-center gap-1" data-testid="advance-row">
         <span className="mr-0.5 text-[11px] text-slate-400">進める</span>
         <button type="button" disabled={dis} className={BTN} onClick={() => advance({ turns: 1 })}>1 ターン</button>
         <button type="button" disabled={dis} className={BTN} onClick={() => advance({ turns: 10 })}>100 年</button>
@@ -344,26 +341,8 @@ function HistoryBar() {
           </button>
         )}
         <span className="mx-1 h-4 w-px bg-slate-700" />
-        <span className="mr-0.5 text-[11px] text-slate-400">戻る</span>
-        <button
-          type="button"
-          disabled={!canBack}
-          className={`${BTN} flex items-center gap-1`}
-          onClick={stepBack}
-          title={session.pending ? 'このターンの初め（最新の年）に戻ります' : `${latest} 年のターンを取り消し、${Math.max(0, latest - HISTORY_STEP)} 年に戻ります`}
-        >
-          <Undo2 className="h-3 w-3" /> 1 ターン
-        </button>
-        <button
-          type="button"
-          disabled={!last || !!busy || running}
-          className={`${BTN} max-w-[16rem] truncate`}
-          onClick={() => backToChoice(lastIdx)}
-          title={last ? `${last.year} 年の分岐「${last.title}」に戻り、カードをもう一度出す（${sameYear.length > 1 ? `同じ年の ${sameYear.indexOf(last) + 1} 番目・` : ''}分岐 ${last.id}）` : '選択の履歴がありません'}
-        >
-          直前の選択{last ? `（${last.year} 年${sameYear.length > 1 ? `・${sameYear.indexOf(last) + 1} 番目` : ''}）` : ''}
-        </button>
-      </div>
+        <BackButtons />
+      </div>}
 
       {/* 年の目盛り */}
       <div className="relative">
@@ -420,7 +399,9 @@ function StateChip() {
       </button>
     );
   }
-  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${cls}`}>{text}</span>;
+  const finished = session.done && !busy && !autoRun;
+  // 狭い画面では、年と同じ行に収まるように短く書く
+  return <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${cls}`} title={text}>{finished ? <><span className="max-sm:hidden">3000 年まで</span>計算済み</> : text}</span>;
 }
 
 /** バーに常に出す保存の状態（小さく）。失敗したら赤で、その場で書き出せる */
@@ -447,8 +428,47 @@ function SaveChip({ status }: { status: SaveStatus | null }) {
   );
 }
 
+/** 戻る操作（1 ターン・直前の選択）。進めている間は進める段に、3000 年まで計算し終えたら補助の段に置く */
+function BackButtons() {
+  const session = useWorldStore((s) => s.session);
+  useWorldStore((s) => s.sessionRev);
+  const busy = useWorldStore((s) => s.busy);
+  const running = useWorldStore((s) => !!s.autoRun);
+  const stepBack = useWorldStore((s) => s.stepBack);
+  const backToChoice = useWorldStore((s) => s.backToChoice);
+  if (!session) return null;
+  const latest = Math.max(0, session.year);
+  const canBack = !busy && !running && (session.year > 0 || !!session.pending);
+  const lastIdx = session.choices.length - 1;
+  const last = session.choices[lastIdx];
+  const sameYear = last ? session.choices.filter((c) => c.year === last.year) : [];
+  return (
+    <>
+      <span className="mr-0.5 text-[11px] text-slate-400">戻る</span>
+      <button
+        type="button"
+        disabled={!canBack}
+        className={`${BTN} flex items-center gap-1`}
+        onClick={stepBack}
+        title={session.pending ? 'このターンの初め（最新の年）に戻ります' : `${latest} 年のターンを取り消し、${Math.max(0, latest - HISTORY_STEP)} 年に戻ります`}
+      >
+        <Undo2 className="h-3 w-3" /> 1 ターン
+      </button>
+      <button
+        type="button"
+        disabled={!last || !!busy || running}
+        className={`${BTN} max-w-[16rem] truncate`}
+        onClick={() => backToChoice(lastIdx)}
+        title={last ? `${last.year} 年の分岐「${last.title}」に戻り、カードをもう一度出す（${sameYear.length > 1 ? `同じ年の ${sameYear.indexOf(last) + 1} 番目・` : ''}分岐 ${last.id}）` : '選択の履歴がありません'}
+      >
+        直前の選択{last ? `（${last.year} 年${sameYear.length > 1 ? `・${sameYear.indexOf(last) + 1} 番目` : ''}）` : ''}
+      </button>
+    </>
+  );
+}
+
 /** 補助の段: 表示の切り替え（国家・民族・宗教、交易路、表示する国）とやり直し */
-function BarExtras({ viewYear }: { viewYear: number }) {
+function BarExtras({ viewYear, back }: { viewYear: number; back: boolean }) {
   const showTrade = useWorldStore((s) => s.showTrade);
   const setShowTrade = useWorldStore((s) => s.setShowTrade);
   const showGoods = useWorldStore((s) => s.showGoods);
@@ -518,6 +538,7 @@ function BarExtras({ viewYear }: { viewYear: number }) {
           最初から
         </button>
       </div>
+      {back && <div className="flex flex-wrap items-center gap-1.5" data-testid="back-row"><BackButtons /></div>}
     </div>
   );
 }

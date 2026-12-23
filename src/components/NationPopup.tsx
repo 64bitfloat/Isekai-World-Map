@@ -3,18 +3,18 @@
 import { LINEAGE_NOTE } from '../engine/overview';
 import { noNeighborText } from '../engine/tradeRoutes';
 import { DEMON_POP_NOTE, nationPopulation } from '../engine/demonPopulation';
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { GripHorizontal, Pencil, X } from 'lucide-react';
-import { useWorldStore } from '../store/useWorldStore';
+import { Fragment, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { ChevronDown, ChevronLeft, GripHorizontal, Pencil, X } from 'lucide-react';
+import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { BASIS_LABEL, KIND_NAME, politiesAt, snapshotAt, type History } from '../engine/history';
-import { merchantFoundingNote, nationTraits, TONE_NAME } from '../engine/nationTraits';
+import { merchantFoundingNote, nationTraits, TONE_NAME, type NationTraits } from '../engine/nationTraits';
 import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TiesLine, TraitsSection, WealthSection, industryText, traitLabelText, regimeText, AxesNote, areaOf, fmtPop, landPct } from './NationTab';
 import { POP_SCOPE, POP_SCOPE_NOTE, fmtArea, term } from './terms';
 import { originFaithText } from '../engine/faithNames';
 import { PHASE_NAME, phaseEmpty, phaseText, polityPhase } from '../engine/polityPhase';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
-import { InfoTip, KeepScroll, SectionTitle, TabBar } from './ui';
+import { BTN, InfoTip, KeepScroll, SectionTitle, TabBar, useNarrow } from './ui';
 import { CapitalSection, PersonsSection, RenamedCitiesSection, RuinSection } from './LoreSections';
 import { polityNameOf, polityTitleOf } from './names';
 import { RenamePanel, type RenameTarget } from './RenamePanel';
@@ -62,6 +62,41 @@ const TABS: { id: PopTab; label: string }[] = [
 
 const TONE_STYLE = { hostile: 'bg-rose-900 text-rose-200', tense: 'bg-amber-900 text-amber-200', friendly: 'bg-emerald-900 text-emerald-200', distant: 'bg-slate-800 text-slate-300' } as const;
 
+/** 狭い画面で、詳細から戻る先の名前 */
+const BACK_NAME: Record<DrawerTab, string> = { nation: '国家一覧', language: '言語', religion: '宗教', point: '地点', stats: '統計', history: '履歴', settings: '設定' };
+
+/**
+ * 隣国の行。広い画面では行を押すとその国へ移る。狭い画面では根拠が 1 行に収まらないので、押すと折り返して全文を出し、
+ * その中のボタンで移る（次の作業 42 周目）。閉じた行には省略記号と下向きの矢印を出す
+ */
+export function NeighborRow({ h, n, onOpen, initialOpen = false }: { h: History; n: NationTraits['neighbors']['list'][number]; onOpen: () => void; initialOpen?: boolean }) {
+  const narrow = useNarrow();
+  const [open, setOpen] = useState(initialOpen);
+  const full = narrow && open;
+  const basis = `戦争 ${n.wars} 回${Number.isFinite(n.lastWar) ? `（最後 ${n.lastWar} 年）` : ''}${n.sameFaith ? '・同じ国教' : ''}${n.tradeLinks > 0 ? `・交易路 ${n.tradeLinks}` : ''}`;
+  return (
+    <li className="rounded-lg border border-slate-800 bg-slate-950/60">
+      <button
+        type="button"
+        aria-expanded={narrow ? open : undefined}
+        onClick={narrow ? () => setOpen(!open) : onOpen}
+        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-[11px] transition-colors hover:bg-slate-800 max-sm:min-h-11 ${full ? 'flex-wrap' : ''}`}
+      >
+        <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${h.polities[n.id].color.join(',')})` }} />
+        <span className={`font-bold text-slate-100 ${full ? 'min-w-0 break-words' : 'truncate max-sm:max-w-[6.5em] max-sm:shrink-0'}`}>{polityNameOf(h, n.id)}</span>
+        <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${TONE_STYLE[n.tone]}`}>{TONE_NAME[n.tone]}</span>
+        <span className={`ml-auto text-[10px] text-slate-400 ${narrow ? (full ? 'order-last w-full' : 'min-w-0 truncate') : 'shrink-0'}`}>{basis}</span>
+        {narrow && <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 text-slate-500 ${full ? 'ml-auto rotate-180' : ''}`} />}
+      </button>
+      {full && (
+        <button type="button" onClick={onOpen} className={`${BTN} mx-2 mb-2 min-h-9`}>
+          {polityNameOf(h, n.id)}の詳細へ
+        </button>
+      )}
+    </li>
+  );
+}
+
 export function NationPopup() {
   const history = useWorldStore((s) => s.history);
   const world = useWorldStore((s) => s.world);
@@ -74,7 +109,17 @@ export function NationPopup() {
   const popupAt = useWorldStore((s) => s.popupAt);
   const popupPos = useWorldStore((s) => s.popupPos);
   const setPopupPos = useWorldStore((s) => s.setPopupPos);
+  const narrow = useNarrow();
+  const detailFrom = useWorldStore((s) => s.detailFrom);
+  const detailRev = useWorldStore((s) => s.detailRev);
+  const setDrawer = useWorldStore((s) => s.setDrawer);
   const [tab, setTab] = useState<PopTab>('overview');
+  // 狭い画面で一覧から移ってきたら、前に開いていたタブではなく概要から見せる
+  const [seenRev, setSeenRev] = useState(detailRev);
+  if (seenRev !== detailRev) {
+    setSeenRev(detailRev);
+    setTab('overview');
+  }
   const [rename, setRename] = useState<RenameTarget | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -171,6 +216,11 @@ export function NationPopup() {
       data-nation-popup=""
       aria-label={`${polityNameOf(history, polity)}の詳細`}
     >
+      {narrow && detailFrom && (
+        <button type="button" onClick={() => setDrawer(detailFrom)} className="flex min-h-11 shrink-0 items-center gap-1 border-b border-slate-700/70 px-2 text-left text-xs font-bold text-sky-300 hover:bg-slate-800" data-testid="back-to-list">
+          <ChevronLeft className="h-4 w-4" aria-hidden /> {BACK_NAME[detailFrom]}へ戻る
+        </button>
+      )}
       <div
         className="flex shrink-0 cursor-grab touch-none select-none items-start gap-2 px-3 pb-1.5 pt-2.5 active:cursor-grabbing"
         onPointerDown={onDragStart}
@@ -186,7 +236,7 @@ export function NationPopup() {
         <span className="mt-1 inline-block h-4 w-4 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${p.color.join(',')})` }} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="truncate text-base font-bold text-slate-100">{cur ? polityTitleOf(history, polity, year) : polityNameOf(history, polity)}</h2>
+            <h2 className="truncate text-base max-sm:whitespace-normal max-sm:break-words font-bold text-slate-100">{cur ? polityTitleOf(history, polity, year) : polityNameOf(history, polity)}</h2>
             <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${phase === 'alive' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200'}`} data-testid="polity-phase" data-phase={phase}>{PHASE_NAME[phase]}</span>
             {session && (
               <button type="button" onClick={() => setRename({ kind: 'polity', polity })} className="shrink-0 rounded-full p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200" aria-label="国名を変える" title="国名を変える（命名規則の候補・自由入力）">
@@ -199,7 +249,7 @@ export function NationPopup() {
             {parent !== null && ` ・ ${polityNameOf(history, parent)}から独立`}
           </div>
         </div>
-        <GripHorizontal className="mt-1.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden />
+        <GripHorizontal className="mt-1.5 h-3.5 w-3.5 shrink-0 text-slate-600 max-sm:hidden" aria-hidden />
         {session && (
           <label className="mt-1 flex shrink-0 items-center gap-1 text-[10px] text-slate-400" title="注目国があると、注目国が関わる分岐点だけを提示します">
             <input type="checkbox" className="accent-amber-600" checked={session.policy.watched.includes(polity)} onChange={() => toggleWatch(polity)} />
@@ -216,6 +266,8 @@ export function NationPopup() {
       )}
       {rename && <RenamePanel target={rename} onClose={() => setRename(null)} />}
 
+      {/* 一覧から移るたびに、どのタブもスクロールの先頭から見せる */}
+      <Fragment key={detailRev}>
       <KeepScroll show={tab === 'overview'} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
         {cur && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
@@ -369,22 +421,7 @@ export function NationPopup() {
                   .slice()
                   .sort((a, b) => b.wars - a.wars)
                   .map((n) => (
-                    <li key={n.id}>
-                      <button
-                        type="button"
-                        onClick={() => selectPolity(n.id, popupAt)}
-                        className="flex w-full items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1 text-left text-[11px] transition-colors hover:bg-slate-800"
-                      >
-                        <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[n.id].color.join(',')})` }} />
-                        <span className="truncate font-bold text-slate-100">{polityNameOf(history, n.id)}</span>
-                        <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${TONE_STYLE[n.tone]}`}>{TONE_NAME[n.tone]}</span>
-                        <span className="ml-auto shrink-0 text-[10px] text-slate-400">
-                          戦争 {n.wars} 回{Number.isFinite(n.lastWar) ? `（最後 ${n.lastWar} 年）` : ''}
-                          {n.sameFaith ? '・同じ国教' : ''}
-                          {n.tradeLinks > 0 ? `・交易路 ${n.tradeLinks}` : ''}
-                        </span>
-                      </button>
-                    </li>
+                    <NeighborRow key={`${polity}-${n.id}`} h={history} n={n} onOpen={() => selectPolity(n.id, popupAt)} />
                   ))}
               </ul>
             </div>
@@ -393,6 +430,7 @@ export function NationPopup() {
           <p className="text-[11px] text-slate-500">{phaseEmpty(history, polity, year, '隣国')}</p>
         )}
       </KeepScroll>
+      </Fragment>
     </div>
   );
 }

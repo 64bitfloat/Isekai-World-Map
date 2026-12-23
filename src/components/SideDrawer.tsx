@@ -6,7 +6,7 @@ import { LanguageTab, ReligionTab } from './LoreSections';
 import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
-import { InfoTip, KeepScroll, SectionTitle } from './ui';
+import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
 import { provinceWaterway, riverNamer, riverNavText, riverNavigation } from '../engine/navigation';
@@ -120,6 +120,7 @@ export function SideDrawer() {
   const setTab = useWorldStore((s) => s.setDrawer);
   const phase = useWorldStore((s) => s.phase);
   const cur = TABS.find((t) => t.id === tab);
+  const narrow = useNarrow();
   return (
     <aside className="paper relative z-30 flex w-14 shrink-0 flex-col items-center gap-1 border-l border-slate-700 py-2">
       {TABS.map((t) => {
@@ -140,14 +141,14 @@ export function SideDrawer() {
         );
       })}
       <div
-        className={`paper sheet absolute bottom-2 right-full top-2 mr-2 w-80 flex-col overflow-hidden rounded-2xl text-slate-200 ${tab ? 'flex' : 'hidden'}`}
+        className={`paper sheet absolute bottom-2 right-full top-2 mr-2 w-[min(20rem,calc(100vw-4.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${tab ? 'flex' : 'hidden'}`}
         role="region"
         aria-label={cur?.label}
       >
         <div className="flex items-center gap-2 border-b border-slate-700/70 px-3 py-2">
           {/* 見出しは縮めず 1 行に保ち、狭い幅では注記の側を省略（…）で詰める */}
           <h2 className="shrink-0 whitespace-nowrap text-sm font-bold text-slate-100">{cur?.label}</h2>
-          <span className="min-w-0 truncate text-[10px] text-slate-400">{cur?.note}</span>
+          <span className="min-w-0 truncate text-[10px] text-slate-400">{narrow && tab === 'nation' ? '国の一覧（選ぶと詳細に移る）' : cur?.note}</span>
           <button type="button" onClick={() => setTab(null)} className="ml-auto shrink-0 rounded-full p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200" aria-label="閉じる">
             <X className="h-4 w-4" />
           </button>

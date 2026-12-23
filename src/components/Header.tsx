@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { CloudSun, Compass, Droplets, Flag, Globe, Layers, Map as MapIcon, Scroll, Sparkles, WavesHorizontal, type LucideIcon } from 'lucide-react';
 import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
+import { ScrollRow } from './ui';
 import type { LayerId } from '../renderer/mapRenderer';
 
 interface LayerDef {
@@ -72,7 +73,7 @@ export function Header() {
         </button>
       </div>
 
-      <nav className="ml-auto flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-full border border-slate-700 bg-slate-950/60 p-0.5" aria-label="地図の種類">
+      <ScrollRow label="地図の種類" active={layer} className="ml-auto rounded-full border border-slate-700 bg-slate-950/60">
         {LAYERS.map((l) => {
           const Icon = l.icon;
           const active = layer === l.id;
@@ -89,7 +90,7 @@ export function Header() {
             </button>
           );
         })}
-      </nav>
+      </ScrollRow>
     </header>
   );
 }

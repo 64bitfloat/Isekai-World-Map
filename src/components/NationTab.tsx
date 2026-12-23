@@ -1,8 +1,9 @@
 // 国家タブ: その年の国家一覧、選択した国の建国の経緯と年代記（すべて因果連鎖つき）
 import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
-import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown, Castle, Ship } from 'lucide-react';
+import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown, Castle, ChevronDown, Ship } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { MOTIVE_INFO, RELIGION_KIND, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { MOTIVE_INFO, RELIGION_KIND, HISTORY_YEARS, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { EVENT_GROUPS, EVENT_PAGE, NO_FILTER, filterEvents, type EventFilter } from './eventFilter';
 import { TextbookSection } from './TextbookSection';
 import { eraName, LoadSaveButton } from './Timeline';
 import { explainWealth } from '../engine/wealth';
@@ -62,7 +63,7 @@ import { eventFaithNote, eventFaithText, faithLabel, faithOriginText } from '../
 import { PHASE_NAME, phaseText, polityPhase } from '../engine/polityPhase';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
-import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, splitMeta } from './ui';
+import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, useNarrow, splitMeta } from './ui';
 import { cityNameOf, polityNameOf, polityTitleOf } from './names';
 import { personsOf } from '../engine/persons';
 import { ARID_WATER_NOTE, DRINKABLE_NOTE, nationWaterText } from '../engine/water';
@@ -412,7 +413,8 @@ export function CrystalLine({ h, id, year }: { h: History; id: number; year: num
 
 export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boolean }) {
   const Icon = ICON[e.kind];
-  const selectPolity = useWorldStore((s) => s.selectPolity);
+  const openNation = useWorldStore((s) => s.openNation);
+  const narrow = useNarrow();
   const setYear = useWorldStore((s) => s.setYear);
   const setLayer = useWorldStore((s) => s.setLayer);
   const setPoliticalMode = useWorldStore((s) => s.setPoliticalMode);
@@ -421,18 +423,20 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
   const isDrift = e.kind === 'voyage' && e.voyage?.stage === 'drift';
   const voyageTarget = e.kind === 'voyage' && !isDrift && e.polities.length ? e.polities[0] : null;
   return (
-    <details open={open} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
-      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+    <details open={open} className="group/ev rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
+      {/* 閉じている間は 1 行に省略し、開くと題の全文を折り返して出す（次の作業 42 周目） */}
+      <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200 group-open/ev:items-start max-sm:py-1.5">
         <Icon className={`h-3 w-3 shrink-0 ${e.kind === 'war' ? 'text-rose-400' : e.kind === 'found' ? 'text-amber-300' : 'text-slate-400'}`} />
-        <span className="font-mono text-[10px] text-slate-500">{e.year}年</span>
-        <span className="truncate">{term(eventFaithText(h, e, 'title').text)}</span>
+        <span className="shrink-0 font-mono text-[10px] text-slate-500">{e.year}年</span>
+        <span className="min-w-0 truncate group-open/ev:whitespace-normal group-open/ev:break-words">{term(eventFaithText(h, e, 'title').text)}</span>
         {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
+        <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 text-slate-500 transition-transform group-open/ev:rotate-180 ${e.kind === 'war' ? '' : 'ml-auto'}`} />
       </summary>
       {voyageTarget !== null && (
         <button
           type="button"
           data-testid="voyage-jump"
-          onClick={() => { setLayer('political'); setPoliticalMode('nation'); setYear(e.year); selectPolity(voyageTarget); }}
+          onClick={() => { setLayer('political'); setPoliticalMode('nation'); setYear(e.year); openNation(voyageTarget, narrow); }}
           className="mt-1 rounded border border-sky-800 px-1.5 py-0.5 text-[10px] text-sky-300 hover:bg-sky-950"
           title="この出来事の年に移り、国家表示で関わった国を選んで、記録した航路の帆走経路の線を地図に出す"
         >
@@ -510,7 +514,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       {e.polities.length > 1 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {e.polities.map((id) => (
-            <button key={id} type="button" onClick={() => selectPolity(id)} className="rounded bg-slate-800 px-1.5 text-[10px] text-slate-300 hover:bg-slate-700">
+            <button key={id} type="button" onClick={() => openNation(id, narrow)} className="rounded bg-slate-800 px-1.5 text-[10px] text-slate-300 hover:bg-slate-700">
               {polityNameOf(h, id)}
             </button>
           ))}
@@ -741,7 +745,8 @@ export function NationTab() {
   const history = useWorldStore((s) => s.history);
   const year = useWorldStore((s) => s.year);
   const polity = useWorldStore((s) => s.polity);
-  const selectPolity = useWorldStore((s) => s.selectPolity);
+  const openNation = useWorldStore((s) => s.openNation);
+  const narrow = useNarrow();
 
   if (!world) return null;
   if (!history || history.world !== world) return <Phase2Start />;
@@ -758,7 +763,7 @@ export function NationTab() {
   return (
     <div className="space-y-3">
       <div className="text-[11px] text-slate-400">
-        農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length}。国を選ぶと、地図の上に詳細が開きます
+        農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length}。{narrow ? '国を選ぶと詳細に移り、「国家一覧へ戻る」でこの位置に戻れます' : '国を選ぶと、地図の上に詳細が開きます'}
       </div>
       <p className="text-[10px] text-slate-500" data-testid="nation-list-scope">
         国名は
@@ -794,8 +799,8 @@ export function NationTab() {
                 <button
                   key={x.id}
                   type="button"
-                  onClick={() => selectPolity(x.id)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800 ${polity === x.id ? 'bg-amber-900/70' : ''} ${tier === 'major' ? 'text-xs font-bold text-slate-100' : tier === 'minor' ? 'text-[11px] text-slate-400' : 'text-xs text-slate-200'}`}
+                  onClick={() => openNation(x.id, narrow)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800 max-sm:min-h-11 ${polity === x.id ? 'bg-amber-900/70' : ''} ${tier === 'major' ? 'text-xs font-bold text-slate-100' : tier === 'minor' ? 'text-[11px] text-slate-400' : 'text-xs text-slate-200'}`}
                 >
                   <span className="inline-block h-3 w-3 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
                   <span className="truncate">{polityTitleOf(history, x.id, year)}</span>
@@ -865,7 +870,6 @@ export function HistoryTab() {
   const autoRun = useWorldStore((s) => s.autoRun);
   useWorldStore((s) => s.sessionRev);
   if (!world || !history || history.world !== world) return <p className="text-xs text-slate-500">歴史を始めると、ここに選択の履歴と出来事が並びます。</p>;
-  const recent = history.events.filter((e) => e.year <= year && e.kind !== 'agriculture').slice(-20).reverse();
   return (
     <div className="space-y-4">
       <TextbookSection h={history} year={year} />
@@ -907,14 +911,60 @@ export function HistoryTab() {
           </div>
         </div>
       )}
-      <div>
-        <SectionTitle>最近の出来事（{year} 年まで）</SectionTitle>
-        <div className="space-y-1">
-          {recent.map((e, k) => (
-            <EventItem key={k} e={e} h={history} />
-          ))}
-        </div>
+      <EventList h={history} year={year} />
+    </div>
+  );
+}
+
+const SELECT = 'min-w-0 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-100 outline-none focus:border-sky-500 disabled:opacity-40 max-sm:min-h-9';
+
+/** 全体の出来事（次の作業 42 周目）: 既定は最近の 20 件。種類・戦争の結果・期間で絞り込める（記録から選ぶだけで、数え方は変えない） */
+export function EventList({ h, year, initial = NO_FILTER }: { h: History; year: number; initial?: EventFilter }) {
+  const [f, setF] = useState(initial);
+  const [limit, setLimit] = useState(EVENT_PAGE);
+  const change = (p: Partial<EventFilter>) => { setF({ ...f, ...p }); setLimit(EVENT_PAGE); };
+  const on = f.group !== 'all' || f.result !== 'all' || f.from !== null || f.to !== null;
+  const hits = filterEvents(h.events, f, year);
+  const shown = hits.slice(-limit).reverse();
+  const centuries = Array.from({ length: Math.floor(HISTORY_YEARS / 100) + 1 }, (_, k) => k * 100);
+  return (
+    <div data-testid="event-list">
+      <SectionTitle>{on ? `絞り込んだ出来事（${hits.length} 件・新しい順）` : `最近の出来事（${year} 年まで）`}</SectionTitle>
+      <div className="mb-1.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-400">
+        <select aria-label="出来事の種類" className={SELECT} value={f.group} onChange={(e) => { const group = e.target.value as EventFilter['group']; change({ group, ...(group !== 'all' && group !== 'war' ? { result: 'all' } : {}) }); }}>
+          <option value="all">すべての種類（農耕の始まりを除く）</option>
+          {EVENT_GROUPS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <select aria-label="戦争の結果" className={SELECT} value={f.result} disabled={f.group !== 'all' && f.group !== 'war'} onChange={(e) => change({ result: e.target.value as EventFilter['result'] })}>
+          <option value="all">結果を問わない</option>
+          <option value="win">戦争: 攻撃側勝利</option>
+          <option value="hold">戦争: 防衛成功</option>
+        </select>
+        <span className="flex items-center gap-1">
+          <select aria-label="期間の始め" className={SELECT} value={f.from ?? ''} onChange={(e) => change({ from: e.target.value === '' ? null : Number(e.target.value) })}>
+            <option value="">最初</option>
+            {centuries.map((y) => <option key={y} value={y}>{y} 年</option>)}
+          </select>
+          から
+          <select aria-label="期間の終わり" className={SELECT} value={f.to ?? ''} onChange={(e) => change({ to: e.target.value === '' ? null : Number(e.target.value) })}>
+            <option value="">表示年</option>
+            {centuries.map((y) => <option key={y} value={y}>{y} 年</option>)}
+          </select>
+          まで
+        </span>
+        {on && <button type="button" className={BTN} onClick={() => change(NO_FILTER)}>絞り込みを解く</button>}
       </div>
+      {on && f.from !== null && f.from > Math.min(year, f.to ?? year) && <p className="text-[11px] text-amber-200">期間の始めが、終わり（または表示年 {year} 年）より後になっている</p>}
+      {on && f.to !== null && f.to > year && <p className="text-[11px] text-slate-400">表示年 {year} 年までの記録から選んでいる</p>}
+      {hits.length === 0 && <p className="text-[11px] text-slate-500">当てはまる出来事の記録はない。</p>}
+      <div className="space-y-1">
+        {shown.map((e) => <EventItem key={h.events.indexOf(e)} e={e} h={h} />)}
+      </div>
+      {hits.length > shown.length && (
+        <button type="button" className={`${BTN} mt-1.5`} onClick={() => setLimit(limit + EVENT_PAGE)}>
+          前の {Math.min(EVENT_PAGE, hits.length - shown.length)} 件も見る（残り {hits.length - shown.length} 件）
+        </button>
+      )}
     </div>
   );
 }

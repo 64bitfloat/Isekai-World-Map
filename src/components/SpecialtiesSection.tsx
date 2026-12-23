@@ -97,7 +97,7 @@ export function PriceLine({ h, id, year, good }: { h: History; id: number; year:
 }
 
 /** 主な産地（次の作業 41 周目）: 地名・緯度と経度・区画の番号で区別し、押すと地図でその区画を灯して中央に出す（もう一度押すと消す） */
-export function Places({ h, year, provinces }: { h: History; year: number; provinces: readonly number[] }) {
+export function Places({ h, year, provinces, good }: { h: History; year: number; provinces: readonly number[]; good?: string }) {
   const highlight = useWorldStore((s) => s.highlight);
   const setHighlight = useWorldStore((s) => s.setHighlight);
   const focusProvince = useWorldStore((s) => s.focusProvince);
@@ -105,14 +105,14 @@ export function Places({ h, year, provinces }: { h: History; year: number; provi
     <div className="text-slate-300" data-testid="specialty-places">
       <span className="text-slate-400">主な産地（押すと地図で光る）: </span>
       {provinces.map((p) => {
-        const on = highlight?.kind === 'province' && highlight.id === p;
+        const on = highlight?.kind === 'province' && highlight.id === p && highlight.good === good;
         return (
           <button
             key={p}
             type="button"
             aria-pressed={on}
             data-province={p}
-            onClick={() => { setHighlight(on ? null : { kind: 'province', id: p }); if (!on) focusProvince(p); }}
+            onClick={() => { setHighlight(on ? null : { kind: 'province', id: p, good }); if (!on) focusProvince(p); }}
             className={`mr-1 mt-0.5 rounded border px-1.5 py-0.5 text-left text-[11px] ${on ? 'border-amber-500 bg-amber-900/70 text-amber-100' : 'border-slate-700 text-slate-200 hover:bg-slate-800'}`}
           >
             {placeLabel(h, p, year, cityNameOf)}
@@ -154,7 +154,7 @@ function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: 
       <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-200">
         <p><span className="text-slate-400">風土: </span>{term(x.summaryParts.env)}。</p>
         <p><span className="text-slate-400">利用: </span>{term(x.summaryParts.access)}。</p>
-        <Places h={h} year={year} provinces={x.provinces} />
+        <Places h={h} year={year} provinces={x.provinces} good={x.id} />
       </div>
       <ShareLine h={h} id={id} year={year} good={x.id} />
       <PriceLine h={h} id={id} year={year} good={x.id} />
