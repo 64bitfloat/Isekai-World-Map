@@ -6,11 +6,12 @@ import { CONTACT_LABEL } from './demons';
 import { inhabitantsAt } from './demonPopulation';
 import { modelFamilyById } from './languageModels';
 import { claim, type Claim } from './claims';
+import { faithLabel, faithOriginText } from './faithNames';
 
 /** 話者数の意味（ループ 6 の P1-8）: 州ごとの代表の民族に、その州の全人口を割り当てた合計（概算） */
 export const SPEAKERS_NOTE = '話者数は概算: 各州の代表の民族（1 州に 1 つ）に、その州の全住民（人と、共に住む魔族）を割り当てた合計。魔族は自分の種族の言葉（魔族語）と併せて州の共通の言葉を話すと見なす（魔族の数は仮置きの係数による概算）。州内の少数派は計算していない';
 /** 信者数の意味: 州ごとの代表の宗教に、その州の全人口を割り当てた合計（概算） */
-export const BELIEVERS_NOTE = '信者数は概算: 各州の代表の宗教（1 州に 1 つ）に、その州の全人口を割り当てた合計。州内の少数派・無信仰は計算していない';
+export const BELIEVERS_NOTE = '信者数は概算: 各州の代表の宗教（1 州に 1 つ）に、その州の人間の人口をすべて割り当てた合計（魔族は含まない）。州内の少数派・無信仰は計算していない';
 /** 「国教」の意味: エンジンは首都の州の宗教を国の宗教として扱う（制度としての国教は計算していない） */
 /** 言語の系譜の欄に常に出す注記（ループ 7 の P2-7）: 系譜は架空世界の中の分岐で、モデル言語（現実の言語）の祖先・子孫関係ではない */
 export const LINEAGE_NOTE = 'この系譜は架空世界の中の言語の分岐（計算した民族の分かれ方）で、実在の言語の系譜の再現ではない。音のモデルにした現実の言語どうしの祖先・子孫関係も表さない';
@@ -80,7 +81,10 @@ export const DOCTRINE: Record<ReligionKind, string> = {
 
 export interface ReligionRow {
   religion: number;
+  /** 記録の名前 */
   name: string;
+  /** 画面に出す名前（同じ名前の宗教がほかにあれば、成立年などの識別子つき） */
+  label: string;
   kind: ReligionKind;
   kindName: string;
   founded: number;
@@ -111,7 +115,7 @@ export function religionRows(h: History, year: number): ReligionRow[] {
     state.set(r, [...(state.get(r) ?? []), id]);
   }
   return [...m.entries()]
-    .map(([r, v]) => ({ religion: r, name: h.religions[r].name, kind: h.religions[r].kind, kindName: RELIGION_KIND[h.religions[r].kind], founded: h.religions[r].founded, believers: v.pop, provinces: v.n, stateOf: state.get(r) ?? [] }))
+    .map(([r, v]) => ({ religion: r, name: h.religions[r].name, label: faithLabel(h, r, year), kind: h.religions[r].kind, kindName: RELIGION_KIND[h.religions[r].kind], founded: h.religions[r].founded, believers: v.pop, provinces: v.n, stateOf: state.get(r) ?? [] }))
     .sort((a, b) => b.believers - a.believers || a.religion - b.religion);
 }
 
@@ -136,9 +140,9 @@ export function religionDetail(h: History, religion: number, year: number): Reli
   ];
   // 他宗教との関係: 分派の親子・隣り合う宗教（州の境で接する数）・聖戦
   const relations: Claim[] = [];
-  if ((r.parent ?? -1) >= 0) relations.push(claim('computed', 'earth', `${h.religions[r.parent!].name}から分かれた改革派`, ref('parent')));
+  if ((r.parent ?? -1) >= 0) relations.push(claim('computed', 'earth', `${faithLabel(h, r.parent!, year)}から分かれた改革派`, ref('parent')));
   const children = h.religions.filter((x) => x.parent === religion && x.founded <= year);
-  if (children.length) relations.push(claim('computed', 'earth', `分かれた宗派: ${children.map((x) => x.name).join('・')}`, ref('children')));
+  if (children.length) relations.push(claim('computed', 'earth', `分かれた宗派: ${children.map((x) => faithLabel(h, x.id, year)).join('・')}`, ref('children')));
   const borders = new Map<number, number>();
   const P = h.map.provinces;
   for (let i = 0; i < P.length; i++) {
@@ -149,12 +153,12 @@ export function religionDetail(h: History, religion: number, year: number): Reli
     }
   }
   const nb = [...borders.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
-  if (nb.length) relations.push(claim('computed', 'earth', `境で接する宗教（接する州の境の数）: ${nb.map(([o, k]) => `${h.religions[o].name} ${k}`).join('・')}`, ref('borders')));
+  if (nb.length) relations.push(claim('computed', 'earth', `境で接する宗教（接する州の境の数）: ${nb.map(([o, k]) => `${faithLabel(h, o, year)} ${k}`).join('・')}`, ref('borders')));
   if (r.militant != null && r.militant <= year) relations.push(claim('computed', 'fictional', `${r.militant} 年から聖戦を説く（異教徒の国への戦争の動機になる）`, ref('militant')));
   else relations.push(claim('computed', 'earth', '聖戦は説いていない', ref('militant')));
   if (row && row.stateOf.length) {
     relations.push(claim('computed', 'earth', `首都の州の宗教がこの宗教である国（国教の代理）: ${row.stateOf.map((id) => h.polities[id].name).join('・')}`, ref('state')));
     relations.push(claim('model', 'earth', STATE_RELIGION_NOTE));
   }
-  return { row, doctrine, origin: r.chain, relations };
+  return { row, doctrine, origin: faithOriginText(h, religion), relations };
 }

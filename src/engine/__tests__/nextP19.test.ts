@@ -317,7 +317,7 @@ describe('同化には起点の記録を付けない', () => {
     for (let k = 1; k < h.snapshots.length; k++) for (const a of stepMoves(h, k).arrows) if (a.kind === 'assimilation') { n++; expect(a.recorded).toBeUndefined(); }
     expect(n).toBeGreaterThan(0);
     const legend = readFileSync(new URL('../../components/MapCanvas.tsx', import.meta.url), 'utf8');
-    expect(legend).toMatch(/同化は、モデルが起点の州を決めていない/);
+    expect(legend).toMatch(/同化は、モデルが起点の区画を決めていない/);
   }, 600_000);
 });
 
@@ -325,8 +325,8 @@ describe('凡例・保存・AI 文脈', () => {
   it('記録がある場合の凡例は「候補から選んだ」と書かず経路の内訳を出し、計算していないことを断定しない', () => {
     const map = readFileSync(new URL('../../components/MapCanvas.tsx', import.meta.url), 'utf8');
     const faithLegend = map.slice(map.indexOf('data-testid="faith-legend"'), map.indexOf('{world && <ControlBar />}'));
-    const rec = faithLegend.slice(faithLegend.indexOf('faith.recorded'), faithLegend.indexOf(': \'交易路の伝播は、どの隣の州から'));
-    expect(rec).toMatch(/記録した経路と起点の州から引く/);
+    const rec = faithLegend.slice(faithLegend.indexOf('faith.recorded'), faithLegend.indexOf(': \'交易路の伝播は、どの隣の区画から'));
+    expect(rec).toMatch(/記録した経路と起点の区画から引く/);
     expect(rec).toMatch(/faith\.byKind\.trade/);
     expect(rec).not.toMatch(/選んで|候補/);
     expect(faithLegend).toMatch(/!faith\.recorded && faith\.alsoState > 0/);
@@ -334,7 +334,7 @@ describe('凡例・保存・AI 文脈', () => {
     expect(faithLegend).not.toMatch(/宣教師が(運|広め|渡)|信徒が(移|増え)|布教した/);
     const movesLegend = map.slice(map.indexOf('data-testid="moves-legend"'), map.indexOf('data-testid="faith-legend"'));
     expect(movesLegend).toMatch(/moves\.farmingRecorded/);
-    expect(movesLegend).toMatch(/農耕の伝播は、歴史の計算が記録した伝わった元の州から引く/);
+    expect(movesLegend).toMatch(/農耕の伝播は、歴史の計算が記録した伝わった元の区画から引く/);
   });
 
   // 次の作業 20 周目で判断を変えた: AI 文脈・主張の検査は、起点の記録を originClaims.ts の主張と claimAudit.ts auditOriginClaim の照合を通してだけ使う

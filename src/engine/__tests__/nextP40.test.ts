@@ -70,8 +70,9 @@ describe('同じ画面に並ぶ文の組', () => {
   const textOf = (i: number, topic?: string) => explainCell(isekai().world, i).filter((x) => !topic || x.topic === topic).flatMap((x) => x.reasons.map((r) => `${r.cause} → ${r.effect}`)).join('\n');
   it('海: 風の来る向きの距離と、向きを問わない最も近い海の距離を書き分ける', () => {
     const t = textOf(cell, '降水');
-    expect(t).toContain('風の来る向きにたどった海まで 625 km');
-    expect(t).toMatch(/向きを問わず最も近い海から約 [\d,]+ km、標高 1,398 m の山地/);
+    // 41 周目: 625 km は風の道のり、642 km は中心どうしの近似の直線で、測り方が違うため大小が逆だった。どちらも大円距離で書く
+    const up = t.match(/風の来る向きにたどって出る海まで直線で約 ([\d,]+) km/), near = t.match(/向きを問わず最も近い海から直線で約 ([\d,]+) km、標高 1,398 m の山地/);
+    expect(Number(near![1])).toBeLessThanOrEqual(Number(up![1]));
     expect(t).not.toMatch(/海に近い|落ちきる/);
   });
   it('川: 灌漑の文は流量で言い、線で描く長い川の有無と食い違わない', () => {

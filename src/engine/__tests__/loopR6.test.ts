@@ -357,7 +357,7 @@ describe('R6 P1-8 話者・信者は概算、「国教」は首都州の宗教�
   it('注記の文と、宗教の詳細の「首都の州の宗教」の文', () => {
     // 設定整合性 優先度 1a: 話者数は人と共に住む魔族を含む住民で数える
     expect(SPEAKERS_NOTE).toMatch(/概算.*全住民（人と、共に住む魔族）を割り当てた/);
-    expect(BELIEVERS_NOTE).toMatch(/概算.*全人口を割り当てた/);
+    expect(BELIEVERS_NOTE).toMatch(/概算.*人間の人口をすべて割り当てた.*魔族は含まない/);
     expect(STATE_RELIGION_NOTE).toMatch(/制度として定めた国教.*計算していない/);
     const row = religionRows(h, Y).find((r) => r.stateOf.length)!;
     const d = religionDetail(h, row.religion, Y)!;

@@ -7,6 +7,7 @@ import { applyElement, modelWord, placeElement, PLACE_SENSE_NAME, type ModelLang
 import { languageName, languageOf } from '../engine/language';
 import { buildGazetteer, cityOf } from '../engine/gazetteer';
 import { provinceName } from '../engine/capitals';
+import { quotedTitles } from '../engine/faithNames';
 import { Rng } from '../engine/random';
 import { useWorldStore } from '../store/useWorldStore';
 
@@ -84,6 +85,12 @@ export function applyRenames(text: string): string {
   }
   return s;
 }
+
+/** 文が引く出来事の題の、同じ名前の宗教を識別子つきにする（engine/faithNames.ts） */
+export const sayQuotes = (text: string): string => {
+  const { h } = current();
+  return h ? quotedTitles(h, text) : text;
+};
 
 // ---- 候補の生成（同じ言語モデルの命名規則。乱数は表示用に分け、世界と歴史の乱数には触れない）
 

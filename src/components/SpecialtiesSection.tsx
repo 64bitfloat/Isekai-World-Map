@@ -3,7 +3,10 @@
 import { useState } from 'react';
 import { Pencil } from 'lucide-react';
 import type { History } from '../engine/history';
-import { getGrid } from '../engine/sphere';
+import { placeLabel } from '../engine/placeLabel';
+import { useWorldStore } from '../store/useWorldStore';
+import { cityNameOf } from './names';
+import { term } from './terms';
 import { CATEGORY_LABEL, SPECIALTY_LQ, aggregateRoundingCheck, ceilSig, setSpecialtyNames, specialtiesOf, type SpecialtyItem } from '../engine/specialties';
 import { goodShare, goodShareText } from '../engine/goodsShare';
 import { goodPrice, goodPriceText, nationPrices, priceRanges, rangeText } from '../engine/goodsPrice';
@@ -34,13 +37,13 @@ function ItemBasis({ x }: { x: SpecialtyItem }) {
   return (
     <>
       <p className="text-slate-400">生産代理指数の特化係数（代理指数の世界シェア / 人口の世界シェア）{x.production.lq.toFixed(1)}・領内の環境適性（0〜1）{x.suitability.toFixed(2)}</p>
-      <p className="mt-0.5 text-slate-300"><span className="text-slate-400">生産代理指数: </span>{x.summaryParts.output}。</p>
+      <p className="mt-0.5 text-slate-300"><span className="text-slate-400">生産代理指数: </span>{term(x.summaryParts.output)}。</p>
       <Layer title="1. 環境適性（気候・土壌・地形・地質）" claims={x.env} />
       <div className="mt-0.5 text-[10px] text-slate-400">
-        <div>領内の平均の集約の根拠（{x.aggregate.rows.length} 州・{x.aggregate.formula}）</div>
+        <div>領内の平均の集約の根拠（{x.aggregate.rows.length} 区画・{term(x.aggregate.formula)}）</div>
         <div className="max-h-32 overflow-y-auto font-mono">
-          {x.aggregate.rows.map((r) => <div key={r.province}>州 {r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
-          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}（表示値: 完全精度の州ごとの値から計算し、小数 3 桁に丸めた）</div>
+          {x.aggregate.rows.map((r) => <div key={r.province}>区画 #{r.province}: 適性 {r.suitability.toFixed(3)} × 面積 {Math.round(r.areaKm2).toLocaleString()} km²</div>)}
+          <div className="text-slate-300">= {x.aggregate.value.toFixed(3)}（表示値: 完全精度の区画ごとの値から計算し、小数 3 桁に丸めた）</div>
           <div className="text-slate-400">監査値（丸めない値）: {String(x.aggregate.value)}</div>
           {(() => {
             const rc = aggregateRoundingCheck(x.aggregate.rows);
@@ -64,9 +67,9 @@ export function ShareLine({ h, id, year, good }: { h: History; id: number; year:
   const t = goodShareText(h, s);
   return (
     <div className="mt-0.5 text-[10px] text-slate-300" data-testid="specialty-share" data-good={good} data-state={s.state}>
-      <InfoTip label={`行き先: ${t.label}`}>
-        <p className="text-slate-200">{t.text}</p>
-        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      <InfoTip label={`行き先: ${term(t.label)}`}>
+        <p className="text-slate-200">{term(t.text)}</p>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
       </InfoTip>
     </div>
   );
@@ -84,11 +87,38 @@ export function PriceLine({ h, id, year, good }: { h: History; id: number; year:
   if (!t) return null;
   return (
     <div className="mt-0.5 text-[10px] text-slate-300" data-testid="specialty-price" data-good={good}>
-      <InfoTip label={`値段の目安: ${t.label}`}>
-        <p className="text-slate-200">{t.text}</p>
+      <InfoTip label={`値段の目安: ${term(t.label)}`}>
+        <p className="text-slate-200">{term(t.text)}</p>
         <GoodRange h={h} id={id} year={year} good={good} />
-        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
       </InfoTip>
+    </div>
+  );
+}
+
+/** 主な産地（次の作業 41 周目）: 地名・緯度と経度・区画の番号で区別し、押すと地図でその区画を灯して中央に出す（もう一度押すと消す） */
+export function Places({ h, year, provinces }: { h: History; year: number; provinces: readonly number[] }) {
+  const highlight = useWorldStore((s) => s.highlight);
+  const setHighlight = useWorldStore((s) => s.setHighlight);
+  const focusProvince = useWorldStore((s) => s.focusProvince);
+  return (
+    <div className="text-slate-300" data-testid="specialty-places">
+      <span className="text-slate-400">主な産地（押すと地図で光る）: </span>
+      {provinces.map((p) => {
+        const on = highlight?.kind === 'province' && highlight.id === p;
+        return (
+          <button
+            key={p}
+            type="button"
+            aria-pressed={on}
+            data-province={p}
+            onClick={() => { setHighlight(on ? null : { kind: 'province', id: p }); if (!on) focusProvince(p); }}
+            className={`mr-1 mt-0.5 rounded border px-1.5 py-0.5 text-left text-[11px] ${on ? 'border-amber-500 bg-amber-900/70 text-amber-100' : 'border-slate-700 text-slate-200 hover:bg-slate-800'}`}
+          >
+            {placeLabel(h, p, year, cityNameOf)}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -96,7 +126,6 @@ export function PriceLine({ h, id, year, good }: { h: History; id: number; year:
 function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: number; year: number; onRename: (id: string, name: string) => void }) {
   const [edit, setEdit] = useState(false);
   const [draft, setDraft] = useState(x.name);
-  const P = h.map.provinces;
   return (
     <details className="rounded-lg border border-slate-800 bg-slate-950/60 px-2 py-1">
       <summary className="flex cursor-pointer items-center gap-1.5 text-[11px]">
@@ -123,15 +152,9 @@ function Item({ x, h, id, year, onRename }: { x: SpecialtyItem; h: History; id: 
         </button>
       </summary>
       <div className="mt-1 space-y-0.5 text-[11px] leading-relaxed text-slate-200">
-        <p><span className="text-slate-400">風土: </span>{x.summaryParts.env}。</p>
-        <p><span className="text-slate-400">利用: </span>{x.summaryParts.access}。</p>
-        <p className="text-slate-300">
-          <span className="text-slate-400">主な産地: </span>
-          {x.provinces.map((i) => {
-            const lat = (getGrid().rowLat[Math.floor(P[i].center / getGrid().W)] * 180) / Math.PI;
-            return `${P[i].riverMouth ? '河口' : P[i].coastal ? '沿岸' : '内陸'}の区画（${Math.abs(Math.round(lat))}°${lat >= 0 ? 'N' : 'S'}）`;
-          }).join('・')}
-        </p>
+        <p><span className="text-slate-400">風土: </span>{term(x.summaryParts.env)}。</p>
+        <p><span className="text-slate-400">利用: </span>{term(x.summaryParts.access)}。</p>
+        <Places h={h} year={year} provinces={x.provinces} />
       </div>
       <ShareLine h={h} id={id} year={year} good={x.id} />
       <PriceLine h={h} id={id} year={year} good={x.id} />
@@ -164,7 +187,7 @@ export function SpecialtiesSection({ h, id, year }: { h: History; id: number; ye
               <p className="text-slate-400">特産物は地球の知見で計算する。</p>
               <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
                 3 つを分けて計算する。1. 環境適性: 作物・家畜・魚の生育範囲（気温・生育期の月数・霜・季節の降水・灌漑の水量・土壌・勾配）と、鉱物のモデル上の豊度・成因候補（地球の代表値の概数で仮置き。実際の鉱床は確かめていない）。
-                2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる州で 適性 × 人口（× 交易路）。
+                2. 利用可能性: 作物・家畜は栽培化された地から伝わり、絹・陶磁器・鉄器は技術が要る（表示年までの情報だけで決める）。3. 生産代理指数: 利用できる区画で 適性 × 人口（× 交易路）。
                 実際の生産量・交易量ではない（産物ごとの「行き先」の量と割合は、この指数に仮置きの必要量を掛けた推定）。世界の代理指数に対する特化係数が {SPECIALTY_LQ} 以上の産物を特産とする。
               </p>
               <ClaimLegend />

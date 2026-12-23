@@ -57,7 +57,9 @@ export function DemonSettingsPanel({ onChange }: { onChange: () => void }) {
 }
 import { loadSessionSave } from '../store/useWorldStore';
 import { MINOR_PROVINCES, TIER_NAME, majorCount, polityTiers, provinceAreas, type PolityTier } from '../engine/mapStatus';
-import { CELL_NOTE, term } from './terms';
+import { CELL_NOTE, POLITY_AXES, POP_SCOPE, POP_SCOPE_NOTE, term } from './terms';
+import { eventFaithNote, eventFaithText, faithLabel, faithOriginText } from '../engine/faithNames';
+import { PHASE_NAME, phaseText, polityPhase } from '../engine/polityPhase';
 import { formatFact } from '../engine/factFormat';
 import { familyColor, familyName, languageName, languageOf, lineageOf, phonologyOf } from '../engine/language';
 import { BTN, BTN_ACCENT, BTN_PRIMARY, InfoTip, SectionTitle, splitMeta } from './ui';
@@ -158,7 +160,7 @@ function fmtVal(f: Fact): string {
 }
 
 /** 計算した根拠（保存値から再現できる入力値・比較・閾値） */
-export function Facts({ facts }: { facts: Fact[] }) {
+export function Facts({ facts, say = (s) => s }: { facts: Fact[]; say?: (s: string) => string }) {
   return (
     <table className="mt-0.5 w-full text-[10px] leading-snug">
       <tbody>
@@ -166,7 +168,7 @@ export function Facts({ facts }: { facts: Fact[] }) {
           <tr key={k} className="align-top" title={f.id ? `根拠 ID ${f.id}${f.target ? `・対象 ${f.target}` : ''}${f.year != null ? `・${f.recordedYear != null && f.recordedYear !== f.year ? `観測 ${f.year}年（記録 ${f.recordedYear}年）` : `${f.year}年`}` : ''}${f.formula ? `・式 ${f.formula}` : ''}` : undefined}>
             <td className={`w-3 ${f.met === true ? 'text-emerald-400' : f.met === false ? 'text-slate-600' : 'text-slate-700'}`}>{f.met === true ? '✓' : f.met === false ? '✗' : '·'}</td>
             <td className="pr-1 text-slate-400">
-              {term(f.label)}
+              {term(say(f.label))}
               {f.recordedYear != null && f.year != null && f.recordedYear !== f.year && (
                 <div className="text-[9px] text-amber-300">観測 {f.year}年・記録 {f.recordedYear}年（過去の値を後の出来事で記録）</div>
               )}
@@ -189,7 +191,7 @@ function EventChain({ e, h }: { e: HistEvent; h: History }) {
     <ol className="mt-1 space-y-0.5 border-l border-slate-700 pl-2 text-[11px] leading-relaxed text-slate-300">
       {chain.map((c, k) => (
         <li key={k} className={c.text.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>
-          <ClaimText c={c} />
+          <ClaimText c={{ ...c, text: eventFaithText(h, e, k).text }} />
         </li>
       ))}
     </ol>
@@ -214,11 +216,11 @@ function SeaWarSteps({ e, h }: { e: HistEvent; h: History }) {
     <div className="mt-1 rounded border border-sky-900/60 bg-sky-950/20 px-1.5 py-1" data-testid="sea-war-steps">
       <div className="text-[10px] text-sky-300">
         <InfoTip label="海を越えた戦争の植民・足場の段">
-          <p className="text-slate-300">{SEA_WAR_NOTE}</p>
+          <p className="text-slate-300">{term(SEA_WAR_NOTE)}</p>
         </InfoTip>
       </div>
       <ol className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
-        {lines.map((l, k) => <li key={k} className={l.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>{l}</li>)}
+        {lines.map((l, k) => <li key={k} className={l.startsWith('→') ? 'text-slate-200' : 'text-slate-400'}>{term(l)}</li>)}
       </ol>
     </div>
   );
@@ -239,7 +241,7 @@ function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
     <div className="mt-1 rounded border border-teal-900/60 bg-teal-950/20 px-1.5 py-1" data-testid="origin-steps">
       <div className="text-[10px] text-teal-300">
         <InfoTip label="起点の段（起点の記録から組み立てた主張）">
-          <p className="text-slate-300">{ORIGIN_AUDIT_SCOPE_NOTE}</p>
+          <p className="text-slate-300">{term(ORIGIN_AUDIT_SCOPE_NOTE)}</p>
         </InfoTip>
       </div>
       <ul className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
@@ -250,17 +252,17 @@ function OriginSteps({ e, h }: { e: HistEvent; h: History }) {
               <span className={`mr-1 rounded px-1 text-[9px] ${v.verified ? 'bg-teal-900/70 text-teal-200' : 'bg-slate-800 text-slate-400'}`}>
                 {v.verified ? `起点の記録どおり（${c.id}）` : c.grade === 'legacy' ? '起点の記録なし（従来の扱い）' : '照合できない'}
               </span>
-              {c.text}
-              {v.verified && chainConflict(h, idx, c) && <div className="text-[10px] text-amber-300/90" data-testid="origin-conflict">{chainConflict(h, idx, c)}</div>}
+              {term(c.text)}
+              {v.verified && chainConflict(h, idx, c) && <div className="text-[10px] text-amber-300/90" data-testid="origin-conflict">{term(chainConflict(h, idx, c) ?? '')}</div>}
             </li>
           );
         })}
       </ul>
       {cc && (
         <div className={`mt-0.5 text-[10px] ${cc.verified ? 'text-teal-200' : 'text-amber-300/90'}`} data-testid="chain-origin-grade">
-          <InfoTip label={`連鎖の最初の段: ${capitalConvertChainGradeLabel(cc)}`}>
-            <p className="text-slate-300">{CAPITAL_CONVERT_CHAIN_SCOPE_NOTE}</p>
-            {!cc.verified && <p className="mt-1 text-amber-300/90">{cc.problems.join(' / ')}</p>}
+          <InfoTip label={`連鎖の最初の段: ${term(capitalConvertChainGradeLabel(cc))}`}>
+            <p className="text-slate-300">{term(CAPITAL_CONVERT_CHAIN_SCOPE_NOTE)}</p>
+            {!cc.verified && <p className="mt-1 text-amber-300/90">{term(cc.problems.join(' / '))}</p>}
           </InfoTip>
         </div>
       )}
@@ -276,8 +278,8 @@ export function RecordStatusLine({ info, testId }: { info: RecordStatusInfo; tes
   return (
     <div className={`text-[10px] ${info.status === 'contemporary' ? 'text-teal-300' : 'text-slate-400'}`} data-testid={testId} data-status={info.status}>
       <InfoTip label={info.label}>
-        <p className="text-slate-200">{info.text}</p>
-        <div className="mt-1 space-y-0.5 text-slate-400">{info.notes.map((n, k) => <p key={k}>{n}</p>)}</div>
+        <p className="text-slate-200">{term(info.text)}</p>
+        <div className="mt-1 space-y-0.5 text-slate-400">{info.notes.map((n, k) => <p key={k}>{term(n)}</p>)}</div>
       </InfoTip>
     </div>
   );
@@ -297,9 +299,9 @@ export function OutbreakLines({ h, k }: { h: History; k: number }) {
         return (
           <div key={j} data-side={est.side} data-shared={est.shared ? '1' : '0'}>
             <InfoTip label={`病気の流行（推定）: ${est.shared ? '接触済み 0' : `被害の推定 ${(est.damage * 100).toFixed(1)}%`}（まとまり #${est.group}）`}>
-              <p className="text-slate-200">{t.text}</p>
-              <p className="mt-1 text-amber-200">{t.computedText}</p>
-              <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+              <p className="text-slate-200">{term(t.text)}</p>
+              <p className="mt-1 text-amber-200">{term(t.computedText)}</p>
+              <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
             </InfoTip>
           </div>
         );
@@ -318,10 +320,10 @@ export function ClimateLine({ h, id, year }: { h: History; id: number; year: num
   const t = climateText(c);
   return (
     <div className="mt-1 text-[10px] text-slate-400" data-testid="nation-climate" data-state={c.state}>
-      <InfoTip label={`気候の変化: ${t.label}`}>
-        <p className="text-slate-200">{t.text}</p>
-        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{n}</p>)}</div>
-        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      <InfoTip label={`気候の変化: ${term(t.label)}`}>
+        <p className="text-slate-200">{term(t.text)}</p>
+        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
       </InfoTip>
     </div>
   );
@@ -337,10 +339,10 @@ export function HerdLine({ h, id, year }: { h: History; id: number; year: number
   const t = herdText(h, c);
   return (
     <div className="mt-1 text-[10px] text-slate-400" data-testid="nation-herds" data-state={c.state}>
-      <InfoTip label={`家畜: ${t.label}`}>
-        <p className="text-slate-200">{t.text}</p>
-        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{n}</p>)}</div>
-        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+      <InfoTip label={`家畜: ${term(t.label)}`}>
+        <p className="text-slate-200">{term(t.text)}</p>
+        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
       </InfoTip>
     </div>
   );
@@ -350,11 +352,11 @@ export function HerdLine({ h, id, year }: { h: History; id: number; year: number
 function EstimateLine({ name, t, more, ...data }: { name: string; more?: ReactNode; t: { label: string; text: string; computed: string[]; notes: string[] }; 'data-testid': string; 'data-state': string }) {
   return (
     <div className="mt-1 text-[10px] text-slate-400" {...data}>
-      <InfoTip label={`${name}: ${t.label}`}>
-        <p className="text-slate-200">{t.text}</p>
+      <InfoTip label={`${name}: ${term(t.label)}`}>
+        <p className="text-slate-200">{term(t.text)}</p>
         {more}
-        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{n}</p>)}</div>
-        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{n}</p>)}</div>
+        <div className="mt-1 text-amber-200">{t.computed.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
+        <div className="mt-1 space-y-0.5 text-slate-400">{t.notes.map((n, i) => <p key={i}>{term(n)}</p>)}</div>
       </InfoTip>
     </div>
   );
@@ -423,7 +425,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
       <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
         <Icon className={`h-3 w-3 shrink-0 ${e.kind === 'war' ? 'text-rose-400' : e.kind === 'found' ? 'text-amber-300' : 'text-slate-400'}`} />
         <span className="font-mono text-[10px] text-slate-500">{e.year}年</span>
-        <span className="truncate">{term(e.title)}</span>
+        <span className="truncate">{term(eventFaithText(h, e, 'title').text)}</span>
         {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
       </summary>
       {voyageTarget !== null && (
@@ -451,7 +453,7 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
                 {ev ? (
                   <InfoTip label={MOTIVE_INFO[m].name}>
                     <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m].name}（重み {ev.weight.toFixed(2)}）</div>
-                    <Facts facts={ev.facts} />
+                    <Facts facts={ev.facts} say={(s) => eventFaithNote(h, e, s)} />
                   </InfoTip>
                 ) : (
                   MOTIVE_INFO[m].name
@@ -493,13 +495,13 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
             {e.evidence?.map((m, k) => (
               <div key={`${m.kind}-${k}`} className="mt-1">
                 <div className="text-[10px] text-rose-200">動機: {MOTIVE_INFO[m.kind].name}（重み {m.weight.toFixed(2)}）</div>
-                <Facts facts={m.facts} />
+                <Facts facts={m.facts} say={(s) => eventFaithNote(h, e, s)} />
               </div>
             ))}
             {e.facts && (
               <div className="mt-1">
                 {e.evidence && <div className="text-[10px] text-slate-300">開戦と勝敗</div>}
-                <Facts facts={e.facts} />
+                <Facts facts={e.facts} say={(s) => eventFaithNote(h, e, s)} />
               </div>
             )}
           </InfoTip>
@@ -529,12 +531,12 @@ export function FaithNoteLines({ notes, kinds }: { notes: FaithNote[]; kinds: Fa
     <div className="space-y-0.5">
       {shown.map((n) => (
         <p key={n.kind} className={`rounded px-2 py-1 text-[11px] leading-relaxed ${n.kind === 'theocracyOrigin' ? 'text-slate-300' : 'bg-amber-950/40 text-amber-100'}`}>
-          <InfoTip label={n.body}>
+          <InfoTip label={term(n.body)}>
             <p>
               <span className={`mr-1 rounded px-0.5 text-[9px] ${NATURE_STYLE[n.nature]}`}>{NATURE_LABEL[n.nature]}</span>
               <span className="text-slate-400">{NATURE_DESC[n.nature]}。文中の「解釈」の部分は計算していない</span>
             </p>
-            {n.meta.length > 0 && <ul className="mt-0.5 list-disc pl-4 text-slate-300">{n.meta.map((m, k) => <li key={k}>{m}</li>)}</ul>}
+            {n.meta.length > 0 && <ul className="mt-0.5 list-disc pl-4 text-slate-300">{n.meta.map((m, k) => <li key={k}>{term(m)}</li>)}</ul>}
             {n.facts.length > 0 && <Facts facts={n.facts} />}
           </InfoTip>
         </p>
@@ -559,7 +561,7 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
   const rel = tally(snap.religion);
   const sc = snap.culture[cap], sr = snap.religion[cap];
   const cName = (k: number) => (k < 0 ? '狩猟採集民' : h.cultures[k].name);
-  const rName = (k: number) => (k < 0 ? '祖霊・精霊信仰' : h.religions[k].name);
+  const rName = (k: number) => faithLabel(h, k, snap.year);
   const minority = cul.filter((c) => c.k !== sc).reduce((a, c) => a + c.share, 0);
   const heresy = rel.filter((c) => c.k !== sr).reduce((a, c) => a + c.share, 0);
   const notes = faithNotes(h, id, snap.year);
@@ -569,23 +571,23 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
       <div className="text-[11px] text-slate-300">
         支配層: <span className="text-amber-200">{cName(sc)}</span> ・{' '}
         <InfoTip label="国教">
-          <p>国教 = 首都州の宗教。</p>
-          <p className="text-[10px] text-slate-400">{STATE_RELIGION_NOTE}</p>
+          <p>国教 = 首都の区画の宗教。</p>
+          <p className="text-[10px] text-slate-400">{term(STATE_RELIGION_NOTE)}</p>
         </InfoTip>
         : <span className="text-violet-300">{rName(sr)}</span>
         {sr >= 0 && <span className="text-slate-500">（{RELIGION_KIND[h.religions[sr].kind]}）</span>}
       </div>
       <FaithNoteLines notes={notes} kinds={['spiritualMana']} />
       <div className="text-[11px] text-slate-400">
-        人口の構成: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
+        民族の構成（人間の人口の割合）: {cul.slice(0, 4).map((c) => `${cName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
       </div>
       <div className="text-[11px] text-slate-400">
-        信仰の構成: {rel.slice(0, 4).map((c) => `${rName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
+        信仰の構成（人間の人口の割合）: {rel.slice(0, 4).map((c) => `${rName(c.k)} ${Math.round(c.share * 100)}%`).join('・')}
       </div>
       <FaithNoteLines notes={notes} kinds={['religionProxy']} />
       {(minority > 0.3 || heresy > 0.3) && (
         <p className="rounded bg-rose-950/40 px-2 py-1 text-[11px] leading-relaxed text-rose-200">
-          {minority > 0.3 && `人口の ${Math.round(minority * 100)}% が支配層と違う民族`}
+          {minority > 0.3 && `人間の人口の ${Math.round(minority * 100)}% が支配層と違う民族`}
           {minority > 0.3 && heresy > 0.3 && '、'}
           {heresy > 0.3 && `${Math.round(heresy * 100)}% が国教と違う信仰`}
           {' → 徴税・徴兵が進まず、首都から遠い地域ほど民族の独立が起きやすい'}
@@ -594,7 +596,7 @@ export function Composition({ h, snap, id }: { h: History; snap: Snapshot; id: n
       {sr >= 0 && (
         <details className="text-[11px]">
           <summary className="cursor-pointer text-slate-400">{rName(sr)}の成り立ち（{h.religions[sr].founded} 年）</summary>
-          <Chain chain={h.religions[sr].chain} />
+          <Chain chain={faithOriginText(h, sr)} />
         </details>
       )}
     </div>
@@ -683,7 +685,7 @@ function FamilyList({ h, snap }: { h: History; snap: Snapshot }) {
           <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${familyColor(h, f).join(',')})` }} />
             <span className="truncate">{familyName(h, f)}</span>
-            <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.langs.size} 言語・{v.n} 区画 {fmtPop(v.pop)}</span>
+            <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.langs.size} 言語・{v.n} 区画・{POP_SCOPE.human} {fmtPop(v.pop)}</span>
           </summary>
           <ul className="mt-1 space-y-0.5 text-[11px] text-slate-300">
             {[...v.langs].map((c) => <li key={c}>{lineageOf(h, c).map((x) => languageName(h, x)).join(' → ')}{phonologyOf(h, c).contact ? `（${CONTACT_LABEL[phonologyOf(h, c).contact!.mode]}）` : ''}</li>)}
@@ -715,15 +717,15 @@ function GroupList({ h, snap, mode }: { h: History; snap: Snapshot; mode: 'cultu
           <details key={k} className="rounded border border-slate-800 bg-slate-900/60 px-2 py-1">
             <summary className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
               <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${g.color.join(',')})` }} />
-              <span className="truncate">{g.name}</span>
-              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.n} 区画 {fmtPop(v.pop)}</span>
+              <span className="truncate">{mode === 'religion' ? faithLabel(h, k, snap.year) : g.name}</span>
+              <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{v.n} 区画・{POP_SCOPE.human} {fmtPop(v.pop)}</span>
             </summary>
             <div className="mt-1 text-[10px] text-slate-500">
               {g.founded} 年成立{mode === 'religion' ? ` ・ ${RELIGION_KIND[h.religions[k].kind]}` : parent ? ` ・ ${parent}から分化` : ''}
               {mode === 'religion' && h.religions[k].militant != null ? ` ・ ${h.religions[k].militant} 年から聖戦を説く` : ''}
-              {mode === 'religion' && (h.religions[k].parent ?? -1) >= 0 ? ` ・ ${h.religions[h.religions[k].parent!].name}の改革派` : ''}
+              {mode === 'religion' && (h.religions[k].parent ?? -1) >= 0 ? ` ・ ${faithLabel(h, h.religions[k].parent!, snap.year)}の改革派` : ''}
             </div>
-            <Chain chain={g.chain} />
+            <Chain chain={mode === 'religion' ? faithOriginText(h, k) : g.chain} />
             {mode === 'culture' && <LanguageDetails h={h} culture={k} />}
           </details>
         );
@@ -749,7 +751,7 @@ export function NationTab() {
   const tiers = polityTiers(history, year);
   const k = majorCount(list.length);
   const TIER_NOTE: Record<PolityTier, string> = {
-    major: `人口か区画の数が上位 ${k} 位以内（国の数の 1 割、最低 5・最大 12）`,
+    major: `人間の人口か区画の数が上位 ${k} 位以内（国の数の 1 割、最低 5・最大 12）`,
     middle: '主要国でも小国でもない国',
     minor: `主要国でなく、区画が ${MINOR_PROVINCES} 以下`,
   };
@@ -758,6 +760,22 @@ export function NationTab() {
       <div className="text-[11px] text-slate-400">
         農耕暦 {year} 年（{eraName(year)}）・ 国家 {list.length}。国を選ぶと、地図の上に詳細が開きます
       </div>
+      <p className="text-[10px] text-slate-500" data-testid="nation-list-scope">
+        国名は
+        <InfoTip label="国号">
+          <AxesNote />
+        </InfoTip>
+        、右の数は陸に占める面積と
+        <InfoTip label="人間の人口">
+          <p>{POP_SCOPE_NOTE}</p>
+        </InfoTip>
+        。
+      </p>
+      {polity !== null && history.polities[polity] && polityPhase(history, polity, year) !== 'alive' && (
+        <p className="rounded bg-slate-950/60 px-2 py-1 text-[11px] text-amber-200" data-testid="nation-list-phase" data-phase={polityPhase(history, polity, year)}>
+          選択中の国は下の一覧にない — {polityNameOf(history, polity)}（{PHASE_NAME[polityPhase(history, polity, year)]}）: {phaseText(history, polity, year)}
+        </p>
+      )}
       {(mode === 'culture' || mode === 'religion') && <GroupList h={history} snap={snap} mode={mode} />}
       {mode === 'family' && <FamilyList h={history} snap={snap} />}
       <div className={`space-y-0.5 ${mode !== 'nation' ? 'hidden' : ''}`}>
@@ -781,7 +799,7 @@ export function NationTab() {
                 >
                   <span className="inline-block h-3 w-3 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${history.polities[x.id].color.join(',')})` }} />
                   <span className="truncate">{polityTitleOf(history, x.id, year)}</span>
-                  <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">陸の{landPct(history, snap.owner, x.id)} {fmtPop(x.population)}</span>
+                  <span className="ml-auto shrink-0 font-mono text-[10px] font-normal text-slate-500">陸の{landPct(history, snap.owner, x.id)}・{POP_SCOPE.human} {fmtPop(x.population)}</span>
                 </button>
               ))}
             </div>
@@ -790,6 +808,20 @@ export function NationTab() {
       </div>
       <p className="text-[10px] leading-relaxed text-slate-500">{CELL_NOTE}</p>
     </div>
+  );
+}
+
+/** 国号・政体・統治の形の違い（次の作業 41 周目） */
+export function AxesNote() {
+  return (
+    <>
+      <p className="text-slate-400">国の呼び名と分類には、別々の軸が 3 つある。同じ国で違う語が並んでも食い違いではない。</p>
+      <dl className="mt-0.5 space-y-0.5">
+        {POLITY_AXES.map(([k, v]) => (
+          <div key={k}><dt className="inline font-bold text-slate-200">{k}</dt><dd className="inline text-slate-300">: {v}</dd></div>
+        ))}
+      </dl>
+    </>
   );
 }
 
@@ -1030,20 +1062,26 @@ export function magicText(t: NationTraits['magic']): { body: string; meta: strin
   return { body, meta: t.kind === 'little' ? [] : [`分類: ${t.label}`] };
 }
 
+/** 統治の形の本文。分類名の括弧（政体）は別の軸なので外す（政体は国の詳細の概要に別の行で出す） */
+export function regimeText(t: NationTraits['regime']): { body: string; meta: string[] } {
+  const r = traitLabelText(t.label), m = r.body.match(/^(.+)（([^（）]+)）$/);
+  return m ? { body: m[1], meta: [...r.meta, `政体（成立の時に決まる別の軸）: ${m[2]}`] } : r;
+}
+
 export function TraitsSection({ h, id, year }: { h: History; id: number; year: number }) {
   const t = nationTraits(h, id, year);
   if (!t) return null;
   const ind = industryText(t.industry);
   const rows: [string, { body: string; meta: string[] }, Fact[], string[]][] = [
     ['特化部門', { body: `${ind.body}${t.industry.specialties.length ? `（特産品: ${t.industry.specialties.join('、')}）` : ''}`, meta: ind.meta }, t.industry.facts, t.industry.chain],
-    ['統治の形', traitLabelText(t.regime.label), t.regime.facts, t.regime.chain],
+    ['統治の形', regimeText(t.regime), t.regime.facts, t.regime.chain],
     ['食の基盤', traitLabelText(t.food.label), t.food.facts, t.food.chain],
     ['魔物・魔族との関係', traitLabelText(t.monsters.label), t.monsters.facts, t.monsters.chain],
     ['魔法の使われ方', magicText(t.magic), t.magic.facts, t.magic.chain],
     ['気風', traitLabelText(t.outlook.label), t.outlook.facts, t.outlook.chain],
     ['近隣との関係', traitLabelText(t.neighbors.label), t.neighbors.facts, t.neighbors.chain],
     // 都市化率（次の作業 26 周目）: 推定値。首都州の人口の割合とは別の値であることを小窓に出す
-    ['都市化率', { body: t.urban.label, meta: ['推定（余剰の食糧・交易・首都から見積もる。係数は仮置き）', `首都州の人口の割合 ${Math.round(t.urban.estimate.capitalPopShare * 100)}% とは別`] }, t.urban.facts, t.urban.chain],
+    ['都市化率', { body: t.urban.label, meta: ['推定（余剰の食糧・交易・首都から見積もる。係数は仮置き）', `首都の区画の人口の割合 ${Math.round(t.urban.estimate.capitalPopShare * 100)}% とは別`] }, t.urban.facts, t.urban.chain],
     // 水源: 飲める水のある州の割合とマナ水の湖・川（飲用の上限は仮置きで、小窓に注記する）
     ['水源', { body: nationWaterText(t.geography.water), meta: [DRINKABLE_NOTE, ...(t.geography.water.aridLimited ? [ARID_WATER_NOTE] : [])] }, t.geography.facts.filter((f) => f.label.startsWith('飲める水源') || f.label.startsWith('マナ水')), []],
   ];
@@ -1066,14 +1104,14 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
             <div key={k} className="contents">
               <dt className="text-slate-400">
                 <InfoTip label={body}>
-                  {meta.length > 0 && <p className="text-slate-400">{meta.join('・')}</p>}
-                  {v.meta.length > 0 && <p className="text-slate-300">{v.meta.join('・')}</p>}
+                  {meta.length > 0 && <p className="text-slate-400">{term(meta.join('・'))}</p>}
+                  {v.meta.length > 0 && <p className="text-slate-300">{term(v.meta.join('・'))}</p>}
                   {k.startsWith('特化部門') && <p className="text-slate-400">世界平均との比で、最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>}
                   <Chain chain={chain} raw />
                   <Facts facts={facts} />
                 </InfoTip>
               </dt>
-              <dd className="text-slate-100">{v.body}</dd>
+              <dd className="text-slate-100">{term(v.body)}</dd>
             </div>
           );
         })}

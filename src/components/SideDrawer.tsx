@@ -16,6 +16,7 @@ import { BoundaryType } from '../types/world';
 import { CURRENT_WARM, KOPPEN_INFO } from '../engine/climate';
 import { SAIL } from '../engine/voyage';
 import { explainCell, type Effect } from '../engine/explain';
+import { term } from './terms';
 import { fmtElevation, fmtLat, fmtLon, terrainClass } from './format';
 
 const BOUNDARY_LABEL: Record<number, string> = {
@@ -219,7 +220,7 @@ function ClimateSection({ i }: { i: number }) {
       )}
       {!ocean && <Row k="累積流量" v={`${Math.round(h.flux[i]).toLocaleString()} m³/s`} />}
       {!ocean && sysId >= 0 && (
-        <Row k="大河川" v={`水系 #${sysId}（本流 ${h.systems[sysId].length} セル）`} />
+        <Row k="大河川" v={`水系 #${sysId}（本流 ${h.systems[sysId].length} マス）`} />
       )}
       {!ocean && <RiverNavRows i={i} />}
     </div>
@@ -245,9 +246,9 @@ function RiverNavRows({ i }: { i: number }) {
           <div key={r.segment} className="border-b border-slate-800/70 py-1 text-[11px] leading-snug text-slate-200" data-testid="river-nav">
             <span className="text-slate-400">可航（推定）: </span>
             {here ? 'この地点は可航限界より下流 ・ ' : 'この地点は可航限界より上流 ・ '}
-            <InfoTip label={t.body}>
+            <InfoTip label={term(t.body)}>
               <ul className="space-y-0.5 text-slate-300">
-                {t.meta.map((m, k) => <li key={k}>{m}</li>)}
+                {t.meta.map((m, k) => <li key={k}>{term(m)}</li>)}
               </ul>
             </InfoTip>
           </div>
@@ -269,19 +270,19 @@ function ProvinceWaterSection({ i }: { i: number }) {
   const arid = aridWaterText(aridWater(hist.world, hist.map.provinces[p]));
   return (
     <div>
-      <SectionTitle>州の水源</SectionTitle>
+      <SectionTitle>区画の水源</SectionTitle>
       <p className="text-[11px] leading-snug text-slate-200">
-        <InfoTip label={body}>
+        <InfoTip label={term(body)}>
           <ul className="space-y-0.5 text-slate-300">
-            {meta.map((m, k) => <li key={k}>{m}</li>)}
+            {meta.map((m, k) => <li key={k}>{term(m)}</li>)}
           </ul>
         </InfoTip>
       </p>
       {arid && (
         <p className="mt-1 text-[11px] leading-snug text-slate-200" data-testid="arid-water-limit">
-          <InfoTip label={arid.body}>
+          <InfoTip label={term(arid.body)}>
             <ul className="space-y-0.5 text-slate-300">
-              {arid.meta.map((m, k) => <li key={k}>{m}</li>)}
+              {arid.meta.map((m, k) => <li key={k}>{term(m)}</li>)}
             </ul>
           </InfoTip>
         </p>
@@ -299,11 +300,11 @@ function ProvinceWaterwaySection({ i }: { i: number }) {
   const t = provinceWaterway(hist.world, hist.map.provinces[p], riverNamer(hist));
   return (
     <div>
-      <SectionTitle>州の水辺（港・可航の川、推定）</SectionTitle>
+      <SectionTitle>区画の水辺（港・可航の川、推定）</SectionTitle>
       <p className="text-[11px] leading-snug text-slate-200" data-testid="province-waterway">
-        <InfoTip label={t.body}>
+        <InfoTip label={term(t.body)}>
           <ul className="space-y-0.5 text-slate-300">
-            {t.meta.map((m, k) => <li key={k}>{m}</li>)}
+            {t.meta.map((m, k) => <li key={k}>{term(m)}</li>)}
           </ul>
         </InfoTip>
       </p>
@@ -321,11 +322,11 @@ function ProvinceLandformSection({ i }: { i: number }) {
   if (!t) return null;
   return (
     <div>
-      <SectionTitle>州の地形の成因</SectionTitle>
+      <SectionTitle>区画の地形の成因</SectionTitle>
       <p className="text-[11px] leading-snug text-slate-200">
-        <InfoTip label={t.body}>
+        <InfoTip label={term(t.body)}>
           <ul className="space-y-0.5 text-slate-300">
-            {t.meta.map((m, k) => <li key={k}>{m}</li>)}
+            {t.meta.map((m, k) => <li key={k}>{term(m)}</li>)}
           </ul>
         </InfoTip>
       </p>

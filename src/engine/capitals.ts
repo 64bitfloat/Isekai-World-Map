@@ -326,7 +326,7 @@ export function ruinsAt(h: History, year: number): Ruin[] {
       ...reused.flatMap((r) => reuseClaims(h, p.id, p.fell!, cap, r)),
       ...(reused.length ? [
         claim('model', 'earth', '州の一致は、同じ地点に都を建てた・遺跡の建物を再利用したことを意味しない（都の地点・建物の残存は計算していない）'),
-        ...(reused.some((r) => r.after) ? [claim('inference', 'earth', '前の都の城壁・道・人の集まりを引き継げる州なので再び都になったと考えることもできる（再利用は計算していない: 解釈）')] : []),
+        ...(reused.some((r) => r.after) ? [claim('inference', 'earth', '同じ州が別の国の首都の州になったのは、水・交易・守りなど州の立地が続けて有利だったためと考えることもできる（同じ都市が続いたか、道や建物を引き継いだかは計算していない: 解釈）')] : []),
       ] : []),
     ];
     out.push({ province: cap, name: nm.name, lastSeen: seen, polity: p.id, fell: p.fell, reused, reasons });
@@ -482,7 +482,7 @@ export function capitalInfo(h: History, polity: number, year: number): CapitalIn
       if (aw.limited) {
         const man = (v: number) => `${(v / 1e4).toFixed(1)} 万人`;
         const kinds = [aw.cells.wadi ? `ワジ・小河川 ${aw.cells.wadi}` : '', aw.cells.oasis ? `地下水のオアシス ${aw.cells.oasis}` : '', aw.cells.dry ? `水源なし ${aw.cells.dry}` : ''].filter(Boolean).join('・');
-        facts.push(claim('computed', 'earth', `水の制約: この州の人口収容力は ${man(aw.capacity)}（乾燥地の水の上限がなければ ${man(aw.uncapped)}）。常時の水源のない乾燥気候の区画（${kinds}）は、水源なしの上限・ワジ・河道から浸み込む地下水（涵養 ${aw.recharge.toFixed(1)} m³/s）の分しか人を養えない（係数は仮置き）。人口は収容力 × 農法の水準に向かうので、首都の人口も水で抑えられる`, ref('waterLimit')));
+        facts.push(claim('computed', 'earth', `水の制約: この州の人口収容力は ${man(aw.capacity)}（乾燥地の水の上限がなければ ${man(aw.uncapped)}）。常時の水源のない乾燥気候のマス（${kinds}）は、水源なしの上限・ワジ・河道から浸み込む地下水（涵養 ${aw.recharge.toFixed(1)} m³/s）の分しか人を養えない（係数は仮置き）。人口は収容力 × 農法の水準に向かうので、首都の人口も水で抑えられる`, ref('waterLimit')));
       }
       facts.push(claim('computed', 'earth', ok.length === 0
         ? `領内 ${n} 州のすべてが乾燥気候で水源の根拠がない州なので、領内のどこに首都を置いても水源の根拠はない（この年の記録の領土）`

@@ -280,7 +280,7 @@ describe('16 周目: 凡例の文言', () => {
     expect(texts).not.toMatch(/移住した|人々が移|民族移動|大移動|難民/);
     // 計算していないことは「計算していない」と書く
     expect(legend).toMatch(/移った人数は計算していない/);
-    expect(legend).toMatch(/州の間で人口を動かす計算はない/);
+    expect(legend).toMatch(/区画の間で人口を動かす計算はない/);
     expect(legend).toMatch(/由来を記録で辿れない変化/);
   });
 });

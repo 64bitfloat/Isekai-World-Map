@@ -11,7 +11,7 @@ import { generateWorld } from '../world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, simulateHistory, type History } from '../history';
 import { UNMODELED_RECORD_TERMS, verifyEventRecord } from '../claimAudit';
 import { historyDigest } from '../historyDigest';
-import { BOOK_NOTES, BOOK_VARIANTS, TB, THEMES, bookFact, bookTexts, buildTextbook, checkBookText, checkTextbook, pickBoundaries, turnCandidates, type TurnCandidate, type Textbook } from '../textbook';
+import { BOOK_NOTES, BOOK_VARIANTS, TB, THEMES, bookEvidence, bookFact, bookTexts, buildTextbook, checkBookText, checkTextbook, pickBoundaries, turnCandidates, type TurnCandidate, type Textbook } from '../textbook';
 import { escapeHtml, textbookHtml } from '../../renderer/textbookHtml';
 import { TextbookSection } from '../../components/TextbookSection';
 
@@ -74,7 +74,7 @@ describe('書き出し', () => {
     const h = hist('isekai'), b = book('isekai'), html = textbookHtml(h, b, { world: 'isekai' });
     expect(bodyOf(html)).toEqual(bookTexts(b).map((t) => t.text));
     const steps = [...html.matchAll(/<li data-e>(.*?)<\/li>/g)].map((m) => unescape(m[1]));
-    expect(steps).toEqual(b.chapters.flatMap((c) => THEMES.flatMap((t) => c.themes[t])).flatMap((x) => verifyEventRecord(h, x.event).computed.map((s) => s.replace(/^→\s*/, ''))));
+    expect(steps).toEqual(b.chapters.flatMap((c) => THEMES.flatMap((t) => c.themes[t])).flatMap((x) => bookEvidence(h, x.event, verifyEventRecord(h, x.event).computed).map((s) => s.replace(/^→\s*/, ''))));
     // 本文・根拠・目次の外に、国名や出来事の題が出てこない
     const frame = unescape(html.replace(/<style>.*?<\/style>/s, '').replace(/<(\w+) data-[be]>.*?<\/\1>/g, '').replace(/<nav>.*?<\/nav>/s, '').replace(/<title>.*?<\/title>/g, '').replace(/<[^>]+>/g, ' '));
     for (const e of h.events) expect(frame.includes(e.title)).toBe(false);

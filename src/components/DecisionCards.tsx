@@ -8,6 +8,7 @@ import { CAUSE_NAME } from '../engine/factors';
 import { polityNameOf, polityTitleOf } from './names';
 import { Chain, Facts } from './NationTab';
 import { term } from './terms';
+import { decisionFaithText } from '../engine/faithNames';
 import { BTN, BTN_DANGER, BTN_PRIMARY, KeepScroll } from './ui';
 
 const pct = (v: number) => `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`;
@@ -42,6 +43,8 @@ export function DecisionCards() {
     // 答えたら、次の分岐点まで続けて進める
     advance({ untilCard: true });
   };
+  /** 同じ名前の宗教を、カードの計算値（国教の同定）から識別子つきにする */
+  const say = (x: string, facts: typeof d.facts) => decisionFaithText(h, d.year, x, facts);
   const flip = (k: string) => setSel(sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]);
   const head = (
     <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
@@ -90,7 +93,7 @@ export function DecisionCards() {
                 <div key={v.title} className="rounded-xl border border-slate-700/70 bg-slate-950/70 p-2">
                   <div className="mb-0.5 text-xs font-semibold text-sky-200">{term(v.title)}</div>
                   <div className="text-[10px] text-slate-500">思惑（計算値を言葉にした解釈）</div>
-                  <Chain chain={v.chain} />
+                  <Chain chain={v.chain.map((x) => say(x, v.facts))} />
                   <details className="mt-1">
                     <summary className="cursor-pointer text-[10px] text-sky-300">計算値</summary>
                     <Facts facts={v.facts} />
@@ -136,7 +139,7 @@ export function DecisionCards() {
                 <summary className="cursor-pointer text-[10px] text-sky-300">発生条件（計算値）と解釈</summary>
                 {o.facts.length > 0 && <Facts facts={o.facts} />}
                 <div className="text-[10px] text-slate-400">解釈</div>
-                <Chain chain={o.chain} />
+                <Chain chain={o.chain.map((x) => say(x, o.facts))} />
               </details>
             </div>
           );

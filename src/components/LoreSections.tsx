@@ -17,6 +17,8 @@ import { Chain, ClaimLegend, ClaimLine, RecordStatusLine, fmtPop } from './Natio
 import { personRecordStatus } from '../engine/literacy';
 import { InfoTip, SectionTitle, splitMeta } from './ui';
 import { cityNameOf } from './names';
+import { faithLabel } from '../engine/faithNames';
+import { POP_SCOPE, POP_SCOPE_NOTE, term } from './terms';
 
 const ROW = 'flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left text-xs transition-colors hover:bg-slate-800';
 
@@ -43,7 +45,7 @@ export function CapitalSection({ h, polity, year, onRename }: { h: History; poli
             <p className="text-slate-300">{name !== info.name ? `元の名前: ${info.name}。` : ''}語源: {info.etymology}</p>
             <p className={`mt-1 text-[10px] ${info.verdict === 'meets' ? 'text-emerald-300' : info.verdict === 'fails' ? 'text-amber-300' : 'text-slate-400'}`}>
               モデル上の評価（独自の基準・妥当性の検証ではない）:{' '}
-              {info.verdict === 'trivial' ? '3 州以下の国なので評価しない（人口の順位だけで必ず満たすため）' : info.verdict === 'meets' ? `基準を満たす（${info.criterion.met.join('・')}）` : '基準をどれも満たさない（解釈を参照）'}
+              {info.verdict === 'trivial' ? '3 区画以下の国なので評価しない（人口の順位だけで必ず満たすため）' : info.verdict === 'meets' ? `基準を満たす（${info.criterion.met.join('・')}）` : '基準をどれも満たさない（解釈を参照）'}
             </p>
             <p className="text-[10px] text-slate-500">
               {info.criterion.rule}
@@ -96,7 +98,7 @@ export function RenamedCitiesSection({ h, polity, year }: { h: History; polity: 
   if (!list.length) return null;
   return (
     <div data-testid="renamed-cities">
-      <SectionTitle info={<p className="text-slate-300">別の言葉の国に移った時点の州の人口が小さく、その国の下で大きく育った町は、支配者の言葉で付け直す（境目は計算値と並べて示す）。移った時点で既に大きかった町は名前を引き継ぐ。</p>}>
+      <SectionTitle info={<p className="text-slate-300">別の言葉の国に移った時点の区画の人口が小さく、その国の下で大きく育った町は、支配者の言葉で付け直す（境目は計算値と並べて示す）。移った時点で既に大きかった町は名前を引き継ぐ。</p>}>
         付け直した都市 {list.length}
       </SectionTitle>
       <ul className="space-y-0.5">
@@ -123,14 +125,17 @@ export function RuinSection({ h, polity, year }: { h: History; polity: number; y
   return (
     <details className="rounded-lg bg-slate-950/60 px-2 py-1">
       <summary className="cursor-pointer text-[11px] text-sky-300">
-        遺跡{' '}
+        旧首都の区画{' '}
         <InfoTip label={name}>
           <p className="text-slate-300">
-            {ruin.fell} 年に滅んだ国の、滅亡前に最後に記録された首都{ruin.lastSeen !== null ? `・${ruin.lastSeen} 年の記録` : ''}{ruin.reused.some((u) => u.after) ? `・滅亡の後に同じ州が ${ruin.reused.filter((u) => u.after).length} 国の首都になった` : ''}{ruin.reused.some((u) => !u.after) ? `・同じ州を首都とした記録 ${ruin.reused.filter((u) => !u.after).length} 国（時期は未確定）` : ''}
+            {ruin.fell} 年に滅んだ国の首都が、滅亡前に最後に記録された区画{ruin.lastSeen !== null ? `（${ruin.lastSeen} 年の記録）` : ''}{ruin.reused.some((u) => u.after) ? `。滅亡の後、同じ区画に ${ruin.reused.filter((u) => u.after).length} 国の首都が置かれた` : ''}{ruin.reused.some((u) => !u.after) ? `。同じ区画を首都とした記録がほかに ${ruin.reused.filter((u) => !u.after).length} 国ある（時期は未確定）` : ''}
+          </p>
+          <p className="mt-0.5 text-slate-400">
+            区画の単位の記録で、同じ都市が続いたか、建物や城壁が残ったかは計算していない。
           </p>
           <div className="mt-1 space-y-0.5">{ruin.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} meta />)}</div>
         </InfoTip>
-        （{ruin.fell} 年に滅んだ都）
+        （{ruin.fell} 年に滅んだ国の首都の記録。都市や建物が残ったかは不明）
       </summary>
       <div className="mt-1 space-y-0.5">{ruin.reasons.map((c, k) => <ClaimLine key={k} claims={[c]} />)}</div>
     </details>
@@ -205,9 +210,9 @@ export function LanguageTab() {
         を選ぶと、その下に詳細が開き、地図に話されている区画が灯ります。
       </p>
       <p className="text-[10px] text-slate-500">
-        右の数は
+        右の数は、人間と魔族を合わせた
         <InfoTip label="話者（概算）">
-          <p>{SPEAKERS_NOTE}</p>
+          <p>{term(SPEAKERS_NOTE)}</p>
         </InfoTip>
         。
       </p>
@@ -256,9 +261,9 @@ function LanguageDetailView({ h, culture, year }: { h: History; culture: number;
       {d.row && (
         <p className="text-slate-400">
           <InfoTip label="話者">
-            <p>概算。{year} 年。{SPEAKERS_NOTE}</p>
+            <p>概算。{year} 年。{term(SPEAKERS_NOTE)}</p>
           </InfoTip>{' '}
-          {fmtPop(d.row.speakers)}{d.row.demonSpeakers >= 1 ? `（うち魔族 ${fmtPop(d.row.demonSpeakers)}）` : ''}・{d.row.provinces} 区画・地図に灯った所
+          {fmtPop(d.row.speakers)}（{POP_SCOPE.human} {fmtPop(d.row.speakers - d.row.demonSpeakers)}・{POP_SCOPE.demon} {fmtPop(d.row.demonSpeakers)}）・{d.row.provinces} 区画・地図に灯った所
         </p>
       )}
       <p className="text-slate-400">
@@ -292,9 +297,9 @@ function DemonLanguageList({ h, year }: { h: History; year: number }) {
       {list.length === 0 && <p className="mt-1 text-slate-500">人と言葉を交わす魔族の住む土地がありません。</p>}
       {list.length > 0 && (
         <p className="mt-1 text-[10px] text-slate-500">
-          選ぶと地図に話される区画が灯ります。右の数は
+          選ぶと地図に話される区画が灯ります。右の数は、魔族だけの
           <InfoTip label="話者（概算）">
-            <p>{year} 年の、話される区画の魔族のうちその種族の数。{DEMON_POP_NOTE}</p>
+            <p>{year} 年の、話される区画の魔族のうちその種族の数。{term(DEMON_POP_NOTE)}</p>
           </InfoTip>
           。
         </p>
@@ -333,9 +338,10 @@ export function ReligionTab() {
     <div className="space-y-3">
       <p className="text-[11px] text-slate-400">{year} 年の宗教 {rows.length}（祖霊・精霊信仰の土地を除く）。選ぶと、その下に詳細が開き、地図に信仰されている区画が灯ります。</p>
       <p className="text-[10px] text-slate-500">
-        右の数は
+        右の数は、人間だけの
         <InfoTip label="信者（概算）">
-          <p>{BELIEVERS_NOTE}</p>
+          <p>{term(BELIEVERS_NOTE)}</p>
+          <p className="mt-0.5 text-slate-400">{POP_SCOPE_NOTE}</p>
         </InfoTip>
         。
       </p>
@@ -344,7 +350,7 @@ export function ReligionTab() {
           <div key={r.religion}>
             <button type="button" aria-expanded={sel === r.religion} onClick={(e) => toggle(r.religion, e.currentTarget)} className={`${ROW} ${sel === r.religion ? 'bg-amber-900/70' : ''}`}>
               <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: `rgb(${history.religions[r.religion].color.join(',')})` }} />
-              <span className="truncate text-slate-100">{r.name}</span>
+              <span className="min-w-0 text-slate-100">{r.label}</span>
               <span className="ml-auto shrink-0 font-mono text-[10px] text-slate-500">{fmtPop(r.believers)}</span>
             </button>
             {sel === r.religion && <ReligionDetailView h={history} religion={r.religion} year={year} />}
@@ -361,16 +367,16 @@ function ReligionDetailView({ h, religion, year }: { h: History; religion: numbe
   const prophet = personsOf(h).find((p) => p.religion === religion);
   return (
     <section className="mb-1 ml-3 mt-0.5 space-y-1 rounded-lg border-l-2 border-amber-600/60 bg-slate-950/60 p-2 text-[11px]">
-      <h3 className="text-sm font-bold text-slate-100">{h.religions[religion].name}</h3>
+      <h3 className="text-sm font-bold text-slate-100">{faithLabel(h, religion, year)}</h3>
       <p className="text-slate-400">
         {h.religions[religion].founded} 年成立
         {d.row ? (
           <>
             {' ・ '}
             <InfoTip label="信者">
-              <p>概算。{BELIEVERS_NOTE}</p>
+              <p>概算。{term(BELIEVERS_NOTE)}</p>
             </InfoTip>{' '}
-            {fmtPop(d.row.believers)}・{d.row.provinces} 区画・地図に灯った所
+            {fmtPop(d.row.believers)}（{POP_SCOPE.human}だけ）・{d.row.provinces} 区画・地図に灯った所
           </>
         ) : (
           ' ・ この年に代表の宗教とする区画はない'

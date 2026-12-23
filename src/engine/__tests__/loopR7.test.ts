@@ -498,7 +498,7 @@ describe('R7 P2-7 表示: 観測年と記録年・国教の代理・言語系譜
   it('国教の代理の説明は title 属性ではなく本文に出す。観測年と記録年が違う計算値は表の本文に両方の年を出す', () => {
     const src = read('NationTab.tsx');
     expect(STATE_RELIGION_NOTE).toMatch(/制度として定めた国教.*計算していない/);
-    expect(src).toContain('{STATE_RELIGION_NOTE}');
+    expect(src).toContain('{term(STATE_RELIGION_NOTE)}'); // 41 周目: 画面の語（区画）に揃えて出す
     expect(src).not.toMatch(/title="首都の州の代表の宗教/);
     expect(src).toMatch(/>観測 \{f\.year\}年・記録 \{f\.recordedYear\}年/);
   });

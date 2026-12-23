@@ -19,6 +19,7 @@ import {
   type FaithOriginKind, type FaithOriginRecord, type FarmingOriginKind, type FarmingOriginRecord, type History,
 } from './history';
 import type { ClaimNature } from './claims';
+import { faithLabel } from './faithNames';
 import { CAPITAL_CONVERTS_LEGACY_GUESS } from './capitalConvertChain';
 
 export type OriginTopic = 'faith' | 'farming';
@@ -69,7 +70,7 @@ export interface OriginClaim {
 /** 州の呼び名（主張の文で共通。生成と検査で同じ） */
 export const provinceText = (h: Pick<History, 'world' | 'map'>, p: number): string =>
   p >= 0 && p < h.map.provinces.length ? `州 #${p}（${regionLabelOf(h, p)}）` : `州 #${p}`;
-const religionText = (h: History, r: number | undefined) => (r === undefined ? '?' : r >= 0 ? h.religions[r]?.name ?? `宗教 #${r}` : NO_RELIGION_NAMES[0]);
+const religionText = (h: History, r: number | undefined, year: number) => (r === undefined ? '?' : faithLabel(h, r, year));
 const polityText = (h: History, id: number | undefined) => (id === undefined || id < 0 ? '?' : h.polities[id]?.name ?? `国 #${id}`);
 const cultureText = (h: History, c: number | undefined) => (c === undefined || c < 0 ? '民族の記録なし' : h.cultures[c]?.name ?? `民族 #${c}`);
 const asOfOf = (year: number) => Math.floor(year / HISTORY_STEP) * HISTORY_STEP;
@@ -207,7 +208,7 @@ export function originText(h: History, c: Omit<OriginClaim, 'text' | 'nature' | 
   const F = provinceText(h, c.from);
   const tail = traceText(h, c);
   if (c.topic === 'faith') {
-    const rel = religionText(h, c.religion), before = religionText(h, c.fromReligion);
+    const at = c.year ?? c.asOf, rel = religionText(h, c.religion, at), before = religionText(h, c.fromReligion, at);
     const recs = h.faithOrigins ?? [];
     const st = c.record >= 0 ? faithSameTurn(recs, c.record) : {};
     switch (c.via) {
@@ -215,7 +216,7 @@ export function originText(h: History, c: Omit<OriginClaim, 'text' | 'nature' | 
       case 'state': {
         // 次の作業 23 周目: 首都の宗教が同じターンの後の書き換えで変わった場合は、広めたのがその時点の首都の宗教だったことを書く
         const later = st.capitalLater !== undefined ? recs[st.capitalLater] : null;
-        const note = later ? `。首都の${F}の宗教はこの後、同じ ${c.year} 年のターンの${VIA_NAME[later.kind]}で${religionText(h, later.religion)}に変わった（${rel}は書き換えの時点の首都の宗教）` : '';
+        const note = later ? `。首都の${F}の宗教はこの後、同じ ${c.year} 年のターンの${VIA_NAME[later.kind]}で${religionText(h, later.religion, at)}に変わった（${rel}は書き換えの時点の首都の宗教）` : '';
         return `${P}の宗教は${c.year}年に${polityText(h, c.polity)}の国教の影響で${rel}に変わった（起点は首都の${F}。直前は${before}${note}）${tail}`;
       }
       case 'founded': return `${P}で${c.year}年に${rel}が成立した（起点なし: ほかの州からの伝播ではない。直前は${before}）`;

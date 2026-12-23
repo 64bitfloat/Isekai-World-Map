@@ -6,10 +6,12 @@ import { DEMON_POP_NOTE, nationPopulation } from '../engine/demonPopulation';
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { GripHorizontal, Pencil, X } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
-import { BASIS_LABEL, politiesAt, snapshotAt, type History } from '../engine/history';
+import { BASIS_LABEL, KIND_NAME, politiesAt, snapshotAt, type History } from '../engine/history';
 import { merchantFoundingNote, nationTraits, TONE_NAME } from '../engine/nationTraits';
-import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TiesLine, TraitsSection, WealthSection, industryText, traitLabelText, areaOf, fmtPop, landPct } from './NationTab';
-import { fmtArea } from './terms';
+import { Chain, ClaimLine, Composition, FaithNoteLines, LanguageDetails, EventItem, Facts, TiesLine, TraitsSection, WealthSection, industryText, traitLabelText, regimeText, AxesNote, areaOf, fmtPop, landPct } from './NationTab';
+import { POP_SCOPE, POP_SCOPE_NOTE, fmtArea, term } from './terms';
+import { originFaithText } from '../engine/faithNames';
+import { PHASE_NAME, phaseEmpty, phaseText, polityPhase } from '../engine/polityPhase';
 import { SpecialtiesSection } from './SpecialtiesSection';
 import { familyName, languageName, lineageOf } from '../engine/language';
 import { InfoTip, KeepScroll, SectionTitle, TabBar } from './ui';
@@ -37,6 +39,16 @@ export function clampPopupPos(left: number, top: number, pw: number, ph: number,
     left: Math.round(Math.max(minLeft, Math.min(maxLeft, left))),
     top: Math.round(Math.max(0, Math.min(ph - GRAB_KEEP_Y, top))),
   };
+}
+
+/**
+ * 小窓に隠れない範囲（左右の広い側）の中央の x。w = 地図の見えている幅、pop = 小窓の左右の位置（なければ null）。
+ * どちらの側も 80 px に足りなければ（幅の狭い画面）、避けずに全体の中央
+ */
+export function freeCenterX(w: number, pop: { left: number; right: number } | null): number {
+  if (!pop) return w / 2;
+  const L = Math.min(w, Math.max(0, pop.left)), R = Math.min(w, Math.max(0, pop.right));
+  return Math.max(L, w - R) < 80 ? w / 2 : L >= w - R ? L / 2 : (R + w) / 2;
 }
 
 type PopTab = 'overview' | 'traits' | 'specialties' | 'history' | 'diplomacy';
@@ -138,6 +150,9 @@ export function NationPopup() {
   const p = history.polities[polity];
   const snap = snapshotAt(history, year);
   const cur = politiesAt(history, year).find((x) => x.id === polity);
+  // 成立前・存続中・滅亡後（次の作業 41 周目）: 国のない年は称号を付けず（称号はその年の区画の数で決まる）、状態を全部のタブの上に出す
+  const phase = polityPhase(history, polity, year);
+  const origin = originFaithText(history, polity);
   const events = history.events.filter((e) => e.year <= year && e.polities.includes(polity));
   const wars = events.filter((e) => e.kind === 'war');
   const parent = p.parent >= 0 ? p.parent : null;
@@ -153,6 +168,7 @@ export function NationPopup() {
       className={`paper sheet absolute z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${pos ? '' : 'left-3 top-3'} ${(popupAt || popupPos) && !pos ? 'invisible' : ''}`}
       style={{ height: POPUP_H, ...(pos ? { left: pos.left, top: pos.top } : {}) }}
       role="dialog"
+      data-nation-popup=""
       aria-label={`${polityNameOf(history, polity)}の詳細`}
     >
       <div
@@ -170,7 +186,8 @@ export function NationPopup() {
         <span className="mt-1 inline-block h-4 w-4 shrink-0 rounded-full border border-slate-600" style={{ background: `rgb(${p.color.join(',')})` }} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-1">
-            <h2 className="truncate text-base font-bold text-slate-100">{polityTitleOf(history, polity, year)}</h2>
+            <h2 className="truncate text-base font-bold text-slate-100">{cur ? polityTitleOf(history, polity, year) : polityNameOf(history, polity)}</h2>
+            <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${phase === 'alive' ? 'bg-emerald-900 text-emerald-200' : 'bg-amber-900 text-amber-200'}`} data-testid="polity-phase" data-phase={phase}>{PHASE_NAME[phase]}</span>
             {session && (
               <button type="button" onClick={() => setRename({ kind: 'polity', polity })} className="shrink-0 rounded-full p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200" aria-label="国名を変える" title="国名を変える（命名規則の候補・自由入力）">
                 <Pencil className="h-3 w-3" />
@@ -180,7 +197,6 @@ export function NationPopup() {
           <div className="text-[11px] text-slate-400">
             建国 {p.founded} 年{p.fell !== null && p.fell <= year ? ` ・ 滅亡 ${p.fell} 年` : ''}
             {parent !== null && ` ・ ${polityNameOf(history, parent)}から独立`}
-            {!cur && (year < p.founded ? '（まだ存在しない）' : '（この年には存在しない）')}
           </div>
         </div>
         <GripHorizontal className="mt-1.5 h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden />
@@ -195,25 +211,32 @@ export function NationPopup() {
         </button>
       </div>
       <TabBar tabs={TABS} value={tab} onChange={setTab} />
+      {phase !== 'alive' && (
+        <p className="shrink-0 border-b border-slate-700/70 bg-amber-950/60 px-3 py-1 text-[11px] leading-relaxed text-amber-100" data-testid="polity-phase-note">{phaseText(history, polity, year)}</p>
+      )}
       {rename && <RenamePanel target={rename} onClose={() => setRename(null)} />}
 
       <KeepScroll show={tab === 'overview'} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
         {cur && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px]">
+            <dt className="text-slate-400"><InfoTip label="国号"><AxesNote /></InfoTip></dt>
+            <dd className="text-slate-100">{polityTitleOf(history, polity, year)}</dd>
+            <dt className="text-slate-400">政体</dt>
+            <dd className="text-slate-100">{KIND_NAME[p.kind]}<span className="text-slate-400">（成立の時から）</span></dd>
             <dt className="text-slate-400">面積</dt>
             <dd className="font-mono text-slate-100">{fmtArea(areaOf(history, snap.owner, polity))}（陸の {landPct(history, snap.owner, polity)}・{cur.provinces} 区画）</dd>
-            <dt className="text-slate-400">人口</dt>
+            <dt className="text-slate-400"><InfoTip label={POP_SCOPE.all}><p>{POP_SCOPE_NOTE}</p></InfoTip></dt>
             <dd className="font-mono text-slate-100">
               {(() => {
                 const np = nationPopulation(history, polity, year);
-                if (np.demon < 1) return fmtPop(cur.population);
+                if (np.demon < 1) return <>{fmtPop(cur.population)}<span className="font-sans text-slate-400">（{POP_SCOPE.human}だけ。{POP_SCOPE.demon} 0）</span></>;
                 return (
                   <>
                     {fmtPop(np.total)}
                     <span className="font-sans text-slate-400">
-                      （人間 {fmtPop(np.human)}・
-                      <InfoTip label="魔族">
-                        <p>{DEMON_POP_NOTE}</p>
+                      （{POP_SCOPE.human} {fmtPop(np.human)}・
+                      <InfoTip label={POP_SCOPE.demon}>
+                        <p>{term(DEMON_POP_NOTE)}</p>
                         <p className="mt-0.5 text-slate-400">魔族のうち 魔物の知性化 {fmtPop(np.uplift)}・人間型変異 {fmtPop(np.mutate)}</p>
                       </InfoTip>{' '}
                       {fmtPop(np.demon)}）
@@ -244,7 +267,7 @@ export function NationPopup() {
                   </>
                 )}
                 <dt className="text-slate-400">統治の形</dt>
-                <dd className="text-slate-100">{traitLabelText(traits.regime.label).body}</dd>
+                <dd className="text-slate-100">{term(regimeText(traits.regime).body)}</dd>
                 <dt className="text-slate-400">
                   <InfoTip label="特化部門">
                     <p>世界平均と比べて最も偏った部門（特化係数 ≥ 1.5）。国内で最大の部門ではない</p>
@@ -263,7 +286,7 @@ export function NationPopup() {
             info={
               <>
                 <p className="text-slate-400">経緯の原文（計算・解釈の注記つき）:</p>
-                <Chain chain={p.origin} raw />
+                <Chain chain={origin} raw />
                 {p.basis && p.basis.length > 0 && (
                   <p className="mt-1 text-[10px] text-slate-400">成立理由（政体の制度の効果と説明に使う）: {p.basis.map((b) => BASIS_LABEL[b]).join('・')}</p>
                 )}
@@ -276,13 +299,13 @@ export function NationPopup() {
               </>
             }
           >
-            建国の経緯
+            建国の経緯{phase === 'before' ? `（後世の情報: ${p.founded} 年の記録）` : ''}
           </SectionTitle>
-          <Chain chain={p.origin} />
+          <Chain chain={origin} />
           <FaithNoteLines notes={notes} kinds={['theocracyOrigin', 'theocracyFaith', 'theocracyMana']} />
           {merchantNote && (
             <div className="mt-1 rounded bg-slate-950/50 px-2 py-1" data-testid="merchant-founding-note">
-              <div className="text-[10px] text-sky-300">商業共和国の成立時の根拠と今の領土（水辺・灌漑の州がない）</div>
+              <div className="text-[10px] text-sky-300">商業共和国の成立時の根拠と今の領土（水辺・灌漑の区画がない）</div>
               <ClaimLine claims={merchantNote} />
             </div>
           )}
@@ -305,19 +328,19 @@ export function NationPopup() {
             <WealthSection h={history} id={polity} year={year} />
           </>
         ) : (
-          <p className="text-[11px] text-slate-500">この年には国がないので、特色は計算できません。</p>
+          <p className="text-[11px] text-slate-500">{phaseEmpty(history, polity, year, '特色')}</p>
         )}
       </KeepScroll>
 
       <KeepScroll show={tab === 'specialties'} className="min-h-0 flex-1 overflow-y-auto bg-slate-900 p-3">
-        {cur ? <SpecialtiesSection h={history} id={polity} year={year} /> : <p className="text-[11px] text-slate-500">この年には国がないので、特産は計算できません。</p>}
+        {cur ? <SpecialtiesSection h={history} id={polity} year={year} /> : <p className="text-[11px] text-slate-500">{phaseEmpty(history, polity, year, '特産')}</p>}
       </KeepScroll>
 
       <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">
         <PersonsSection h={history} polity={polity} year={year} />
         <RuinSection h={history} polity={polity} year={year} />
-        <SectionTitle>年代記（{year} 年まで・戦争 {wars.length} 回）</SectionTitle>
-        {events.length === 0 && <p className="text-[11px] text-slate-500">記録なし</p>}
+        <SectionTitle>{phase === 'before' ? '年代記' : `年代記（${phase === 'after' && p.fell !== null ? `滅亡した ${p.fell}` : year} 年まで・戦争 ${wars.length} 回）`}</SectionTitle>
+        {events.length === 0 && <p className="text-[11px] text-slate-500" data-testid="no-events">{phaseEmpty(history, polity, year, '年代記') ?? `存続中の国だが、${year} 年までにこの国がかかわる出来事の記録はない`}</p>}
         {events.slice().reverse().map((e, k) => (
           <EventItem key={k} e={e} h={history} />
         ))}
@@ -339,7 +362,7 @@ export function NationPopup() {
                 隣国との関係
               </SectionTitle>
               {/* 隣り合う国がないときは、交易網で届く国の数を並べた文だけを出す（次の作業 40 周目） */}
-              <p className="mb-1.5 text-[11px] text-slate-300">{traits.neighbors.list.length > 0 ? traitLabelText(traits.neighbors.label).body : noNeighborText(history, polity, year)}</p>
+              <p className="mb-1.5 text-[11px] text-slate-300">{term(traits.neighbors.list.length > 0 ? traitLabelText(traits.neighbors.label).body : noNeighborText(history, polity, year) ?? '')}</p>
               <TiesLine h={history} id={polity} year={year} testId="popup-ties" />
               <ul className="space-y-1">
                 {traits.neighbors.list
@@ -367,7 +390,7 @@ export function NationPopup() {
             </div>
           </>
         ) : (
-          <p className="text-[11px] text-slate-500">この年には国がないので、隣国はありません。</p>
+          <p className="text-[11px] text-slate-500">{phaseEmpty(history, polity, year, '隣国')}</p>
         )}
       </KeepScroll>
     </div>

@@ -204,18 +204,18 @@ export function politicalCanvas(h: History, year: number, mode: OverlayMode = 'n
 }
 
 /**
- * 言語（民族）・宗教の分布のハイライト: その年のスナップショットで、州の代表の民族／宗教が id の州を淡く灯す。
+ * 言語（民族）・宗教の分布のハイライト: その年のスナップショットで、州の代表の民族／宗教が id の州を淡く灯す（province は id の州 1 つ）。
  * 古地図に合わせて、朱の淡い滲みと細い輪郭（透明背景の 2048×1024）
  */
 const distCache = new WeakMap<History, Map<string, HTMLCanvasElement>>();
-export function distributionCanvas(h: History, year: number, kind: 'culture' | 'religion' | 'demonLanguage', id: number): HTMLCanvasElement {
+export function distributionCanvas(h: History, year: number, kind: 'culture' | 'religion' | 'demonLanguage' | 'province', id: number): HTMLCanvasElement {
   const snap = snapshotAt(h, year);
   let m = distCache.get(h);
   if (!m) {
     m = new Map();
     distCache.set(h, m);
   }
-  const ck = `${kind}:${id}:${snap.year}:${kind === 'demonLanguage' ? demonSettingsVersion : 0}`;
+  const ck = `${kind}:${id}:${kind === 'province' ? 0 : snap.year}:${kind === 'demonLanguage' ? demonSettingsVersion : 0}`;
   const hit = m.get(ck);
   if (hit) return hit;
   const W = RENDER_W, H = RENDER_H;
@@ -223,7 +223,7 @@ export function distributionCanvas(h: History, year: number, kind: 'culture' | '
   // 魔族語は話される州（生息地のまとまり。年に依らない）を灯す
   const dl = kind === 'demonLanguage' ? new Set(demonLanguages(h)[id]?.provinces ?? []) : null;
   const arr = kind === 'culture' ? snap.culture : snap.religion;
-  const on = dl ? (p: number) => pp[p] >= 0 && dl.has(pp[p]) : (p: number) => pp[p] >= 0 && arr[pp[p]] === id;
+  const on = kind === 'province' ? (p: number) => pp[p] === id : dl ? (p: number) => pp[p] >= 0 && dl.has(pp[p]) : (p: number) => pp[p] >= 0 && arr[pp[p]] === id;
   const img = new ImageData(W, H);
   const d = img.data;
   for (let y = 0; y < H; y++) {

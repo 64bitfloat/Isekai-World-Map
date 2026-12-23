@@ -126,8 +126,8 @@ interface WorldState {
   setBarCollapsed: (v: boolean) => void;
   /** 言語（民族）・宗教の一覧で開いている項目。地図でその分布の州を淡く灯す（閉じたら消える） */
   /** 言語・宗教の一覧で開いた項目（demonLanguage の id は demonLanguages(h) の並びの番号） */
-  highlight: { kind: 'culture' | 'religion' | 'demonLanguage'; id: number } | null;
-  setHighlight: (h: { kind: 'culture' | 'religion' | 'demonLanguage'; id: number } | null) => void;
+  highlight: { kind: 'culture' | 'religion' | 'demonLanguage' | 'province'; id: number } | null;
+  setHighlight: (h: { kind: 'culture' | 'religion' | 'demonLanguage' | 'province'; id: number } | null) => void;
   /** 国のポップアップをドラッグで動かした位置（地図の中の左上の座標）。null なら押した点の近くに自動で置く。再読み込みまで保つ */
   popupPos: { left: number; top: number } | null;
   setPopupPos: (p: { left: number; top: number } | null) => void;
@@ -500,7 +500,8 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
 
   setYear: (year) => set({ year }),
-  selectPolity: (polity, at = null) => set({ polity, popupAt: polity === null ? null : at }),
+  // 特産の産地の強調は、選んだ国の詳細から出すものなので、国を替えたら消す
+  selectPolity: (polity, at = null) => set({ polity, popupAt: polity === null ? null : at, ...(get().highlight?.kind === 'province' && polity !== get().polity ? { highlight: null } : {}) }),
 
   setParams: (p) => set({ params: { ...get().params, ...p } }),
 

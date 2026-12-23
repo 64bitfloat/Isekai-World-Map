@@ -69,18 +69,18 @@ export function textbookHtml(h: History, b: Textbook, opt: BookHtmlOptions): str
   const series = (key: string) => years.map((y) => ({ year: y, v: bookFact(h, `${key}@${y}`).value }));
   const title = `世界史 — ${opt.world} の世界、0年から${b.until}年まで`;
   const chapter = (c: BookChapter) => {
-    const edge = c.boundary ? `<p class="n">章の始まりの決め方: ${c.boundary.basis === 'first' ? '種類の最初の記録' : `国が変わった土地の人口が世界の${(c.boundary.share * 100).toFixed(1)}%の出来事`}。係数を振った${BOOK_VARIANTS.length}通りのうち${c.boundary.kept}通りで、同じ境目が残る。</p>` : '';
+    const edge = c.boundary ? `<p class="n">章の始まりの決め方: ${c.boundary.basis === 'first' ? '種類の最初の記録' : `国が変わった土地の人間の人口が世界の${(c.boundary.share * 100).toFixed(1)}%の出来事`}。係数を振った${BOOK_VARIANTS.length}通りのうち${c.boundary.kept}通りで、同じ境目が残る。</p>` : '';
     const themes = THEMES.map((k) => {
       const xs = c.themes[k];
       return `<h3>${THEME_NAME[k]}</h3>${xs.length ? `<ul>${xs.map((x) => `<li>${body('span', x.text)}${x.evidence.length ? `<details><summary>年代記の記録（検査を通った計算値）</summary><ul class="e">${x.evidence.map((e) => `<li data-e>${t(e.replace(/^→\s*/, ''))}</li>`).join('')}</ul></details>` : ''}</li>`).join('')}</ul>` : '<p class="n">この章に当たる記録はない。</p>'}${c.omitted[k] ? `<p class="n">ほかに${c.omitted[k]}件の記録がある。</p>` : ''}`;
     }).join('');
-    const table = c.states.length ? `<h3>この章の大きな国</h3><p class="n">世界の人口に占める割合。章の間の平均が大きい順。</p><div class="t"><table><thead><tr>${HEAD.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${c.states.map((s, k) => `<tr><td>${k + 1}</td>${body('td', s.name.text)}${s.cells.map((x) => body('td', x.text)).join('')}</tr>`).join('')}</tbody></table></div>` : '';
+    const table = c.states.length ? `<h3>この章の大きな国</h3><p class="n">世界の人間の人口に占める割合。章の間の平均が大きい順。</p><div class="t"><table><thead><tr>${HEAD.map((x) => `<th>${x}</th>`).join('')}</tr></thead><tbody>${c.states.map((s, k) => `<tr><td>${k + 1}</td>${body('td', s.name.text)}${s.cells.map((x) => body('td', x.text)).join('')}</tr>`).join('')}</tbody></table></div>` : '';
     return `<section id="c${c.number}"><h2>第${c.number}章 ${body('span', c.title.text)}</h2><p class="y">${c.from}年〜${c.to}年</p>${edge}<p>${c.overview.map((x) => body('span', x.text)).join('')}</p>${themes}${table}<figure>${bookMapSvg(h, c.to, c.states.map((s) => s.polity), opt.tx)}<figcaption>${c.to}年の国の領域。番号は表の国の首都の位置。灰色は国に属さない土地。</figcaption></figure></section>`;
   };
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${CSS}</style></head><body><main>
-<h1>${escapeHtml(title)}</h1><p class="n">計算した架空の世界の歴史の記録。時代の分け方は推定で、係数は仮置き（境目の間隔${TB.gap}年以上、規模は世界の人口の${TB.share * 100}%以上）。係数を半分から2倍に振ると、章の数は${b.chapterRange[0] === b.chapterRange[1] ? '変わらない' : `${b.chapterRange[0]}〜${b.chapterRange[1]}の間で変わる`}。</p>
+<h1>${escapeHtml(title)}</h1><p class="n">計算した架空の世界の歴史の記録。時代の分け方は推定で、係数は仮置き（境目の間隔${TB.gap}年以上、規模は世界の人間の人口の${TB.share * 100}%以上）。係数を半分から2倍に振ると、章の数は${b.chapterRange[0] === b.chapterRange[1] ? '変わらない' : `${b.chapterRange[0]}〜${b.chapterRange[1]}の間で変わる`}。</p>
 <nav><h3>目次</h3><ol>${b.chapters.map((c) => `<li><a href="#c${c.number}">第${c.number}章 ${t(c.title.text)}</a> <span class="n">${c.from}〜${c.to}年</span></li>`).join('')}</ol></nav>
-<figure>${lineSvg('世界の人口', '百万人', series('pop').map((p) => ({ ...p, v: p.v / 1e6 })), starts, b.until, (v) => String(Math.round(v * 10) / 10))}<figcaption>世界の人口（百万人、人だけ）</figcaption></figure>
+<figure>${lineSvg('世界の人間の人口', '百万人', series('pop').map((p) => ({ ...p, v: p.v / 1e6 })), starts, b.until, (v) => String(Math.round(v * 10) / 10))}<figcaption>世界の人間の人口（百万人。魔族は含まない）</figcaption></figure>
 <figure>${lineSvg('国の数', 'か国', series('states'), starts, b.until, (v) => String(Math.round(v * 10) / 10))}<figcaption>国の数</figcaption></figure>
 ${b.chapters.map(chapter).join('\n')}
 <section><h2>この記録の読み方</h2><ul class="n">${b.notes.map((n) => `<li>${t(n)}</li>`).join('')}${b.rejected.length ? `<li>主張検査を通らず本文から外した出来事が${b.rejected.length}件ある。</li>` : ''}</ul></section>

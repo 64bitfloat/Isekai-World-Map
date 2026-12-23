@@ -7,8 +7,9 @@
 // - 本文（body）は世界の中の言葉で書き、計算の用語・数値・閾値はメタ（meta・facts）に置く
 // - 記録から辿れること（建国の成立理由・首都の改宗の出来事・建国の地や信仰の生まれた州の位置）だけを計算値として書き、
 //   辿れない因果（いつ・なぜ信仰が変わったか、どの経路で広まったか）は「辿れない」「解釈」と書く
-import { KIND_NAME, NO_RELIGION_NAMES, RELIGION_KIND, fact, foundingCapital, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
+import { KIND_NAME, RELIGION_KIND, fact, foundingCapital, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
 import type { ClaimNature } from './claims';
+import { faithLabel } from './faithNames';
 
 /**
  * 領内のマナが「薄い」とする目安（人口加重のマナ指数、陸の中央値 = 1）。
@@ -76,7 +77,7 @@ export interface FaithNote {
 }
 
 const pctOf = (v: number) => Math.round(v * 100);
-const relName = (h: History, k: number) => (k < 0 ? NO_RELIGION_NAMES[0] : h.religions[k].name);
+const relName = (h: History, k: number, year: number) => faithLabel(h, k, year);
 // 民族なし（-1）の呼び名は国の表示の「人口の構成」（NationTab の Composition）と揃える
 const culName = (h: History, k: number) => (k < 0 ? '狩猟採集民' : h.cultures[k].name);
 /** 教義の短い名前（RELIGION_KIND の括弧書きを外す。本文で括弧が二重にならないように） */
@@ -100,9 +101,9 @@ export function nationManaIndex(h: History, snap: Pick<Snapshot, 'owner' | 'popu
 const provMana = (h: History, i: number) => h.world.mana.index[h.map.provinces[i].center];
 
 /** 代理表示（国教・言語）が領内の多数派と違う場合の明示 */
-function proxyNote(h: History, pm: ProxyMajority, what: 'religion' | 'culture'): FaithNote | null {
+function proxyNote(h: History, pm: ProxyMajority, what: 'religion' | 'culture', year: number): FaithNote | null {
   if (!pm.differs || pm.top === null) return null;
-  const name = what === 'religion' ? relName : culName;
+  const name = what === 'religion' ? (x: History, k: number) => relName(x, k, year) : culName;
   const topPct = pctOf(pm.topShare);
   // 首都州の値の割合は「国教と違う信仰・支配層と違う民族の割合」の補数として出す（四捨五入で 2 つの表示が食い違わないように）
   const capPct = 100 - pctOf(1 - pm.capitalShare);
@@ -155,9 +156,9 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
       : null;
     const known = basis.length > 0;
     const coreText = !known ? '聖地か聖都'
-      : basis.includes('sanctuary') && holyRel ? `聖地（マナの泉）と${holyRel.name}の聖都`
+      : basis.includes('sanctuary') && holyRel ? `聖地（マナの泉）と${relName(h, holyRel.id, snap.year)}の聖都`
       : basis.includes('sanctuary') ? '聖地（マナの泉）'
-      : holyRel ? `${holyRel.name}の聖都` : '聖都';
+      : holyRel ? `${relName(h, holyRel.id, snap.year)}の聖都` : '聖都';
     notes.push({
       kind: 'theocracyOrigin',
       nature: known ? 'computed' : 'model',
@@ -167,7 +168,7 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
       meta: [THEOCRACY_RULE_NOTE, ...(known ? [] : ['古い保存データのため成立理由（basis）がなく、どちらで成立したかは辿れない'])],
       facts: [
         ...(sanctFact ? [sanctFact] : []),
-        ...(holyRel ? [fact(`建国の州で生まれた宗教（${holyRel.name}・${holyRel.founded} 年成立）`, 1, '= 1（聖都）', true)] : []),
+        ...(holyRel ? [fact(`建国の州で生まれた宗教（${relName(h, holyRel.id, snap.year)}・${holyRel.founded} 年成立）`, 1, '= 1（聖都）', true)] : []),
       ],
     });
 
@@ -190,7 +191,7 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
     if (!spiritual) {
       const conv = h.events.filter((e) => e.kind === 'convert' && e.year <= snap.year && e.year >= p.founded && e.polities.includes(id));
       const last = conv[conv.length - 1];
-      const nowName = relName(h, capRel);
+      const nowName = relName(h, capRel, snap.year);
       const nowKind = relKindName(h, capRel);
       // 建国の時（建国の年の記録）の首都の信仰。記録がなければ null
       const s0 = snapshotAt(h, p.founded);
@@ -199,11 +200,11 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
       let body: string;
       if (holyRel && capRel === holyRel.id) {
         // 聖都の宗教が今も首都の信仰: ずれではなく、その宗教が泉・魔導系でないことの説明
-        body = `教国は${holyRel.name}の聖都の権威から生まれ、今も首都の信仰は${nowName}（${nowKind}）。この教国が奉じるのはマナの泉や魔導ではない`;
+        body = `教国は${relName(h, holyRel.id, snap.year)}の聖都の権威から生まれ、今も首都の信仰は${nowName}（${nowKind}）。この教国が奉じるのはマナの泉や魔導ではない`;
       } else {
-        const core = basis.includes('sanctuary') ? '成立の核は聖地（マナの泉）' : holyRel ? `成立の核は${holyRel.name}の聖都` : '成立の核は聖地か聖都';
+        const core = basis.includes('sanctuary') ? '成立の核は聖地（マナの泉）' : holyRel ? `成立の核は${relName(h, holyRel.id, snap.year)}の聖都` : '成立の核は聖地か聖都';
         const trace = last
-          ? `記録では ${last.year} 年に${last.about?.variant === 'stateFaith' ? `国が${relName(h, last.about?.religion ?? -1)}を国教に定めた` : `首都が${relName(h, last.about?.religion ?? -1)}に改宗した`}`
+          ? `記録では ${last.year} 年に${last.about?.variant === 'stateFaith' ? `国が${relName(h, last.about?.religion ?? -1, snap.year)}を国教に定めた` : `首都が${relName(h, last.about?.religion ?? -1, snap.year)}に改宗した`}`
           : rel0 !== null && rel0 === capRel
             ? `建国の時から首都の信仰は${nowName}で、聖地が核でも首都の住民は泉の信仰ではなかった`
             : capMoved
@@ -221,7 +222,7 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
         ],
         facts: [
           fact(`首都州の信仰（${nowName}）が泉の信仰・魔導の学派`, 0, '= 1 なら注記しない', false),
-          ...(rel0 !== null ? [fact(`建国の時の首都の信仰（${relName(h, rel0)}）が今と同じ`, rel0 === capRel ? 1 : 0, '= 1')] : []),
+          ...(rel0 !== null ? [fact(`建国の時の首都の信仰（${relName(h, rel0, snap.year)}）が今と同じ`, rel0 === capRel ? 1 : 0, '= 1')] : []),
           ...placeFacts,
         ],
       });
@@ -231,10 +232,10 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
     if (lowMana) {
       const sanct = basis.includes('sanctuary');
       const body = sanct
-        ? `成立の核は聖地（マナの泉）だが、今の領内のマナは薄い。${placeText ? `${placeText}。` : originHeld ? '建国の地は今も領内にあるが、住民の多くはマナの薄い土地に住む。' : ''}${spiritual ? `国教の${relName(h, capRel)}も${SPIRITUAL_CORE[capKind!]}で、信仰と土地のマナが合っていない。` : ''}領土が建国の地から広がり・移ったためと考えられる（解釈）`
+        ? `成立の核は聖地（マナの泉）だが、今の領内のマナは薄い。${placeText ? `${placeText}。` : originHeld ? '建国の地は今も領内にあるが、住民の多くはマナの薄い土地に住む。' : ''}${spiritual ? `国教の${relName(h, capRel, snap.year)}も${SPIRITUAL_CORE[capKind!]}で、信仰と土地のマナが合っていない。` : ''}領土が建国の地から広がり・移ったためと考えられる（解釈）`
         : known
-          ? `教国は聖都の権威から生まれ、聖地（マナの泉）によるものではないので、領内のマナが薄いことは成立の理由と食い違わない${spiritual ? `。ただし国教の${relName(h, capRel)}は${SPIRITUAL_CORE[capKind!]}で、今の領内のマナは薄い` : ''}`
-          : `今の領内のマナは薄い。成立時に聖地（マナの泉）が核だったかは記録から辿れない${spiritual ? `。国教の${relName(h, capRel)}は${SPIRITUAL_CORE[capKind!]}` : ''}`;
+          ? `教国は聖都の権威から生まれ、聖地（マナの泉）によるものではないので、領内のマナが薄いことは成立の理由と食い違わない${spiritual ? `。ただし国教の${relName(h, capRel, snap.year)}は${SPIRITUAL_CORE[capKind!]}で、今の領内のマナは薄い` : ''}`
+          : `今の領内のマナは薄い。成立時に聖地（マナの泉）が核だったかは記録から辿れない${spiritual ? `。国教の${relName(h, capRel, snap.year)}は${SPIRITUAL_CORE[capKind!]}` : ''}`;
       notes.push({
         kind: 'theocracyMana',
         nature: 'computed',
@@ -251,9 +252,9 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
   }
 
   // ---- 代理表示と多数派（C11・C12）
-  const rp = proxyNote(h, proxyMajority(snap, snap.religion, id, cap), 'religion');
+  const rp = proxyNote(h, proxyMajority(snap, snap.religion, id, cap), 'religion', snap.year);
   if (rp) notes.push(rp);
-  const lp = proxyNote(h, proxyMajority(snap, snap.culture, id, cap), 'culture');
+  const lp = proxyNote(h, proxyMajority(snap, snap.culture, id, cap), 'culture', snap.year);
   if (lp) notes.push(lp);
 
   // ---- 泉・魔導系の国教で領内のマナが薄い（C22）。教国は上の theocracyMana でまとめて言う
@@ -262,18 +263,18 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
     const originInside = snap.owner[rel.origin] === id;
     const originMana = provMana(h, rel.origin);
     const where = originInside
-      ? `${rel.name}が生まれた州は今も領内にある`
-      : `${rel.name}が生まれた州は今は領外にあり、信仰は外から広まった`;
+      ? `${relName(h, rel.id, snap.year)}が生まれた州は今も領内にある`
+      : `${relName(h, rel.id, snap.year)}が生まれた州は今は領外にあり、信仰は外から広まった`;
     notes.push({
       kind: 'spiritualMana',
       nature: 'computed',
       // 発祥州のマナ指数で文を分ける（濃くない発祥地まで「マナの濃い土地で生まれた」と書かない。Codexレビュー8/10の指摘）
-      body: `国教の${rel.name}は${SPIRITUAL_CORE[rel.kind]}だが、今の領内のマナは薄い。${where}。${originMana >= LOW_MANA_INDEX ? 'マナの濃い土地で生まれた信仰が、マナの薄い土地に広まり根づいたと考えられる（解釈）' : '信仰が生まれた州のマナも濃くはなく、マナの薄い土地でこの信仰が保たれた理由は個別には辿れない'}`,
+      body: `国教の${relName(h, rel.id, snap.year)}は${SPIRITUAL_CORE[rel.kind]}だが、今の領内のマナは薄い。${where}。${originMana >= LOW_MANA_INDEX ? 'マナの濃い土地で生まれた信仰が、マナの薄い土地に広まり根づいたと考えられる（解釈）' : '信仰が生まれた州のマナも濃くはなく、マナの薄い土地でこの信仰が保たれた理由は個別には辿れない'}`,
       meta: [manaMeta, '宗教の伝播は計算しているが、この国に広まった経路と、マナの薄い土地で信仰が保たれた理由は個別には計算していない'],
       facts: [
         fMana,
-        fact(`${rel.name}が生まれた州のマナ指数`, originMana),
-        fact(`${rel.name}が生まれた州が今も領内にある`, originInside ? 1 : 0, '= 1'),
+        fact(`${relName(h, rel.id, snap.year)}が生まれた州のマナ指数`, originMana),
+        fact(`${relName(h, rel.id, snap.year)}が生まれた州が今も領内にある`, originInside ? 1 : 0, '= 1'),
       ],
     });
   }

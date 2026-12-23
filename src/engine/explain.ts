@@ -8,7 +8,7 @@ import { ARID_WATER, IRRIGATION_RATIO, LIMIT_INFO, Limit, PREMODERN_SHARE, SOIL_
 import { DEPOSIT_THRESHOLD, RESOURCE_INFO, RESOURCE_TYPES } from './resources';
 import { getGrid, wrapX } from './sphere';
 import { DRINKABLE_WATER_MANA_MAX, isDrinkable, manaLevel, manaSourceParts, ventAt } from './mana';
-import { waterKind } from './water';
+import { cutText, waterKind } from './water';
 import { MONSTER_CAPACITY_COST } from './monsters';
 import { regionalTraits } from './character';
 import { GENESIS_INFO, genesisAt } from './landforms';
@@ -40,8 +40,10 @@ export function circulationBand(latDeg: number): { name: string; note: string; s
 }
 
 interface UpwindTrace {
-  /** 風上で最初に海に出るまでの距離 [km]（見つからなければ null） */
+  /** 風上で最初に海に出るまでの、風の道のりの距離 [km]（見つからなければ null） */
   oceanKm: number | null;
+  /** その海の、地点からの大円距離 [km]。最寄りの海（nearestOceanKm）と同じ測り方なので、画面にはこちらを出す（次の作業 41 周目） */
+  oceanDirectKm: number | null;
   /** そこまでに越える最高標高 [m] */
   barrier: number;
   barrierKm: number;
@@ -60,7 +62,7 @@ export function traceUpwind(world: World, i: number, maxSteps = 40): UpwindTrace
   const cellKm = (Math.PI * 6371) / g.H;
   let x = i % g.W;
   let y = Math.floor(i / g.W);
-  const out: UpwindTrace = { oceanKm: null, barrier: -Infinity, barrierKm: 0, oceanAnomaly: 0, upwind2: world.elevation[i] };
+  const out: UpwindTrace = { oceanKm: null, oceanDirectKm: null, barrier: -Infinity, barrierKm: 0, oceanAnomaly: 0, upwind2: world.elevation[i] };
   let fx = x + 0.5, fy = y + 0.5, km = 0;
   for (let s = 1; s <= maxSteps; s++) {
     const lat = g.rowLat[Math.min(g.H - 1, Math.max(0, Math.floor(fy)))];
@@ -78,6 +80,7 @@ export function traceUpwind(world: World, i: number, maxSteps = 40): UpwindTrace
     if (s === 2) out.upwind2 = e;
     if (e < 0) {
       out.oceanKm = km;
+      out.oceanDirectKm = g.distanceKm(i, j);
       out.oceanAnomaly = world.climate.sstAnomaly[j];
       break;
     }
@@ -89,20 +92,24 @@ export function traceUpwind(world: World, i: number, maxSteps = 40): UpwindTrace
   return out;
 }
 
-/** 最寄りの海までの距離 [km]（風向きによらない, maxCells 以内になければ null） */
+/**
+ * 最寄りの海までの大円距離 [km]（風向きによらない。南北に maxCells 行の中になければ null）。
+ * 東西は、maxCells 行ぶんの距離に入るセルをすべて見る（高緯度ほど列の幅が狭いので広く取る）。
+ * このため、maxCells 行ぶんの距離までは、どの海のセルよりも遠い値を返すことがない（次の作業 41 周目）
+ */
 export function nearestOceanKm(world: World, i: number, maxCells = 8): number | null {
   const g = getGrid();
   const x0 = i % g.W, y0 = Math.floor(i / g.W);
-  const cellKm = (Math.PI * 6371) / g.H;
   let best: number | null = null;
   for (let dy = -maxCells; dy <= maxCells; dy++) {
     const y = y0 + dy;
     if (y < 0 || y >= g.H) continue;
-    const kx = cellKm * Math.cos(g.rowLat[y]);
-    for (let dx = -maxCells; dx <= maxCells; dx++) {
+    const cos = Math.min(Math.cos(g.rowLat[y0]), Math.cos(g.rowLat[y]));
+    const wide = Math.min(g.W >> 1, Math.ceil((maxCells * g.W) / (2 * g.H) / Math.max(1e-6, cos)) + 1);
+    for (let dx = -wide; dx <= wide; dx++) {
       const j = y * g.W + wrapX(x0 + dx, g.W);
       if (world.elevation[j] >= 0) continue;
-      const d = Math.hypot(dx * kx, dy * cellKm);
+      const d = g.distanceKm(i, j);
       if (best === null || d < best) best = d;
     }
   }
@@ -201,20 +208,20 @@ export function explainCell(world: World, i: number): Explanation[] {
     const tr = traceUpwind(world, i);
     const reasons: Reason[] = [{ cause: band.name, effect: band.note, sign: band.sign }];
     if (tr.oceanKm !== null && tr.oceanKm < 400) {
-      reasons.push({ cause: `風上 ${fmt(tr.oceanKm)} km に海`, effect: '湿った海風が直接吹き込む', sign: 'up' });
+      reasons.push({ cause: `風上に直線で約 ${fmt(tr.oceanDirectKm!)} km 離れた海`, effect: '湿った海風が直接吹き込む', sign: 'up' });
     } else {
       reasons.push({
-        cause: tr.oceanKm === null ? '風の来る向きにたどった先では海が遠い' : `風の来る向きにたどった海まで ${fmt(tr.oceanKm)} km`,
-        effect: '内陸へ運ばれる途中で水蒸気が雨として落ち、減っていく（大陸度）',
+        cause: tr.oceanKm === null ? '風の来る向きにたどった先では海が遠い' : `風の来る向きにたどって出る海まで直線で約 ${fmt(tr.oceanDirectKm!)} km`,
+        effect: `内陸へ運ばれる途中で水蒸気が雨として落ち、減っていく（大陸度）${tr.oceanKm === null ? '' : '。海までの距離はどれも、マスの中心どうしの大円距離'}`,
         sign: 'down',
       });
     }
     const coastKm = nearestOceanKm(world, i);
     if (coastKm !== null && coastKm <= 500 && (tr.oceanKm === null || tr.oceanKm > 400)) {
-      reasons.push({ cause: `向きを問わず最も近い海まで約 ${fmt(coastKm)} km`, effect: '卓越風は陸から吹くが、海陸風・季節風や低気圧の渦で海の湿気が入り込む', sign: 'up' });
+      reasons.push({ cause: `向きを問わず最も近い海まで直線で約 ${fmt(coastKm)} km`, effect: '卓越風は陸から吹くが、海陸風・季節風や低気圧の渦で海の湿気が入り込む', sign: 'up' });
     }
     if (coastKm !== null && coastKm <= 650 && e > 800) {
-      reasons.push({ cause: `向きを問わず最も近い海から約 ${fmt(coastKm)} km、標高 ${fmt(e)} m の山地`, effect: '湿った空気が山にぶつかって持ち上げられ、大量の雨になる', sign: 'up' });
+      reasons.push({ cause: `向きを問わず最も近い海から直線で約 ${fmt(coastKm)} km、標高 ${fmt(e)} m の山地`, effect: '湿った空気が山にぶつかって持ち上げられ、大量の雨になる', sign: 'up' });
     }
     if (coastKm === null && tr.oceanKm !== null && tr.oceanKm > 800 && p > 900) {
       reasons.push({ cause: '内陸でも湿潤', effect: '森林の蒸散で水分が再循環し、雨が繰り返し降る（アマゾン型）', sign: 'up' });
@@ -340,7 +347,7 @@ export function explainCell(world: World, i: number): Explanation[] {
       const ac = aridCeiling(world.climate.koppen[i], acc === WaterAccess.Wadi, eco.recharge[i], km2);
       reasons.push({
         cause: `乾燥気候で、農耕と暮らしの水の量をまかなえる年中の川・湖がない（区分: ${WATER_ACCESS_NAME[acc]}。飲める水の有無とは別）`,
-        effect: `水で決まる上限 ${fmt(ac.ceiling, 2)} 人/km²（水源なし${acc === WaterAccess.Wadi ? `×ワジ ${ARID_WATER.wadiMult}` : ''} ${fmt(ac.dry, 2)} ＋ 地下水 ${fmt(ac.groundwater, 2)}: 河道の伝達損失 ${fmt(eco.recharge[i], 2)} m³/s の ${ARID_WATER.gwUsable} を 1 人年 ${ARID_WATER.waterPerCapita} m³ で割った人数 ÷ ${PREMODERN_SHARE}）${eco.waterFactor[i] < 1 ? `。上限で収容力 × ${fmt(eco.waterFactor[i], 2)}` : '。上限より低いので効いていない'}。ワジは流量 ${fmt(world.hydrology.riverThreshold * WADI_RATIO)} m³/s 以上。係数は仮置き`,
+        effect: `水で決まる上限 ${fmt(ac.ceiling, 2)} 人/km²（水源なし${acc === WaterAccess.Wadi ? `×ワジ ${ARID_WATER.wadiMult}` : ''} ${fmt(ac.dry, 2)} ＋ 地下水 ${fmt(ac.groundwater, 2)}: 河道の伝達損失 ${fmt(eco.recharge[i], 2)} m³/s の ${ARID_WATER.gwUsable} を 1 人年 ${ARID_WATER.waterPerCapita} m³ で割った人数 ÷ ${PREMODERN_SHARE}）${eco.waterFactor[i] < 1 ? `。上限で収容力は ${cutText(1 - eco.waterFactor[i])}` : '。上限より低いので効いていない'}。ワジは流量 ${fmt(world.hydrology.riverThreshold * WADI_RATIO)} m³/s 以上。係数は仮置き`,
         sign: eco.waterFactor[i] < 1 ? 'down' : 'neutral',
       });
     }
@@ -381,7 +388,7 @@ export function explainCell(world: World, i: number): Explanation[] {
     if (mon.threat[i] > 0.05) {
       reasons.push({
         cause: `人への脅威 ${fmt(mon.threat[i] * 100)}%`,
-        effect: `耕地・家畜の防衛と被害で人口収容力が ${fmt(mon.threat[i] * MONSTER_CAPACITY_COST * 100)}% 減る`,
+        effect: `耕地・家畜の防衛と被害で人口収容力は ${cutText(mon.threat[i] * MONSTER_CAPACITY_COST)}`,
         sign: 'down',
       });
     }

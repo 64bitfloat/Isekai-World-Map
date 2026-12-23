@@ -39,8 +39,9 @@ import { cityNameOf, polityTitleOf } from './names';
 import { visiblePolities } from '../engine/mapStatus';
 import { capitalLabelShown, cityLabelShown, cityLabels, placeCapitalLabel, polityTiers } from '../engine/mapStatus';
 import { provinceName } from '../engine/capitals';
+import { faithLabel } from '../engine/faithNames';
 import { ControlBar } from './Timeline';
-import { NationPopup } from './NationPopup';
+import { NationPopup, freeCenterX } from './NationPopup';
 import { DecisionCards } from './DecisionCards';
 import { MANA_FLOW, airLossAt, airVelocityAt, airVelocityCell, ambientLevel, manaFlowField, spawnCell } from '../renderer/manaFlow';
 import { pathPolylines, voyageLines, type VoyageLine } from '../renderer/voyageRoutes';
@@ -468,7 +469,7 @@ export function MapCanvas() {
     }
     // 言語・宗教の一覧で開いた項目の分布（表示年のスナップショットの州ごとの民族・宗教）。どの地図の層でも灯す
     const hl = st.highlight;
-    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : demonLanguages(hist)[hl.id])) {
+    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : hl.kind === 'province' ? polityRef.current !== null && hist.map.provinces[hl.id] : demonLanguages(hist)[hl.id])) {
       const dc = distributionCanvas(hist, yearRef.current, hl.kind, hl.id);
       for (const x of tiles) ctx.drawImage(dc, x, top, tw, th);
     }
@@ -1030,7 +1031,7 @@ export function MapCanvas() {
         if (size0 < 9 || (L.provinces < 3 && size0 < 11) || (tier === 'minor' && k < 1.3)) continue;
         // 中位の国名だけ最小の大きさを持ち上げる（主要国より大きくはならない: 主要国の上限 26・中位の上限 20）
         const size = tier === 'minor' || tier === 'major' ? size0 : Math.max(size0, MIDDLE_MIN_PX);
-        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? hist.religions[L.id].name : polityTitleOf(hist, L.id, yr);
+        const title = mode === 'culture' ? hist.cultures[L.id].name : mode === 'family' ? familyName(hist, L.id) : mode === 'religion' ? faithLabel(hist, L.id, yr) : polityTitleOf(hist, L.id, yr);
         ctx.font = tier === 'minor' ? `500 ${size.toFixed(1)}px ${FONT_OLDBOOK}` : `${tier === 'major' ? WEIGHT_MAJOR : WEIGHT_MIDDLE} ${size.toFixed(1)}px ${FONT_ENGRAVE}`;
         // 字間: 主要国は古地図らしく広く取るが、離しすぎると 1 字ずつ地形に紛れるので少し詰める。中位の国は語のまとまりで読めるよう狭く
         const spacing = size * (tier === 'major' ? 0.26 : 0.12);
@@ -1242,11 +1243,11 @@ export function MapCanvas() {
     const sc = viewScale(zoom, h, RENDER_H);
     const st = useWorldStore.getState();
     const cardsOpen = !!st.session?.pending && !st.cardsCollapsed;
-    // 見えている範囲: 左に国の詳細、右に選択カードか引き出し、下に操作バー
-    const left = st.polity !== null && st.layer === 'political' ? Math.min(w * 0.35, 420) : 0;
+    // 見えている範囲: 国の詳細の小窓（動かせるので、今ある場所を測る）を除いた広い側、右に選択カードか引き出し、下に操作バー
     const right = cardsOpen ? Math.min(480, w * 0.48) : st.drawer ? 352 : 0;
     const barH = parseFloat(wrapRef.current?.style.getPropertyValue('--bar-h') || '0') || 0;
-    const sx = left + (w - left - right) / 2;
+    const box = wrapRef.current?.getBoundingClientRect(), pop = document.querySelector('[data-nation-popup]')?.getBoundingClientRect();
+    const sx = freeCenterX(w - right, box && pop && pop.width > 0 ? { left: pop.left - box.left, right: pop.right - box.left } : null);
     const sy = (h - barH - 16) / 2;
     camRef.current = { cx: focus.x + (w / 2 - sx) / sc, cy: focus.y + (h / 2 - sy) / sc, zoom };
     requestDraw();
@@ -1800,7 +1801,7 @@ export function MapCanvas() {
             </div>
           ))}
           <div className="text-[#6a5238]">
-            線は、記録した往復の組（港の海岸の同じ地点と到着の海岸の同じ地点）の最短日数の帆走経路を、海流と卓越風の計算値から開くたびに作り直したもの（経路を足し合わせた日数・距離は記録値と同じ）。往路と復路が同じ海を通るときは見分けられるよう少しずらして描く。交易路の外洋の点線は港と到着の州を結ぶ直線のまま
+            線は、記録した往復の組（港の海岸の同じ地点と到着の海岸の同じ地点）の最短日数の帆走経路を、海流と卓越風の計算値から開くたびに作り直したもの（経路を足し合わせた日数・距離は記録値と同じ）。往路と復路が同じ海を通るときは見分けられるよう少しずらして描く。交易路の外洋の点線は港と到着の区画を結ぶ直線のまま
           </div>
           {voyage.omitted > 0 && <div className="text-[#6a5238]">ほかに {voyage.omitted} 組（線は省略）</div>}
           {voyage.legacy > 0 && <div className="text-[#6a5238]">組が記録されていない古い版の記録 {voyage.legacy} 件は線を描かない</div>}
@@ -1824,22 +1825,22 @@ export function MapCanvas() {
           </div>
           {showLangMoves && (
             <>
-              <div className="mt-1 border-t border-[#c8b48c] pt-1 font-semibold">言語（州の民族の 10 年ごとの記録の変化。{MOVE_ARROWS.langWindow} 年前まで）</div>
+              <div className="mt-1 border-t border-[#c8b48c] pt-1 font-semibold">言語（区画の民族の 10 年ごとの記録の変化。{MOVE_ARROWS.langWindow} 年前まで）</div>
               {(Object.keys(LANG_LABEL) as LangMoveKind[]).map((k) => (
                 <div key={k} className="flex items-center gap-1.5"><MoveSample k={`language:${k}`} />{LANG_LABEL[k]}</div>
               ))}
               <div className="flex items-center gap-1.5">
                 <svg width="26" height="12" aria-hidden="true" className="shrink-0"><circle cx="12" cy="6" r="2.5" fill="none" stroke="#3c1e0a" strokeWidth="1.2" /><circle cx="12" cy="6" r="5" fill="none" stroke="#3c1e0a" strokeWidth="1.2" /></svg>
-                語族の祖が現れた州（祖なので由来の記録はない。矢印なし）
+                語族の祖が現れた区画（祖なので由来の記録はない。矢印なし）
               </div>
               <div className="text-[#6a5238]">
                 矢印 {moves.lang.length} 本{moves.langTotal > moves.lang.length ? `（ほかに ${moves.langTotal - moves.lang.length} 本は省略。新しい順に ${MOVE_ARROWS.maxLang} 本まで）` : ''}。
-                由来を記録で辿れない変化 {moves.unknown} 件は矢印を引かない{moves.splitMembers > 0 ? `。分化で一緒に新しい民族になった隣の州 ${moves.splitMembers} 州は建国の州への矢印に含める` : ''}
+                由来を記録で辿れない変化 {moves.unknown} 件は矢印を引かない{moves.splitMembers > 0 ? `。分化で一緒に新しい民族になった隣の区画 ${moves.splitMembers} 区画は建国の区画への矢印に含める` : ''}
               </div>
               <div className="text-[#6a5238]">
                 {moves.farmingRecorded
-                  ? '農耕の伝播は、歴史の計算が記録した伝わった元の州から引く。同化は、モデルが起点の州を決めていない（陸で接する州に支配国の言葉を話す州があるという条件だけ）ので、条件を満たす隣の州から決まった順で 1 つ選んで引く（同じ国 → 人口の多い州 → 番号の小さい州）'
-                  : '農耕の伝播・同化は、どの隣の州から伝わったかを記録していないので、条件を満たす隣の州から決まった順で 1 つ選んで引く（農耕: 始まりが最も早い州、同化: 同じ国 → 人口の多い州 → 番号の小さい州）'}
+                  ? '農耕の伝播は、歴史の計算が記録した伝わった元の区画から引く。同化は、モデルが起点の区画を決めていない（陸で接する区画に支配国の言葉を話す区画があるという条件だけ）ので、条件を満たす隣の区画から決まった順で 1 つ選んで引く（同じ国 → 人口の多い区画 → 番号の小さい区画）'
+                  : '農耕の伝播・同化は、どの隣の区画から伝わったかを記録していないので、条件を満たす隣の区画から決まった順で 1 つ選んで引く（農耕: 始まりが最も早い区画、同化: 同じ国 → 人口の多い区画 → 番号の小さい区画）'}
               </div>
             </>
           )}
@@ -1851,7 +1852,7 @@ export function MapCanvas() {
               ))}
               <div className="text-[#6a5238]">
                 矢印 {moves.people.length} 本{moves.peopleTotal > moves.people.length ? `（ほかに ${moves.peopleTotal - moves.people.length} 本は省略）` : ''}。
-                州の間で人口を動かす計算はないので、人の移動として描くのは外洋の航路の記録（発見・植民）だけ。移った人数は計算していない。線は港と到着の州を結ぶ弧で、実際の帆走の経路は国家表示で国を選ぶと出る
+                区画の間で人口を動かす計算はないので、人の移動として描くのは外洋の航路の記録（発見・植民）だけ。移った人数は計算していない。線は港と到着の区画を結ぶ弧で、実際の帆走の経路は国家表示で国を選ぶと出る
               </div>
             </>
           )}
@@ -1863,7 +1864,7 @@ export function MapCanvas() {
       )}
       {faith && (
         <div className="pointer-events-none absolute bottom-16 right-3 max-w-[19rem] space-y-1 rounded-xl bg-[#f4e8cc]/95 p-2 text-[10px] text-[#3a2814] shadow" data-testid="faith-legend">
-          <div className="font-semibold">宗教の伝播（州の代表宗教の 10 年ごとの記録の変化。{faith.year} 年の記録から {FAITH_ARROWS.window} 年前まで）</div>
+          <div className="font-semibold">宗教の伝播（区画の代表宗教の 10 年ごとの記録の変化。{faith.year} 年の記録から {FAITH_ARROWS.window} 年前まで）</div>
           <button type="button" className={MOVE_BTN} aria-pressed={showFaithMoves} onClick={() => setShowFaithMoves(!showFaithMoves)}>
             {showFaithMoves ? '宗教の伝播を隠す' : '宗教の伝播を出す'}
           </button>
@@ -1881,10 +1882,10 @@ export function MapCanvas() {
               </div>
               <div className="text-[#6a5238]">
                 {faith.recorded
-                  ? `矢印は、歴史の計算が州の宗教を書き換えた時に記録した経路と起点の州から引く（交易路: 伝わった元の隣の州、国教・植民地: 首都の州）。経路の内訳は交易路 ${faith.byKind.trade} 本・国教 ${faith.byKind.state} 本・植民地 ${faith.byKind.colony} 本。`
-                  : '交易路の伝播は、どの隣の州から伝わったかを記録していないので、条件を満たす隣の州から決まった順で 1 つ選んで引く（境の障壁が低い州 → 人口の多い州 → 番号の小さい州）。'}
+                  ? `矢印は、歴史の計算が区画の宗教を書き換えた時に記録した経路と起点の区画から引く（交易路: 伝わった元の隣の区画、国教・植民地: 首都の区画）。経路の内訳は交易路 ${faith.byKind.trade} 本・国教 ${faith.byKind.state} 本・植民地 ${faith.byKind.colony} 本。`
+                  : '交易路の伝播は、どの隣の区画から伝わったかを記録していないので、条件を満たす隣の区画から決まった順で 1 つ選んで引く（境の障壁が低い区画 → 人口の多い区画 → 番号の小さい区画）。'}
                 {!faith.recorded && faith.alsoState > 0 ? `うち ${faith.alsoState} 本は国教の条件も満たす（交易路と国教のどちらで変わったかは記録にないので、交易路として引く）。` : ''}
-                記録は州ごとの代表宗教だけで、信徒や宣教師の人数、改宗の進み具合は計算していない
+                記録は区画ごとの代表宗教だけで、信徒や宣教師の人数、改宗の進み具合は計算していない
               </div>
               <div className="text-[#6a5238]">新しい記録ほど濃く、窓の端ほど薄い。動きは矢印の起点から終点へ流れる点（宗教 = 小さな四角）</div>
               <button type="button" className={MOVE_BTN} aria-pressed={animateMoves} onClick={() => setAnimateMoves(!animateMoves)}>

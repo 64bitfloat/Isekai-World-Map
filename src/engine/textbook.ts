@@ -13,6 +13,7 @@
 //   (4) 章の出来事 = 4 つの分野ごとに、規模（かかわる人口の割合）の大きい順に perTheme 件。境目の出来事と、種類の最初の記録は必ず入れる
 import { CAUSAL_TERMS, INTERPRETIVE_TERMS, UNMODELED_RECORD_TERMS, auditClaimQuantities, verifyEventRecord, type VerifiedEventRecord } from './claimAudit';
 import { q, toClaimQuantity, type ClaimQuantity, type QuantityForm } from './claims';
+import { eventFaithText } from './faithNames';
 import { HISTORY_STEP, KIND_NAME, RELIGION_KIND, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from './history';
 
 /** 係数はすべて仮置き（史料・教科書との照合なし） */
@@ -45,7 +46,7 @@ export interface BookEntry extends BookText {
   year: number;
   /** かかわる人口の割合（載せる順の基準） */
   weight: number;
-  /** 年代記の計算値の段のうち、主張検査を通ったもの（原文のまま） */
+  /** 年代記の計算値の段のうち、主張検査を通ったもの（同じ名前の宗教に識別子を添えるほかは、原文のまま） */
   evidence: string[];
 }
 export interface BookState { polity: number; name: BookText; cells: BookText[] }
@@ -85,8 +86,9 @@ export const BOOK_NOTES: readonly string[] = [
   '本文は、年代記の出来事の題と計算値の段のうち主張検査を通ったものと、年ごとの記録から数えた計算値だけでできている。',
   '出来事の理由や人の言動は書いていない。計算していないか、解釈にとどまるもの。戦争の題の括弧は、計算で重みが最も大きかった動機の名前。',
   '時代の分け方と、載せる出来事の選び方は推定で、係数はすべて仮置き。別の分け方もあり得る。',
-  '人口は人だけの数で、魔族は含まない。年ごとの記録は 10 年おきで、出来事の人口はその年の記録の値。',
+  '人口は、書き分けていない所も含めてすべて人間だけの数で、魔族は含まない。年ごとの記録は 10 年おきで、出来事の人口はその年の記録の値。',
   '宗教の割合は、州ごとの代表の宗教にその州の人口をすべて割り当てた概算。',
+  '同じ名前の宗教が 2 つ以上ある年の記録では、成立年（ほかの宗教から分かれたものは「改革派」も）を名前に添えて区別した。後の年に成り立つ宗教のことは、それより前の年の記録には書かない。',
   '州は計算のために陸を区切った単位で、行政区分ではない。',
   '戦争による併合、国の滅亡、遷都、首都の改宗の出来事は、本文にも「ほかに」の件数にも入れていない。年代記にはある。',
   '貨幣と物価、派閥、婚姻の素地などの推定は載せていない。',
@@ -141,9 +143,10 @@ export function firstKey(e: HistEvent): string | null {
 export function bookName(h: History, ref: string): string | null {
   const [t, v] = ref.split(':'), n = Number(v);
   switch (t) {
-    case 'title': return h.events[n]?.title ?? null;
+    // 同じ名前の宗教は、出来事の年までに成り立っていたものと区別できる名前にする（faithNames.ts）
+    case 'title': return h.events[n] ? eventFaithText(h, h.events[n], 'title').text : null;
     // 章の名前用: 分裂の出来事は、題の括弧（分立した国の一覧）を除いた形
-    case 'short': { const e = h.events[n]; return e?.split ? `${h.polities[e.split.from]?.name}の${e.kind === 'collapse' ? '中央崩壊' : '内戦'}` : e?.title ?? null; }
+    case 'short': { const e = h.events[n]; return e?.split ? `${h.polities[e.split.from]?.name}の${e.kind === 'collapse' ? '中央崩壊' : '内戦'}` : e ? eventFaithText(h, e, 'title').text : null; }
     case 'winner': return h.polities[h.events[n]?.outcome?.winner ?? -1]?.name ?? null;
     case 'loser': return h.polities[h.events[n]?.outcome?.loser ?? -1]?.name ?? null;
     case 'polity': return h.polities[n]?.name ?? null;
@@ -153,6 +156,9 @@ export function bookName(h: History, ref: string): string | null {
   }
   return null;
 }
+
+/** 主張検査を通った段の文を、出来事の年の宗教の識別子つきにする */
+export const bookEvidence = (h: History, k: number, computed: readonly string[]): string[] => computed.map((t) => { const e = h.events[k], j = e.chain.indexOf(t); return j < 0 ? t : eventFaithText(h, e, j).text; });
 
 type Part = string | { fact: string; form: QuantityForm; digits: number } | { ref: string };
 const N = (fact: string, form: QuantityForm = 'int', digits = 0): Part => ({ fact, form, digits });
@@ -303,7 +309,7 @@ export function buildTextbook(h: History, untilYear: number, p: BookParams = TB)
         if (passes(x.k)) taken.push(x);
       }
       omitted[t] = ranked.length - taken.length;
-      themes[t] = taken.sort((x, y) => x.k - y.k).map((x) => ({ ...compose(h, entryParts(h, x.k, to, firsts.has(x.k))), event: x.k, year: h.events[x.k].year, weight: x.w, evidence: [...records.get(x.k)!.computed] }));
+      themes[t] = taken.sort((x, y) => x.k - y.k).map((x) => ({ ...compose(h, entryParts(h, x.k, to, firsts.has(x.k))), event: x.k, year: h.events[x.k].year, weight: x.w, evidence: bookEvidence(h, x.k, records.get(x.k)!.computed) }));
     }
     // 境目の出来事が検査を通らないときは、題を章の名前に使わない
     const named = (x: TurnCandidate | null) => (x && passes(x.event) ? R(`short:${x.event}`) : null);
@@ -314,8 +320,8 @@ export function buildTextbook(h: History, untilYear: number, p: BookParams = TB)
       boundary: b && { event: b.event, year: b.year, basis: b.basis, share: b.share, kept: variants.filter((v) => v.some((x) => x.event === b.event)).length },
       title: compose(h, [...(head ? ['「', head, '」から'] : ['記録の始まりから']), ...(tail ? ['「', tail, '」の前まで'] : [Y(to), '年まで'])]),
       overview: [
-        compose(h, [Y(before), '年の記録で、世界の人口は', N(`pop@${before}`, 'pop'), '人、国は', N(`states@${before}`), 'か国だった。']),
-        compose(h, [Y(to), '年には、人口は', N(`pop@${to}`, 'pop'), '人、国は', N(`states@${to}`), 'か国になった。国の領内に住む人は世界の人口の', N(`ruled@${to}`, 'pct'), '。']),
+        compose(h, [Y(before), '年の記録で、世界の人間の人口は', N(`pop@${before}`, 'pop'), '人、国は', N(`states@${before}`), 'か国だった。']),
+        compose(h, [Y(to), '年には、人間の人口は', N(`pop@${to}`, 'pop'), '人、国は', N(`states@${to}`), 'か国になった。国の領内に住む人は世界の人間の人口の', N(`ruled@${to}`, 'pct'), '。']),
         compose(h, ['この章の間に', N(`born@${span}`), 'か国が成り立ち、', N(`fell@${span}`), 'か国が滅びた。戦争の記録は', N(`wars@${span}`), '件。']),
       ],
       themes, omitted, states: chapterStates(h, from, to, p.states),
@@ -333,7 +339,7 @@ const ENTRY_BODY = [
 ];
 export const BOOK_TEMPLATES: ReadonlySet<string> = new Set([
   ...ENTRY_BODY.flatMap((b) => ['', 'この歴史の記録で最初の{名}。'].flatMap((f) => ['', 'この分岐は選択で決まった。'].map((d) => `{数}年 — {名}${b}${f}${d}`))),
-  '{数}年の記録で、世界の人口は{数}人、国は{数}か国だった。', '{数}年には、人口は{数}人、国は{数}か国になった。国の領内に住む人は世界の人口の{数}。',
+  '{数}年の記録で、世界の人間の人口は{数}人、国は{数}か国だった。', '{数}年には、人間の人口は{数}人、国は{数}か国になった。国の領内に住む人は世界の人間の人口の{数}。',
   'この章の間に{数}か国が成り立ち、{数}か国が滅びた。戦争の記録は{数}件。',
   '記録の始まりから「{名}」の前まで', '記録の始まりから{数}年まで', '「{名}」から「{名}」の前まで', '「{名}」から{数}年まで',
   '{名}', '{数}年', '{数}', '{数}（{数}年）', '—',
@@ -374,7 +380,7 @@ export function checkTextbook(h: History, b: Textbook): string[] {
     for (const x of [c.title, ...THEMES.flatMap((t) => c.themes[t])]) for (const m of x.names) if (/^(title|short):/.test(m.ref) && verifyEventRecord(h, Number(m.ref.split(':')[1])).titleProblem) out.push(`検査を通らない題: ${m.label}`);
     for (const t of THEMES) for (const x of c.themes[t]) {
       const e = h.events[x.event], r = verifyEventRecord(h, x.event), at = `${x.year}年 ${e.title}`;
-      if (r.unverified.length || x.evidence.join('\n') !== r.computed.join('\n')) out.push(`${at}: 根拠の段が検査の結果と違う`);
+      if (r.unverified.length || x.evidence.join('\n') !== bookEvidence(h, x.event, r.computed).join('\n')) out.push(`${at}: 根拠の段が検査の結果と違う`);
       if (x.names[0]?.ref !== `title:${x.event}` || x.year !== e.year || x.quantities[0]?.factId !== `year@${e.year}` || e.year < c.from || e.year > c.to || e.year > b.until) out.push(`${at}: 年か題が出来事と違う`);
       if (x.names.some((m) => !m.ref.startsWith('religionKind:') && m.ref.split(':')[1] !== String(x.event)) || x.quantities.some((y) => y.factId.includes('@ev:') && !y.factId.endsWith(`@ev:${x.event}`))) out.push(`${at}: 別の出来事の記録を使っている`);
       if (x.text.includes('最初の') !== early(x.event)) out.push(`${at}: 最初の記録かどうかが違う`);

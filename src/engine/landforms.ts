@@ -253,6 +253,6 @@ export function provinceLandformText(world: World, cells: number[]): { body: str
   const parts = provinceLandforms(world, cells).filter((p) => p.share >= 0.05 || p.cells >= 2);
   if (!parts.length) return null;
   const body = parts.slice(0, 2).map((p) => `${GENESIS_INFO[p.genesis].short}（州の ${Math.round(p.share * 100)}%）`).join('・');
-  const meta = parts.map((p) => `${GENESIS_INFO[p.genesis].name}: ${p.cells} 区画。${GENESIS_INFO[p.genesis].explain}。${GENESIS_INFO[p.genesis].mana}`);
+  const meta = parts.map((p) => `${GENESIS_INFO[p.genesis].name}: ${p.cells} マス。${GENESIS_INFO[p.genesis].explain}。${GENESIS_INFO[p.genesis].mana}`);
   return { body: `州の山地・台地: ${body}`, meta };
 }
