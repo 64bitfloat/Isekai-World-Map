@@ -16,6 +16,7 @@ import {
   normalizeCamera,
   screenToMap,
   tileOffsets,
+  MIN_ZOOM,
   viewScale,
   zoomAround,
   type Camera,
@@ -469,8 +470,8 @@ export function MapCanvas() {
     }
     // 言語・宗教の一覧で開いた項目の分布（表示年のスナップショットの州ごとの民族・宗教）。どの地図の層でも灯す
     const hl = st.highlight;
-    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : hl.kind === 'province' ? polityRef.current !== null && hist.map.provinces[hl.id] : demonLanguages(hist)[hl.id])) {
-      const dc = distributionCanvas(hist, yearRef.current, hl.kind, hl.id);
+    if (hist && hl && (hl.kind === 'culture' ? hist.cultures[hl.id] : hl.kind === 'religion' ? hist.religions[hl.id] : hl.kind === 'capitals' ? false : hl.kind === 'province' ? polityRef.current !== null && hist.map.provinces[hl.id] : demonLanguages(hist)[hl.id])) {
+      const dc = distributionCanvas(hist, yearRef.current, hl.kind as Exclude<typeof hl.kind, 'capitals'>, hl.id);
       for (const x of tiles) ctx.drawImage(dc, x, top, tw, th);
     }
 
@@ -1157,6 +1158,45 @@ export function MapCanvas() {
       ctx.textBaseline = 'alphabetic';
     }
 
+    // 遷都の旧首都と新首都（次の作業 43 周目）: 区画の輪郭・輪・語で示し、破線の矢印で結ぶ（線は移った向きで、道筋ではない）
+    if (hist && hl?.kind === 'capitals' && polityRef.current !== null) {
+      const [ax, ay] = provincePixel(hist, hl.pair.from), [bx0, by] = provincePixel(hist, hl.pair.to);
+      const bx = bx0 - Math.round((bx0 - ax) / RENDER_W) * RENDER_W;
+      const mark = (sx: number, sy: number, text: string, color: string, up: boolean) => {
+        for (const [c, lw] of [['rgba(255,255,255,0.95)', 5], [color, 2.4]] as const) {
+          ctx.strokeStyle = c; ctx.lineWidth = lw;
+          ctx.beginPath(); ctx.arc(sx, sy, 9, 0, Math.PI * 2); ctx.stroke();
+        }
+        ctx.font = '700 12px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+        ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+        ctx.strokeText(text, sx, up ? sy - 15 : sy + 25);
+        ctx.fillStyle = color; ctx.fillText(text, sx, up ? sy - 15 : sy + 25);
+      };
+      ctx.save();
+      for (const p of [hl.pair.from, hl.pair.to]) {
+        const ol = provinceOutline(hist, p);
+        if (ol) for (const x0 of tiles) ctx.drawImage(ol.canvas, x0 + ol.x0 * s, top + ol.y0 * s, ol.canvas.width * s, ol.canvas.height * s);
+      }
+      for (const x0 of tiles) {
+        const x1 = x0 + ax * s, y1 = top + ay * s, x2 = x0 + bx * s, y2 = top + by * s, d = Math.hypot(x2 - x1, y2 - y1);
+        if (Math.max(x1, x2) < -60 || Math.min(x1, x2) > w + 60) continue;
+        if (d > 26) {
+          const ux = (x2 - x1) / d, uy = (y2 - y1) / d, tx = x2 - ux * 12, ty = y2 - uy * 12;
+          for (const [c, lw] of [['rgba(255,255,255,0.9)', 5], ['#5b2a86', 2]] as const) {
+            ctx.strokeStyle = c; ctx.lineWidth = lw;
+            ctx.setLineDash(lw > 2 ? [] : [6, 4]);
+            ctx.beginPath(); ctx.moveTo(x1 + ux * 12, y1 + uy * 12); ctx.lineTo(tx, ty); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath(); ctx.moveTo(tx - ux * 9 - uy * 5, ty - uy * 9 + ux * 5); ctx.lineTo(tx, ty); ctx.lineTo(tx - ux * 9 + uy * 5, ty - uy * 9 - ux * 5); ctx.stroke();
+          }
+        }
+        // 近い組でも語が重ならないように、北側は上・南側は下に書く
+        mark(x1, y1, '旧首都', '#334155', y1 <= y2);
+        mark(x2, y2, '新首都', '#9f1239', y2 < y1);
+      }
+      ctx.restore();
+    }
+
     // 提示中の分岐点の対象地域: 輪郭と目印（カードを出している間、地図で場所がわかるように）
     if (pend && hist) {
       const ol = provinceOutline(hist, pend.province);
@@ -1238,16 +1278,21 @@ export function MapCanvas() {
   useEffect(() => {
     if (!focus) return;
     // 右に選択カード、下に年表があるので、見えている範囲（左寄り・上寄り）の中央に対象を置く
-    const zoom = Math.max(camRef.current.zoom, focus.zoom);
     const { w, h } = sizeRef.current;
-    const sc = viewScale(zoom, h, RENDER_H);
     const st = useWorldStore.getState();
     const cardsOpen = !!st.session?.pending && !st.cardsCollapsed;
     // 見えている範囲: 国の詳細の小窓（動かせるので、今ある場所を測る）を除いた広い側、右に選択カードか引き出し、下に操作バー
     const right = cardsOpen ? Math.min(480, w * 0.48) : st.drawer ? 352 : 0;
     const barH = parseFloat(wrapRef.current?.style.getPropertyValue('--bar-h') || '0') || 0;
     const box = wrapRef.current?.getBoundingClientRect(), pop = document.querySelector('[data-nation-popup]')?.getBoundingClientRect();
-    const sx = freeCenterX(w - right, box && pop && pop.width > 0 ? { left: pop.left - box.left, right: pop.right - box.left } : null);
+    const popX = box && pop && pop.width > 0 ? { left: pop.left - box.left, right: pop.right - box.left } : null;
+    const sx = freeCenterX(w - right, popX);
+    // fit: 2 地点が、空いている幅・高さの 6 割に収まる倍率。離れていなければ、今の倍率（2.5 倍以上）のまま（仮置き）
+    const room = 2 * Math.min(sx, w - right - sx);
+    const zoom = focus.fit
+      ? Math.max(MIN_ZOOM, Math.min(Math.max(2.5, camRef.current.zoom), Math.min((room * 0.6) / Math.max(1, focus.fit.w), ((h - barH) * 0.6) / Math.max(1, focus.fit.h)) / viewScale(1, h, RENDER_H)))
+      : Math.max(camRef.current.zoom, focus.zoom);
+    const sc = viewScale(zoom, h, RENDER_H);
     const sy = (h - barH - 16) / 2;
     camRef.current = { cx: focus.x + (w / 2 - sx) / sc, cy: focus.y + (h / 2 - sy) / sc, zoom };
     requestDraw();

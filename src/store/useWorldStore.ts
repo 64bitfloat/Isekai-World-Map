@@ -1,12 +1,13 @@
 import { create } from 'zustand';
 import { DEFAULT_PARAMS, type World, type WorldParams } from '../types/world';
 import { advanceDeepTime, generateWorld, recalibrateWorld } from '../engine/world';
-import type { LayerId } from '../renderer/mapRenderer';
+import { RENDER_W, type LayerId } from '../renderer/mapRenderer';
 import type { History } from '../engine/history';
 import type { MapFilter } from '../engine/mapStatus';
 import { provincePixel } from '../renderer/politicalRenderer';
 import { buildPhase1, newPhase1, type Phase1Spec } from '../engine/continentSpec';
 import { HistorySession, parseSave, type NameOverrides, type AdvanceLimit, type AdvanceResult, type Policy, type SessionSave } from '../engine/historySession';
+import { capitalPairLit, type CapitalPair } from '../engine/nationCompare';
 import { placeLit } from '../engine/placeLabel';
 import { deleteRecord, loadRecords, saveRecord, worldKey, type PointRecord } from '../ai/records';
 
@@ -17,12 +18,10 @@ export interface Selection {
   gy: number;
 }
 
-/** 地図で灯す項目。province は特産の産地（good = どの特産の産地として押したか） */
-export interface Highlight {
-  kind: 'culture' | 'religion' | 'demonLanguage' | 'province';
-  id: number;
-  good?: string;
-}
+/** 地図で灯す項目。province は特産の産地（good = どの特産の産地として押したか）。capitals は遷都の旧首都と新首都（id = 新首都の区画。次の作業 43 周目） */
+export type Highlight =
+  | { kind: 'culture' | 'religion' | 'demonLanguage' | 'province'; id: number; good?: string }
+  | { kind: 'capitals'; id: number; pair: CapitalPair };
 
 export type DrawerTab = 'nation' | 'language' | 'religion' | 'point' | 'stats' | 'history' | 'settings';
 
@@ -102,7 +101,8 @@ interface WorldState {
   selectPolity: (id: number | null, at?: { x: number; y: number } | null) => void;
   /**
    * 引き出しの中の一覧・年代記から国を選ぶ（次の作業 42 周目）。狭い画面では引き出しが詳細を覆うので、引き出しを閉じて詳細を前に出し、
-   * 概要のタブから見せて、戻り先（detailFrom）を覚える。広い画面では選ぶだけ
+   * 概要のタブから見せて、戻り先（detailFrom）を覚える。広い画面では引き出しと詳細を並べる。
+   * どちらの幅でも、詳細は国家の地図の上に出るので、ほかの地図を見ていたら国家に切り替える（次の作業 43 周目）
    */
   openNation: (id: number, narrow: boolean) => void;
   /** 国の詳細を開いた引き出しのタブ（狭い画面で「戻る」を出す）。地図で国を押したとき・詳細を閉じたときは null */
@@ -128,10 +128,15 @@ interface WorldState {
   /** 地図の絞り込み（国家表示） */
   mapFilter: MapFilter;
   setMapFilter: (f: MapFilter) => void;
-  /** 地図をこの位置へ動かす要求（地図画素座標、rev が変わるたびに動かす） */
-  focus: { x: number; y: number; zoom: number; rev: number } | null;
+  /** 地図をこの位置へ動かす要求（地図画素座標、rev が変わるたびに動かす）。fit があれば、その幅・高さが見える範囲に収まる倍率にする */
+  focus: { x: number; y: number; zoom: number; rev: number; fit?: { w: number; h: number } } | null;
   /** その区画へ地図を動かす（zoom を省くと拡大はせず移動だけ） */
   focusProvince: (prov: number, zoom?: number) => void;
+  /** 遷都の旧首都と新首都を地図に灯し、両方が見える位置へ動かす（null なら消す）。狭い画面では、地図を覆う詳細を帯だけに畳む（次の作業 43 周目） */
+  showCapitals: (pair: CapitalPair | null) => void;
+  /** 狭い画面で、首都の位置を見せるために詳細を畳んでいるか（灯している間だけ効く） */
+  detailMini: boolean;
+  setDetailMini: (v: boolean) => void;
   /** 選択カードを畳む */
   cardsCollapsed: boolean;
   setCardsCollapsed: (v: boolean) => void;
@@ -504,6 +509,19 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     const [x, y] = provincePixel(h, prov);
     set({ focus: { x, y, zoom, rev: (get().focus?.rev ?? 0) + 1 } });
   },
+  showCapitals: (pair) => {
+    const h = get().history;
+    if (!pair || !h) return set({ highlight: null, detailMini: false });
+    const [ax, ay] = provincePixel(h, pair.from), [bx, by] = provincePixel(h, pair.to);
+    // 東西の継ぎ目をまたぐ組は、近い側で中点を取る
+    const dx = bx - ax - Math.round((bx - ax) / RENDER_W) * RENDER_W;
+    set({
+      highlight: { kind: 'capitals', id: pair.to, pair }, detailMini: true,
+      focus: { x: (ax + dx / 2 + RENDER_W) % RENDER_W, y: (ay + by) / 2, zoom: 0, rev: (get().focus?.rev ?? 0) + 1, fit: { w: Math.abs(dx), h: Math.abs(by - ay) } },
+    });
+  },
+  detailMini: false,
+  setDetailMini: (detailMini) => set({ detailMini }),
   cardsCollapsed: false,
   setCardsCollapsed: (cardsCollapsed) => set(cardsCollapsed ? { cardsCollapsed } : { cardsCollapsed, drawer: null }),
   drawer: null,
@@ -517,13 +535,17 @@ export const useWorldStore = create<WorldState>((set, get) => ({
   setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
 
   setYear: (year) => set({ year }),
-  // 特産の産地の強調は、選んだ国の詳細から出すものなので、国を替えたら消す
-  selectPolity: (polity, at = null) => set({ polity, popupAt: polity === null ? null : at, detailFrom: polity === null || at ? null : get().detailFrom, ...(get().highlight?.kind === 'province' && polity !== get().polity ? { highlight: null } : {}) }),
+  // 特産の産地・新旧の首都の強調は、選んだ国の詳細から出すものなので、国を替えたら消す
+  selectPolity: (polity, at = null) => set({ polity, popupAt: polity === null ? null : at, detailFrom: polity === null || at ? null : get().detailFrom, ...(polity !== get().polity && (get().highlight?.kind === 'province' || get().highlight?.kind === 'capitals') ? { highlight: null } : {}) }),
   detailFrom: null,
   detailRev: 0,
   openNation: (id, narrow) => {
     const { drawer, detailRev } = get();
-    if (!narrow || !drawer) return get().selectPolity(id);
+    if (!narrow || !drawer) {
+      get().selectPolity(id);
+      if (get().layer !== 'political') set({ layer: 'political' });
+      return;
+    }
     // 動かした小窓の位置は忘れる（画面の外に寄せたままだと、移った先が見えない）
     set({ polity: id, popupAt: null, popupPos: null, drawer: null, highlight: null, layer: 'political', detailFrom: drawer, detailRev: detailRev + 1 });
   },
@@ -578,7 +600,8 @@ useWorldStore.subscribe((st, prev) => {
 // 年は年送り・再生・取り消し・やり直しなど多くの操作で変わるので、操作ごとではなく、状態が変わったここで 1 か所にまとめて確かめる
 useWorldStore.subscribe((st, prev) => {
   const hl = st.highlight;
-  if (hl?.kind !== 'province' || !st.history) return;
+  if ((hl?.kind !== 'province' && hl?.kind !== 'capitals') || !st.history) return;
   if (st.year === prev.year && st.polity === prev.polity && st.history === prev.history && st.sessionRev === prev.sessionRev && hl === prev.highlight) return;
-  if (!placeLit(st.history, st.polity, st.year, hl.id, hl.good)) useWorldStore.setState({ highlight: null });
+  // 新旧の首都は、その遷都の年より前や、やり直して遷都がなくなった歴史では消す（次の作業 43 周目）
+  if (hl.kind === 'capitals' ? !capitalPairLit(st.history, st.polity, st.year, hl.pair) : !placeLit(st.history, st.polity, st.year, hl.id, hl.good)) useWorldStore.setState({ highlight: null });
 });

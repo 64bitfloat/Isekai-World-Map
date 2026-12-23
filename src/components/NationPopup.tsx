@@ -19,6 +19,7 @@ import { CapitalSection, PersonsSection, RenamedCitiesSection, RuinSection } fro
 import { polityNameOf, polityTitleOf } from './names';
 import { RenamePanel, type RenameTarget } from './RenamePanel';
 import { faithNotes } from '../engine/faithNotes';
+import { CompareSummary, NationCompare, capitalName } from './NationCompare';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
 const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
@@ -120,6 +121,12 @@ export function NationPopup() {
     setSeenRev(detailRev);
     setTab('overview');
   }
+  // 歴史のタブの中: 年代記 / 前後の比較（次の作業 43 周目。タブの数は 5 つのまま増やさない）
+  const [histView, setHistView] = useState<'chronicle' | 'compare'>('chronicle');
+  const highlight = useWorldStore((s) => s.highlight);
+  const detailMini = useWorldStore((s) => s.detailMini);
+  const setDetailMini = useWorldStore((s) => s.setDetailMini);
+  const showCapitals = useWorldStore((s) => s.showCapitals);
   const [rename, setRename] = useState<RenameTarget | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
@@ -193,6 +200,8 @@ export function NationPopup() {
   };
 
   const p = history.polities[polity];
+  // 狭い画面で新旧の首都を地図に出している間は、地図を覆わないように帯だけにする（中身は残し、戻ると同じ位置から読める）
+  const mini = narrow && detailMini && highlight?.kind === 'capitals' ? highlight.pair : null;
   const snap = snapshotAt(history, year);
   const cur = politiesAt(history, year).find((x) => x.id === polity);
   // 成立前・存続中・滅亡後（次の作業 41 周目）: 国のない年は称号を付けず（称号はその年の区画の数で決まる）、状態を全部のタブの上に出す
@@ -211,11 +220,21 @@ export function NationPopup() {
     <div
       ref={ref}
       className={`paper sheet absolute z-20 flex w-[min(400px,calc(100%-1.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${pos ? '' : 'left-3 top-3'} ${(popupAt || popupPos) && !pos ? 'invisible' : ''}`}
-      style={{ height: POPUP_H, ...(pos ? { left: pos.left, top: pos.top } : {}) }}
+      style={{ height: mini ? 'auto' : POPUP_H, ...(pos ? { left: pos.left, top: pos.top } : {}) }}
       role="dialog"
       data-nation-popup=""
       aria-label={`${polityNameOf(history, polity)}の詳細`}
     >
+      {mini && (
+        <div className="space-y-1.5 p-2.5 text-[11px]" data-testid="capitals-mini">
+          <p className="text-slate-200"><b>{polityNameOf(history, polity)}</b> {mini.year} 年の遷都: 旧首都 {capitalName(history, mini.from, mini.year)} → 新首都 {capitalName(history, mini.to, mini.year)}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setDetailMini(false)} className={`${BTN} min-h-11 flex-1`}>詳細に戻る</button>
+            <button type="button" onClick={() => showCapitals(null)} className={`${BTN} min-h-11`}>印を消す</button>
+          </div>
+        </div>
+      )}
+      <div className={mini ? 'hidden' : 'contents'}>
       {narrow && detailFrom && (
         <button type="button" onClick={() => setDrawer(detailFrom)} className="flex min-h-11 shrink-0 items-center gap-1 border-b border-slate-700/70 px-2 text-left text-xs font-bold text-sky-300 hover:bg-slate-800" data-testid="back-to-list">
           <ChevronLeft className="h-4 w-4" aria-hidden /> {BACK_NAME[detailFrom]}へ戻る
@@ -333,6 +352,7 @@ export function NationPopup() {
             )}
           </dl>
         )}
+        <CompareSummary h={history} id={polity} year={year} onOpen={() => { setTab('history'); setHistView('compare'); }} />
         <div>
           <SectionTitle
             info={
@@ -388,7 +408,17 @@ export function NationPopup() {
         {cur ? <SpecialtiesSection h={history} id={polity} year={year} /> : <p className="text-[11px] text-slate-500">{phaseEmpty(history, polity, year, '特産')}</p>}
       </KeepScroll>
 
-      <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">
+      {tab === 'history' && (
+        <div className="flex shrink-0 gap-1.5 bg-slate-900 px-3 pt-2" role="group" aria-label="歴史の見方">
+          {([['chronicle', '年代記'], ['compare', '前後の比較']] as const).map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={histView === k} onClick={() => setHistView(k)} className={`rounded-full border px-3 py-0.5 text-[11px] max-sm:min-h-11 max-sm:flex-1 ${histView === k ? 'border-sky-600 bg-sky-950 font-bold text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
+          ))}
+        </div>
+      )}
+      <KeepScroll show={tab === 'history' && histView === 'compare'} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-900 p-3">
+        {tab === 'history' && histView === 'compare' && <NationCompare key={polity} h={history} id={polity} year={year} />}
+      </KeepScroll>
+      <KeepScroll show={tab === 'history' && histView === 'chronicle'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">
         <PersonsSection h={history} polity={polity} year={year} />
         <RuinSection h={history} polity={polity} year={year} />
         <SectionTitle>{phase === 'before' ? '年代記' : `年代記（${phase === 'after' && p.fell !== null ? `滅亡した ${p.fell}` : year} 年まで・戦争 ${wars.length} 回）`}</SectionTitle>
@@ -431,6 +461,7 @@ export function NationPopup() {
         )}
       </KeepScroll>
       </Fragment>
+      </div>
     </div>
   );
 }

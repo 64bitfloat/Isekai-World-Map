@@ -44,12 +44,12 @@ describe('国家一覧と詳細の行き来', () => {
     st().setDrawer('history'); st().openNation(7, true); expect(st().detailFrom).toBe('history');
     st().selectPolity(null); expect(st().detailFrom).toBeNull();
   });
-  it('広い画面: 一覧も地図の種類も小窓の位置もそのままで、国だけが替わる', () => {
+  it('広い画面: 一覧も小窓の位置もそのままで国が替わり、詳細の出る国家の地図に切り替わる（43 周目で変更）', () => {
     const popupPos = { left: 30, top: 40 };
     useWorldStore.setState({ drawer: 'nation', layer: 'atlas', popupPos });
     const rev = st().detailRev;
     st().openNation(4, false);
-    expect(st()).toMatchObject({ polity: 4, drawer: 'nation', layer: 'atlas', popupPos, detailFrom: null, detailRev: rev });
+    expect(st()).toMatchObject({ polity: 4, drawer: 'nation', layer: 'political', popupPos, detailFrom: null, detailRev: rev });
   });
   it('「戻る」は狭い画面で一覧から来たときだけ出し、一覧の説明も幅に合わせる', () => {
     const polity = politiesAt(isekai(), 3000)[0].id;
