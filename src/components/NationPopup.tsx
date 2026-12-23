@@ -20,6 +20,7 @@ import { polityNameOf, polityTitleOf } from './names';
 import { RenamePanel, type RenameTarget } from './RenamePanel';
 import { faithNotes } from '../engine/faithNotes';
 import { CompareSummary, NationCompare, capitalName } from './NationCompare';
+import { CohesionSummary, NationCohesion } from './NationCohesion';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
 const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
@@ -121,8 +122,8 @@ export function NationPopup() {
     setSeenRev(detailRev);
     setTab('overview');
   }
-  // 歴史のタブの中: 年代記 / 前後の比較（次の作業 43 周目。タブの数は 5 つのまま増やさない）
-  const [histView, setHistView] = useState<'chronicle' | 'compare'>('chronicle');
+  // 歴史のタブの中: 年代記 / 前後の比較（次の作業 43 周目）/ まとまり（44 周目）。タブの数は 5 つのまま増やさない
+  const [histView, setHistView] = useState<'chronicle' | 'compare' | 'cohesion'>('chronicle');
   const highlight = useWorldStore((s) => s.highlight);
   const detailMini = useWorldStore((s) => s.detailMini);
   const setDetailMini = useWorldStore((s) => s.setDetailMini);
@@ -353,6 +354,7 @@ export function NationPopup() {
           </dl>
         )}
         <CompareSummary h={history} id={polity} year={year} onOpen={() => { setTab('history'); setHistView('compare'); }} />
+        <CohesionSummary h={history} id={polity} year={year} onOpen={() => { setTab('history'); setHistView('cohesion'); }} />
         <div>
           <SectionTitle
             info={
@@ -410,13 +412,16 @@ export function NationPopup() {
 
       {tab === 'history' && (
         <div className="flex shrink-0 gap-1.5 bg-slate-900 px-3 pt-2" role="group" aria-label="歴史の見方">
-          {([['chronicle', '年代記'], ['compare', '前後の比較']] as const).map(([k, l]) => (
+          {([['chronicle', '年代記'], ['compare', '前後の比較'], ['cohesion', 'まとまり']] as const).map(([k, l]) => (
             <button key={k} type="button" aria-pressed={histView === k} onClick={() => setHistView(k)} className={`rounded-full border px-3 py-0.5 text-[11px] max-sm:min-h-11 max-sm:flex-1 ${histView === k ? 'border-sky-600 bg-sky-950 font-bold text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
           ))}
         </div>
       )}
       <KeepScroll show={tab === 'history' && histView === 'compare'} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-900 p-3">
         {tab === 'history' && histView === 'compare' && <NationCompare key={polity} h={history} id={polity} year={year} />}
+      </KeepScroll>
+      <KeepScroll show={tab === 'history' && histView === 'cohesion'} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-slate-900 p-3">
+        {tab === 'history' && histView === 'cohesion' && <NationCohesion key={polity} h={history} id={polity} year={year} />}
       </KeepScroll>
       <KeepScroll show={tab === 'history' && histView === 'chronicle'} className="min-h-0 flex-1 space-y-1 overflow-y-auto bg-slate-900 p-3">
         <PersonsSection h={history} polity={polity} year={year} />

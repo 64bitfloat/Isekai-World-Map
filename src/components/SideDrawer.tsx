@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { HistoryTab, NationTab } from './NationTab';
 import { AiPanel } from './AiPanel';
 import { BarChart3, Flag, Languages, MapPin, ScrollText, Settings2, Sparkles, X, type LucideIcon } from 'lucide-react';
@@ -6,6 +6,7 @@ import { LanguageTab, ReligionTab } from './LoreSections';
 import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
+import { WarStatsSection } from './WarStatsSection';
 import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
@@ -121,6 +122,14 @@ export function SideDrawer() {
   const phase = useWorldStore((s) => s.phase);
   const cur = TABS.find((t) => t.id === tab);
   const narrow = useNarrow();
+  // 幅の区分が変わったら（端末の回転・ウィンドウの大きさの変更）、描く前に引き出しと詳細の重なりを直す（次の作業 44 周目）。最初の表示では何もしない
+  const fitWidth = useWorldStore((s) => s.fitWidth);
+  const was = useRef(narrow);
+  useLayoutEffect(() => {
+    if (was.current === narrow) return;
+    was.current = narrow;
+    fitWidth(narrow);
+  }, [narrow, fitWidth]);
   return (
     <aside className="paper relative z-30 flex w-14 shrink-0 flex-col items-center gap-1 border-l border-slate-700 py-2">
       {TABS.map((t) => {
@@ -167,6 +176,7 @@ export function SideDrawer() {
         </KeepScroll>
         <KeepScroll show={tab === 'stats'} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
           {phase === 2 && <HistoryStats />}
+          {phase === 2 && <WarStatsSection />}
           <PlanetStats />
         </KeepScroll>
         <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 overflow-y-auto p-3">

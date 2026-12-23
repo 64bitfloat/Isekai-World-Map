@@ -143,6 +143,15 @@ interface WorldState {
   /** 右の引き出し（タブ）。選択カードと同じ右側を使うので、開くとカードは畳む */
   drawer: DrawerTab | null;
   setDrawer: (t: DrawerTab | null) => void;
+  /**
+   * 画面の幅の区分が変わった（端末の回転・ウィンドウの大きさの変更。次の作業 44 周目）。狭くなった時に国の詳細と引き出しが両方開いていれば、
+   * 詳細を覆う引き出しを畳み、一覧から選んだときと同じく戻り先を覚える。広く戻した時は、ここで畳んだ引き出しだけを開き直す
+   */
+  fitWidth: (narrow: boolean) => void;
+  /** 幅が狭くなって畳んだ引き出し（開き直す・別の国を一覧で選ぶ・詳細を閉じると忘れる） */
+  foldedDrawer: DrawerTab | null;
+  /** 畳んだ国家一覧を開き直した回数。幅で行の高さが変わるので、選んでいる国の行が見える所まで送る */
+  listReveal: number;
   /** 下の操作バーの補助の段（表示・やり直す）を畳むか */
   barCollapsed: boolean;
   setBarCollapsed: (v: boolean) => void;
@@ -529,7 +538,23 @@ export const useWorldStore = create<WorldState>((set, get) => ({
     // 言語・宗教の一覧を閉じたら、地図の分布のハイライトも消す
     const hk = get().highlight?.kind;
     const keep = drawer === 'language' || drawer === 'religion' ? ((drawer === 'language' ? hk === 'culture' || hk === 'demonLanguage' : hk === 'religion') ? get().highlight : null) : null;
-    set(drawer ? { drawer, cardsCollapsed: true, highlight: keep } : { drawer, highlight: null });
+    const reveal = drawer !== null && drawer === get().foldedDrawer ? { listReveal: get().listReveal + 1 } : {};
+    set(drawer ? { drawer, cardsCollapsed: true, highlight: keep, foldedDrawer: null, ...reveal } : { drawer, highlight: null });
+  },
+  foldedDrawer: null,
+  listReveal: 0,
+  fitWidth: (narrow) => {
+    const { drawer, foldedDrawer, detailFrom, polity, history, world, layer, highlight, listReveal } = get();
+    // 詳細は国家の地図の上にだけ出る。出ていなければ、引き出しは何も覆っていない
+    const detail = polity !== null && !!history?.polities[polity] && history.world === world && layer === 'political';
+    if (narrow) {
+      if (!detail || !drawer) return;
+      // 言語・宗教の分布の強調は、引き出しを閉じた時と同じく消す。詳細から出した印（産地・新旧の首都）は残す。寄せた小窓の位置は忘れる
+      const own = highlight?.kind === 'province' || highlight?.kind === 'capitals';
+      set({ drawer: null, detailFrom: drawer, foldedDrawer: drawer, popupPos: null, ...(own ? {} : { highlight: null }) });
+    } else if (foldedDrawer) {
+      set({ foldedDrawer: null, ...(detail && !drawer && detailFrom === foldedDrawer ? { drawer: foldedDrawer, detailFrom: null, cardsCollapsed: true, listReveal: listReveal + 1 } : {}) });
+    }
   },
   barCollapsed: true,
   setBarCollapsed: (barCollapsed) => set({ barCollapsed }),
@@ -547,7 +572,7 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       return;
     }
     // 動かした小窓の位置は忘れる（画面の外に寄せたままだと、移った先が見えない）
-    set({ polity: id, popupAt: null, popupPos: null, drawer: null, highlight: null, layer: 'political', detailFrom: drawer, detailRev: detailRev + 1 });
+    set({ polity: id, popupAt: null, popupPos: null, drawer: null, highlight: null, layer: 'political', detailFrom: drawer, detailRev: detailRev + 1, foldedDrawer: null });
   },
 
   setParams: (p) => set({ params: { ...get().params, ...p } }),

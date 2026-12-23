@@ -10,7 +10,7 @@ import { explainWealth } from '../engine/wealth';
 import { nationTraits, type NationTraits } from '../engine/nationTraits';
 import { eventClaims, NATURE_DESC, NATURE_LABEL, SUBJECT_DESC, SUBJECT_LABEL, type Claim, type ClaimNature, type ClaimSubject } from '../engine/claims';
 import { CONTACT_LABEL, REGISTER_LABEL, SPECIES_BASE, demonSettings, setDemonSettings, speciesName, type DemonSettings, type SpeciesId } from '../engine/demons';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 // 魔族の形態の設定（ブラウザに保存する。言語の接触の計算に使い、歴史の計算には影響しない）
 const DEMON_KEY = 'isekai-demon-settings';
@@ -747,6 +747,20 @@ export function NationTab() {
   const polity = useWorldStore((s) => s.polity);
   const openNation = useWorldStore((s) => s.openNation);
   const narrow = useNarrow();
+  // 幅が変わって畳んだ一覧を開き直した時は、行の高さが前と違うので、選んでいる国の行が隠れていたら見える所まで送る（次の作業 44 周目）
+  const listReveal = useWorldStore((s) => s.listReveal);
+  const picked = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!listReveal) return;
+    // 元のスクロール位置に戻す処理（KeepScroll）が次の描画まで続くので、その後に確かめる
+    let id = requestAnimationFrame(() => {
+      id = requestAnimationFrame(() => {
+        const el = picked.current, box = el?.closest('.overflow-y-auto')?.getBoundingClientRect(), r = el?.getBoundingClientRect();
+        if (el && box && r && (r.top < box.top + 24 || r.bottom > box.bottom)) el.scrollIntoView({ block: 'center' });
+      });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [listReveal]);
 
   if (!world) return null;
   if (!history || history.world !== world) return <Phase2Start />;
@@ -798,6 +812,7 @@ export function NationTab() {
               {rows.map((x) => (
                 <button
                   key={x.id}
+                  ref={polity === x.id ? picked : undefined}
                   type="button"
                   onClick={() => openNation(x.id, narrow)}
                   className={`flex w-full items-center gap-2 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-slate-800 max-sm:min-h-11 ${polity === x.id ? 'bg-amber-900/70' : ''} ${tier === 'major' ? 'text-xs font-bold text-slate-100' : tier === 'minor' ? 'text-[11px] text-slate-400' : 'text-xs text-slate-200'}`}
