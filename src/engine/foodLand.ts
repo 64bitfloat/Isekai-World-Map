@@ -116,16 +116,22 @@ export function foodLandText(c: NationFood): FoodText {
   const row = (k: FoodClass) => c.rows.find((r) => r.key === k)!, [H, B, D, N] = FOOD_CLASSES.map(row);
   const pair = (a: FoodRow, b: FoodRow) => tenthsText(a.tenths + b.tenths, a.provinces + b.provinces > 0, a.provinces + b.provinces < c.provinces);
   const none = c.rows.filter((r) => r.provinces === 0).map((r) => `「${FOOD_NAME[r.key]}」`), odd = D.human + N.human;
+  const held = [D, N].filter((r) => r.provinces > 0).map((r) => `「${FOOD_NAME[r.key]}」`); // 領内にある分類だけを書く（47 周目の P2-2）
   const few = [...(c.demon < 1 ? ['魔族'] : []), ...(c.human < 1 ? ['人間'] : [])];
   return {
     lead: `${c.year} 年の領土 ${c.provinces} 州を、採れる食料で 4 つに分けた。割合は領土の面積に対するもの`,
     sums: `人間向けが採れる土地は ${pair(H, B)}、魔族向けが採れる土地は ${pair(B, D)}（どちらも「両方」を含む）`,
     zero: none.length ? `${none.join('')}の 0% は、条件に当たる州が領内にないという意味。住民がいないという意味ではない` : null,
     people: `住民は人間 ${people(c.human)}・魔族 ${people(c.demon)}（魔族は概算）。${few.length ? `${few.join('と')}はほぼいないが、` : ''}土地の割合は食料の条件だけで決まり、住民の数とは別`,
-    gap: odd >= 1 ? `「${FOOD_NAME.demon}」と「${FOOD_NAME.none}」の州にも、人間が計 ${people(odd)}住む記録がある。人口の計算は、食べ物のマナを見ていない` : null,
+    gap: odd >= 1 ? `${held.join('と')}の州にも、人間が${held.length > 1 ? '計 ' : ' '}${people(odd)}住む記録がある。人口の計算は、食べ物のマナを見ていない` : null,
     range: `境目を半分か 2 倍にしたときの幅: ${FOOD_CLASSES.map((k) => { const [a, b] = c.range[k].map(pct0); return `${FOOD_NAME[k]} ${a === b ? a : `${a}〜${b}`}`; }).join('、')}`,
   };
 }
+/** 丸めた値だけでは境目のどちら側か読めないときに、判定の結果を添える（47 周目の P2-1）。over = 境目を満たす側か */
+export const edgeText = (v: number, digits: number, edge: number, over: (x: number) => boolean, yes: string, no: string): string => {
+  const shown = v.toFixed(digits);
+  return over(v) === over(Number(shown)) ? shown : `${shown}（${edge}${over(v) ? yes : no}）`;
+};
 /** 区画 1 つの元の値と分類 */
 export const provinceFoodText = (x: ProvinceFood & { key: FoodClass }): string =>
-  `魔性生物量 ${x.mana.toFixed(2)}・収容力は農耕 ${x.farm.toFixed(1)}・牧畜 ${x.herd.toFixed(1)}・漁労 ${x.fish.toFixed(1)} → 人間が食べられる分 ${humanFood(x).toFixed(1)}`;
+  `魔性生物量 ${edgeText(x.mana, 2, FL.manaMax, (v) => v > FL.manaMax, '超', '以下')}・収容力は農耕 ${x.farm.toFixed(1)}・牧畜 ${x.herd.toFixed(1)}・漁労 ${x.fish.toFixed(1)} → 人間が食べられる分 ${edgeText(humanFood(x), 1, FL.humanMin, (v) => v >= FL.humanMin, '以上', '未満')}`;

@@ -7,6 +7,7 @@ import { useWorldStore, type DrawerTab } from '../store/useWorldStore';
 import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { WarStatsSection } from './WarStatsSection';
+import { CrystalSpreadSection } from './CrystalBalance';
 import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
@@ -177,6 +178,7 @@ export function SideDrawer() {
         <KeepScroll show={tab === 'stats'} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-3">
           {phase === 2 && <HistoryStats />}
           {phase === 2 && <WarStatsSection />}
+          {phase === 2 && <CrystalSpreadSection />}
           <PlanetStats />
         </KeepScroll>
         <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 overflow-y-auto p-3">

@@ -22,6 +22,7 @@ import { faithNotes } from '../engine/faithNotes';
 import { CompareSummary, NationCompare, capitalName } from './NationCompare';
 import { CohesionSummary, NationCohesion } from './NationCohesion';
 import { OverseasView, TradeDepsView, WaterDepsView } from './NationDeps';
+import { NationCrystalBalance } from './CrystalBalance';
 import { NationFoodLand } from './NationFoodLand';
 import { CultureRemains } from './CultureRemains';
 import { landNeighbors } from '../engine/nationDeps';
@@ -404,6 +405,7 @@ export function NationPopup() {
         {cur ? (
           <>
             <TraitsSection h={history} id={polity} year={year} />
+            <NationCrystalBalance h={history} id={polity} year={year} />
             <NationFoodLand key={`food-${polity}`} h={history} id={polity} year={year} />
             {snap.culture[snap.capital[polity]] >= 0 && (
               <div>

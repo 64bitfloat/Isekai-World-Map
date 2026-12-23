@@ -1250,7 +1250,7 @@ export const CRYSTAL_DEMAND = 3.5e-12;
 export const MINE_CAPACITY = 3 * CRYSTAL_DEMAND;
 export const MIL_DEMAND = 0.5 * CRYSTAL_DEMAND;
 export const WAR_MULT = 3;
-const RESERVE_YEARS = 30;
+export const RESERVE_YEARS = 30;
 export const MIL_BONUS = 0.4;
 /** 魔石の充足率（産業 + 軍事への配分 / 需要）がこれ未満なら、鉱床があっても魔石を求める動機になる */
 const CRYSTAL_SHORT = 0.5;
