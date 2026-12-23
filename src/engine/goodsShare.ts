@@ -154,11 +154,17 @@ export function goodsAt(h: History, year: number): GoodsYear {
   return hit;
 }
 
-/** (6) 国ごとに、交易網を通って届く国と日数 */
-function reaches(h: History, year: number, nations: readonly number[]): GoodsYear['reach'] {
+/** (6) の道の網: 交易網の区間の日数（運ぶ手間の日数）と、最近戦った国の組。道のり・中継地の推定（tradeRoutes.ts）も同じものを使う */
+export interface TradeNet {
+  next: { to: number; days: number }[][];
+  foes: Map<number, Set<number>>;
+  /** 国 id の領内から、avoid の国の領内を通らずに行ける国ごとの日数と、州ごとの 1 つ手前の州（出発の州は −1）、国ごとの着いた州 */
+  walk: (id: number, avoid: ReadonlySet<number>) => { days: Map<number, number>; prev: Int32Array; entry: Map<number, number> };
+}
+export function tradeNet(h: History, year: number, nations: readonly number[], p: { hostileYears: number; water: number } = TS): TradeNet {
   const s = snapshotAt(h, year), P = h.map.provinces, n = P.length, next: { to: number; days: number }[][] = P.map(() => []);
   for (const e of tradeAt(h, s.year).edges) {
-    const wet = edgeByWater(h, e) ? TS.water : 1, r = e.ocean === undefined ? null : h.oceanRoutes![e.ocean];
+    const wet = edgeByWater(h, e) ? p.water : 1, r = e.ocean === undefined ? null : h.oceanRoutes![e.ocean];
     for (const [a, b] of [[e.a, e.b], [e.b, e.a]] as const) {
       let cost = Infinity;
       if (r) {
@@ -169,12 +175,12 @@ function reaches(h: History, year: number, nations: readonly number[]): GoodsYea
     }
   }
   const foes = new Map<number, Set<number>>(nations.map((id) => [id, new Set()]));
-  for (const [key, ys] of warYears(h)) if (ys.some((w) => w <= s.year && w > s.year - TS.hostileYears)) {
+  for (const [key, ys] of warYears(h)) if (ys.some((w) => w <= s.year && w > s.year - p.hostileYears)) {
     const [a, b] = key.split(':').map(Number);
     foes.get(a)?.add(b); foes.get(b)?.add(a);
   }
   const walk = (id: number, avoid: ReadonlySet<number>) => {
-    const d = new Float64Array(n).fill(Infinity), done = new Uint8Array(n), out = new Map<number, number>();
+    const d = new Float64Array(n).fill(Infinity), done = new Uint8Array(n), prev = new Int32Array(n).fill(-1), out = new Map<number, number>(), entry = new Map<number, number>();
     for (let i = 0; i < n; i++) if (s.owner[i] === id) d[i] = 0;
     for (;;) {
       let u = -1;
@@ -182,13 +188,19 @@ function reaches(h: History, year: number, nations: readonly number[]): GoodsYea
       if (u < 0) break;
       done[u] = 1;
       const o = s.owner[u];
-      if (o >= 0 && o !== id && !out.has(o)) out.set(o, d[u]);
-      for (const e of next[u]) if (!avoid.has(s.owner[e.to]) && d[u] + e.days < d[e.to]) d[e.to] = d[u] + e.days;
+      if (o >= 0 && o !== id && !out.has(o)) { out.set(o, d[u]); entry.set(o, u); }
+      for (const e of next[u]) if (!avoid.has(s.owner[e.to]) && d[u] + e.days < d[e.to]) { d[e.to] = d[u] + e.days; prev[e.to] = u; }
     }
-    return out;
+    return { days: out, prev, entry };
   };
+  return { next, foes, walk };
+}
+
+/** (6) 国ごとに、交易網を通って届く国と日数 */
+function reaches(h: History, year: number, nations: readonly number[]): GoodsYear['reach'] {
+  const { foes, walk } = tradeNet(h, year, nations);
   const none = new Set<number>();
-  return new Map(nations.map((id) => { const f = foes.get(id)!, any = walk(id, none); return [id, { any, open: f.size ? walk(id, f) : any }]; }));
+  return new Map(nations.map((id) => { const f = foes.get(id)!, any = walk(id, none).days; return [id, { any, open: f.size ? walk(id, f).days : any }]; }));
 }
 
 /** 全部の国の割合を解く。p・specs は測定・試験・感度の確認用に差し替えられる（控えには入れない）。known = 係数によらない、届く国の一覧（解き直しを省く） */

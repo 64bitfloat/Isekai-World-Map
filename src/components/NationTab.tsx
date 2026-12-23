@@ -79,6 +79,7 @@ import { factionText, nationFaction } from '../engine/factions';
 import { nationTech, techText } from '../engine/techSpread';
 import { nationPriceText, priceRanges, rangeText } from '../engine/goodsPrice';
 import { tiesText } from '../engine/dynasticTies';
+import { routesText } from '../engine/tradeRoutes';
 
 export const fmtPop = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万人` : `${Math.round(v / 1e4)}万人`);
 
@@ -392,6 +393,12 @@ export function PriceLevelLine({ h, id, year }: { h: History; id: number; year: 
 export function TiesLine({ h, id, year, testId = 'nation-ties' }: { h: History; id: number; year: number; testId?: string }) {
   const t = tiesText(h, id, year, (x) => polityNameOf(h, x));
   return t && <EstimateLine name="婚姻と人質の素地" t={t} data-testid={testId} data-state={t.state} />;
+}
+
+/** 次の作業 38 周目: 交易の道の中継地と、最近戦った国の領内を避ける道の推定（tradeRoutes.ts の結果をそのまま出す。表示専用の計算はしない） */
+export function RoutesLine({ h, id, year }: { h: History; id: number; year: number }) {
+  const t = routesText(h, id, year, (x) => polityNameOf(h, x));
+  return t && <EstimateLine name="交易の道と中継地" t={t} data-testid="nation-routes" data-state={t.state} />;
 }
 
 /** 次の作業 32 周目: 魔石の残存年数・枯渇の時期・代替の推定（crystalDepletion.ts の結果をそのまま出す。表示専用の計算はしない） */
@@ -1077,6 +1084,7 @@ export function TraitsSection({ h, id, year }: { h: History; id: number; year: n
       <TechLine h={h} id={id} year={year} />
       <PriceLevelLine h={h} id={id} year={year} />
       <TiesLine h={h} id={id} year={year} />
+      <RoutesLine h={h} id={id} year={year} />
     </div>
   );
 }
