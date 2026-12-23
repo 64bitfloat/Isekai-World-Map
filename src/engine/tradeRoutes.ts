@@ -58,7 +58,8 @@ export interface NationRoute {
 }
 
 const netCache = new WeakMap<History, Map<string, TradeNet>>();
-const netOf = (h: History, s: Snapshot, p: RouteParams): TradeNet => {
+/** 道の網（年と係数ごとの控え）。交易路の依存の評価（nationDeps.ts）も同じ網を使う */
+export const netOf = (h: History, s: Snapshot, p: RouteParams): TradeNet => {
   const m = netCache.get(h) ?? netCache.set(h, new Map()).get(h)!, key = `${s.year}:${p.hostileYears}:${p.water}:${h.events.length}`;
   return m.get(key) ?? m.set(key, tradeNet(h, s.year, Array.from(s.capital).flatMap((c, id) => (c >= 0 ? [id] : [])), p)).get(key)!;
 };

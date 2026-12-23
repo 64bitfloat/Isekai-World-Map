@@ -21,6 +21,8 @@ import { RenamePanel, type RenameTarget } from './RenamePanel';
 import { faithNotes } from '../engine/faithNotes';
 import { CompareSummary, NationCompare, capitalName } from './NationCompare';
 import { CohesionSummary, NationCohesion } from './NationCohesion';
+import { OverseasView, TradeDepsView, WaterDepsView } from './NationDeps';
+import { landNeighbors } from '../engine/nationDeps';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
 const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
@@ -71,11 +73,11 @@ const BACK_NAME: Record<DrawerTab, string> = { nation: '国家一覧', language:
  * 隣国の行。広い画面では行を押すとその国へ移る。狭い画面では根拠が 1 行に収まらないので、押すと折り返して全文を出し、
  * その中のボタンで移る（次の作業 42 周目）。閉じた行には省略記号と下向きの矢印を出す
  */
-export function NeighborRow({ h, n, onOpen, initialOpen = false }: { h: History; n: NationTraits['neighbors']['list'][number]; onOpen: () => void; initialOpen?: boolean }) {
+export function NeighborRow({ h, n, onOpen, initialOpen = false, sea = false }: { h: History; n: NationTraits['neighbors']['list'][number]; onOpen: () => void; initialOpen?: boolean; /** 陸では接さず、近海の海路だけで隣り合う */ sea?: boolean }) {
   const narrow = useNarrow();
   const [open, setOpen] = useState(initialOpen);
   const full = narrow && open;
-  const basis = `戦争 ${n.wars} 回${Number.isFinite(n.lastWar) ? `（最後 ${n.lastWar} 年）` : ''}${n.sameFaith ? '・同じ国教' : ''}${n.tradeLinks > 0 ? `・交易路 ${n.tradeLinks}` : ''}`;
+  const basis = `${sea ? '近海を挟む・' : ''}戦争 ${n.wars} 回${Number.isFinite(n.lastWar) ? `（最後 ${n.lastWar} 年）` : ''}${n.sameFaith ? '・同じ国教' : ''}${n.tradeLinks > 0 ? `・交易路 ${n.tradeLinks}` : ''}`;
   return (
     <li className="rounded-lg border border-slate-800 bg-slate-950/60">
       <button
@@ -124,6 +126,8 @@ export function NationPopup() {
   }
   // 歴史のタブの中: 年代記 / 前後の比較（次の作業 43 周目）/ まとまり（44 周目）。タブの数は 5 つのまま増やさない
   const [histView, setHistView] = useState<'chronicle' | 'compare' | 'cohesion'>('chronicle');
+  // 外交のタブの中: 隣国 / 海の向こう / 川 / 通り道（45 周目）
+  const [diploView, setDiploView] = useState<'near' | 'sea' | 'river' | 'route'>('near');
   const highlight = useWorldStore((s) => s.highlight);
   const detailMini = useWorldStore((s) => s.detailMini);
   const setDetailMini = useWorldStore((s) => s.setDetailMini);
@@ -212,6 +216,7 @@ export function NationPopup() {
   const wars = events.filter((e) => e.kind === 'war');
   const parent = p.parent >= 0 ? p.parent : null;
   const traits = cur ? nationTraits(history, polity, year) : null;
+  const byLand = cur ? landNeighbors(history, polity, year) : null;
   // 教国の成立理由と現在のずれ・代理表示（国教・言語）と多数派のずれの説明（表示だけ。faithNotes）
   const notes = cur ? faithNotes(history, polity, year) : [];
   // 次の作業 9 周目（監査 C08）: 水辺・灌漑の州を持たない商業共和国の、成立時の根拠と現状の区別（表示だけ）
@@ -433,7 +438,19 @@ export function NationPopup() {
         ))}
       </KeepScroll>
 
-      <KeepScroll show={tab === 'diplomacy'} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
+      {tab === 'diplomacy' && (
+        <div className="flex shrink-0 gap-1 bg-slate-900 px-3 pt-2" role="group" aria-label="外交の見方">
+          {([['near', '隣国'], ['sea', '海の向こう'], ['river', '川の上下'], ['route', '通り道']] as const).map(([k, l]) => (
+            <button key={k} type="button" aria-pressed={diploView === k} onClick={() => setDiploView(k)} className={`whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] max-sm:min-h-11 max-sm:flex-1 max-sm:px-1 ${diploView === k ? 'border-sky-600 bg-sky-950 font-bold text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'}`}>{l}</button>
+          ))}
+        </div>
+      )}
+      {([['sea', OverseasView], ['river', WaterDepsView], ['route', TradeDepsView]] as const).map(([k, View]) => (
+        <KeepScroll key={`${k}-${polity}`} show={tab === 'diplomacy' && diploView === k} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
+          {tab === 'diplomacy' && diploView === k && <View h={history} id={polity} year={year} />}
+        </KeepScroll>
+      ))}
+      <KeepScroll show={tab === 'diplomacy' && diploView === 'near'} className="min-h-0 flex-1 space-y-3 overflow-y-auto bg-slate-900 p-3">
         {traits ? (
           <>
             <div>
@@ -456,7 +473,7 @@ export function NationPopup() {
                   .slice()
                   .sort((a, b) => b.wars - a.wars)
                   .map((n) => (
-                    <NeighborRow key={`${polity}-${n.id}`} h={history} n={n} onOpen={() => selectPolity(n.id, popupAt)} />
+                    <NeighborRow key={`${polity}-${n.id}`} h={history} n={n} sea={!byLand!.has(n.id)} onOpen={() => selectPolity(n.id, popupAt)} />
                   ))}
               </ul>
             </div>

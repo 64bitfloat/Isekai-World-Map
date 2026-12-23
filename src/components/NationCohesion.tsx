@@ -2,7 +2,7 @@
 //  1. 統治の届かない土地・新しく加わった土地  2. 首都から遠い人口  3. 割れる条件（いまの値と、要る値）  4. 実際に割れた・割れなかった記録
 // 別々の内訳のまま並べ、一つの点数にはまとめない。条件（起こりうること）と記録（起きたこと）は欄を分ける
 import { useMemo, useState, type ReactNode } from 'react';
-import { CONQUEST_MEMORY, HISTORY_YEARS, SECESSION_ALIEN, SECESSION_FAR, STATE_POP, type History } from '../engine/history';
+import { CONQUEST_MEMORY, HISTORY_STEP, HISTORY_YEARS, REVOLT_POP, SECESSION_ALIEN, SECESSION_FAR, SECESSION_POP, STATE_POP, secessionPopThreshold, type History } from '../engine/history';
 import { CO, CO_RULE, bandNote, crisisHistory, nationCohesion, type BandKey, type Check, type Cohesion, type CrisisRecord, type Part } from '../engine/nationCohesion';
 import { phaseEmpty } from '../engine/polityPhase';
 import { eventFaithText } from '../engine/faithNames';
@@ -11,6 +11,7 @@ import { POP_SCOPE, term } from './terms';
 import { BTN, InfoTip, SectionTitle } from './ui';
 
 const pct = (v: number) => `${(v * 100).toFixed(1)}%`;
+const man = (v: number) => Number((v / 1e4).toFixed(1));
 const days = (v: number) => (Number.isFinite(v) ? `${v.toFixed(0)} 日` : '領内をたどって届かない');
 
 /** 概要に出す 1 行: 別々の二つの数と、内訳を開くボタン */
@@ -98,7 +99,7 @@ function Risks({ c }: { c: Cohesion }) {
         条件に入る値: 範囲の外の区画 {pct(r.over)}・{CONQUEST_MEMORY} 年以内に力で取られた区画 {pct(r.conq)}・征服の勢い {r.momentum.toFixed(2)}・征服の記憶と今の勢いの差 {r.heir.toFixed(2)}
       </p>
       <RiskCard
-        testId="risk-civil" title="1. 継承争いが内戦になる" when={`継承争い（危機）は、10 年ごとに ${pct(r.crisisP)} の確率で起きる`}
+        testId="risk-civil" title="1. 継承争いが内戦になる" when={`継承の危機が続いていないとき、${HISTORY_STEP} 年ごとに判定。現在の条件なら ${pct(r.crisisP)}`}
         result={civil.met ? <>条件がそろっている。継承争いが起きたとき、内戦で割れる確率は <b>{pct(civil.p)}</b>（最大 {civil.parties} か国が分かれる）</> : <>条件がそろわないので、継承争いが起きても内戦の判定はない</>}
       >
         <CheckLine what="区画の数" c={civil.size} unit="区画" />
@@ -119,9 +120,10 @@ function Risks({ c }: { c: Cohesion }) {
         </>}
       >
         <CheckLine what="区画の数" c={s.size} unit="区画" />
-        <Line>遠すぎる区画（到達範囲の {SECESSION_FAR} 倍 = {(c.reach * SECESSION_FAR).toFixed(0)} 日超）: {s.far}</Line>
-        <Line>民族も信仰も首都と違い、{(c.reach * SECESSION_ALIEN).toFixed(0)} 日より遠い区画: {s.alien}</Line>
-        <Line>{CONQUEST_MEMORY} 年以内に力で取られた、民族の違う区画: {s.revoltCrisis}（候補になるのは、継承の危機か、征服の勢いが {CO_RULE.weak} 未満のとき。{s.weak ? 'いまは勢いが足りず、候補に入る' : 'いまは勢いがあり、危機でなければ候補に入らない'}）</Line>
+        <Line>遠すぎる区画（到達範囲の {SECESSION_FAR} 倍 = {(c.reach * SECESSION_FAR).toFixed(0)} 日超。領内をたどって届かない区画も含む）{c.bands.filter((b) => b.key === 'far' || b.key === 'cut').reduce((a, b) => a + b.provinces, 0)} 区画のうち、人口条件を満たすもの: {s.far} 区画</Line>
+        <Line>民族も信仰も首都と違い、{(c.reach * SECESSION_ALIEN).toFixed(0)} 日より遠く、人口条件を満たす区画: {s.alien}</Line>
+        <Line>{CONQUEST_MEMORY} 年以内に力で取られた、民族が違い、人口条件（反乱）を満たす区画: {s.revoltCrisis}（候補になるのは、継承の危機か、征服の勢いが {CO_RULE.weak} 未満のとき。{s.weak ? 'いまは勢いが足りず、候補に入る' : 'いまは勢いがあり、危機でなければ候補に入らない'}）</Line>
+        <li className="pl-2 text-[10px] text-slate-400" data-testid="secession-pop">人口条件: {POP_SCOPE.human}が {man(secessionPopThreshold(SECESSION_POP))} 万人（反乱は {man(secessionPopThreshold(REVOLT_POP))} 万人）を超える。乾燥気候で水源のない区画は {man(secessionPopThreshold(SECESSION_POP, true))} 万人（反乱は {man(secessionPopThreshold(REVOLT_POP, true))} 万人）。小さな区画は遠くても候補にならない。</li>
       </RiskCard>
     </div>
   );
@@ -133,6 +135,7 @@ function CrisisList({ h, id, year, alive }: { h: History; id: number; year: numb
   const { records, now } = useMemo(() => crisisHistory(h, id, year), [h, id, year, h.snapshots.length]);
   const [all, setAll] = useState(false);
   const shown = all ? records : records.slice(0, PAGE), count = (k: CrisisRecord['kind']) => records.filter((r) => r.kind === k).length, split = records.filter((r) => r.split).length;
+  const floor = <p className="mb-1 text-[10px] text-slate-400" data-testid="crisis-floor">継承の危機は、内戦になったときか、その最中の戦争・独立の記録があるときしか分からない。ほかにも耐えた危機がありうるので、割れなかった回数は下限。</p>;
   return (
     <div data-testid="crisis-history" data-split={split} data-held={records.length - split}>
       <SectionTitle
@@ -147,11 +150,12 @@ function CrisisList({ h, id, year, alive }: { h: History; id: number; year: numb
         実際に起きた危機と結果（{year} 年までの記録）
       </SectionTitle>
       {alive && <p className="mb-1 text-[11px] text-slate-300" data-testid="crisis-now" data-now={now}>{now === 'yes' ? `${year} 年は、継承の危機の最中` : now === 'no' ? `${year} 年は、継承の危機ではない（この年の戦争・独立の記録から）` : `${year} 年に継承の危機の最中かどうかは、記録からは分からない`}。</p>}
-      {records.length === 0 ? <p className="text-[11px] text-slate-400" data-testid="crisis-none">割れた記録も、危機に耐えた記録もない。</p> : (
+      {records.length === 0 ? <><p className="text-[11px] text-slate-400" data-testid="crisis-none">割れた記録も、危機に耐えた記録もない。</p>{floor}</> : (
         <>
           <p className="mb-1 text-[11px] text-slate-200">
-            <b>割れた {split} 回</b>（内戦 {count('civilwar')}・中央崩壊 {count('collapse')}・独立 {count('secession')}）／<b>割れなかった {records.length - split} 回</b>（首都を失って残った {count('held')}・継承の危機 {count('crisis')}）
+            <b>割れた {split} 回</b>（内戦 {count('civilwar')}・中央崩壊 {count('collapse')}・独立 {count('secession')}）／{records.length > split ? <><b>割れなかった記録は少なくとも {records.length - split} 回</b>（首都を失って残った {count('held')}・継承の危機 {count('crisis')} 以上）</> : <b>割れなかった記録なし</b>}
           </p>
+          {floor}
           <ul className="space-y-1">
             {shown.map((r) => (
               <li key={`${r.kind}-${r.events[0]}`} className="rounded border border-slate-800 bg-slate-950/60 px-2 py-1 text-[11px]" data-testid="crisis-record" data-kind={r.kind} data-year={r.year}>
