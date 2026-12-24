@@ -125,6 +125,26 @@ describe('P1-5 AI の根拠検査は対象範囲と時点を照合する', () =>
     for (const e of ctx.evidence.filter((x) => x.label.startsWith('この州の出来事の計算値:'))) expect(e.nature).toBe('computed');
     for (const e of ctx.evidence) expect(scopeMatches(ctx, e)).toBeNull();
   });
+  it('人の移動の記録は移動の年の出来事として渡し、参照年の状態と偽らず、根拠として引ける（50 周目の CI 修正）', () => {
+    let past = 0;
+    for (const y of years) for (let i = 0; i < h.map.provinces.length; i += 10) {
+      const c = h.map.provinces[i].center;
+      const x = buildPointContext(h.world, h, c % g.W, Math.floor(c / g.W), y);
+      for (const e of x.evidence) expect(scopeMatches(x, e)).toBeNull();
+      for (const e of x.evidence.filter((q) => q.ref?.startsWith('mig:'))) {
+        const r = h.migrations![Number(e.ref!.slice(4))];
+        expect(e.scope.year).toBe(r.year);
+        expect(e.label).toContain(`${r.year}年`);
+        expect(e.group).toBe('因果');
+        if (r.year < y) past++;
+        const cite = (field: 'industry' | 'religion' | 'ecosystem') => checkProposals(x, [{ field, value: 'x', why: '人の移動から', evidence: [e.id] }])[0].rejected;
+        if (e.nature === 'computed') expect(cite('industry')).toBeNull();
+        // 使える項目は広げない
+        for (const f of ['religion', 'ecosystem'] as const) expect(cite(f)).toMatch(/関係しない/);
+      }
+    }
+    expect(past).toBeGreaterThan(0);
+  });
 });
 
 describe('P1-6 魔族の形態は設定で選べ、係数の感度を示す。声で話せない種族は声の共通語を持たない', () => {

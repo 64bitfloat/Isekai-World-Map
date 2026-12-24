@@ -214,6 +214,8 @@ const NAME_LABELS = /^(民族|言語|支配する国|国の成り立ち|民族�
 export function relevant(field: RecordField, e: Evidence): boolean {
   if (!FIELD_GROUPS[field].includes(e.group) && !(field === 'name' && e.group === '因果' && NAME_LABELS.test(e.label))) return false;
   if (field === 'name') return NAME_LABELS.test(e.label);
+  // 人の移動の記録は過去の出来事なので「因果」に置くが、使える項目は人の営みと同じ（生態系・宗教の根拠にはしない）
+  if (e.ref?.startsWith('mig:')) return field === 'climateCulture' || field === 'industry';
   if (field === 'religion' && e.group === '人の営み') return /宗教|民族|言語/.test(e.label);
   return true;
 }

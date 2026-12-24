@@ -414,8 +414,10 @@ export function buildPointContext(world: World, history: History | null, gx: num
           const a = auditMigrationClaim(hm, c, label);
           const r = hm.migrations![c.index];
           const grade = a.grade === 'recorded' ? '移動の記録どおり' : a.grade === 'unverifiable' ? `照合できない: ${a.unverifiable.join(' / ')}` : `記録と食い違う: ${a.problems.join(' / ')}`;
+          // 移動は過去の出来事で、参照年の状態ではない。「人の営み」（参照年の値だけ通す）ではなく、年代記と同じ「因果」に置き、
+          // ラベルにも移動の年を書く（次の作業 50 周目の CI 修正。common.ts の scopeMatches が対象と時点を照合する）。
           // ラベルは根拠ごとに一意（記録の番号を必ず入れる）
-          add('人の営み', `人の移動（${r.to === p ? '流入' : '流出'}。${grade}・mig:${c.index}）`, c.text, {
+          add('因果', `この州の人の移動: ${r.year}年 ${r.to === p ? '流入' : '流出'}（${grade}・mig:${c.index}）`, c.text, {
             nature: a.grade === 'recorded' ? 'computed' : 'inference', ref: `mig:${c.index}`, scope: { ...P_, year: r.year },
             quantities: [qty(r.year, '年', '人の移動の年', undefined, 1, 'year')],
           });
