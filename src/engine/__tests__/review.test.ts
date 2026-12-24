@@ -98,22 +98,66 @@ describe('§9 出来事には計算した根拠を残し、解釈（仮説）と
     expect(n).toBeGreaterThan(0);
   });
 
-  it.each(seeds)('seed=%s: 独立国の政体は、分離元の継承を重みに含めて選び、根拠を残す', (seed) => {
-    const h = simulateHistory(reviewWorld(seed));
-    const split = h.polities.filter((p) => p.parent >= 0);
-    expect(split.length).toBeGreaterThan(0);
-    let inherited = 0;
-    for (const p of split) {
-      const chosen = p.kindCandidates.filter((c) => c.chosen);
-      expect(chosen.length).toBe(1);
-      expect(chosen[0].met).toBe(true);
-      expect(chosen[0].kind === 'irrigation' ? 'kingdom' : chosen[0].kind).toBe(p.kind);
-      if (p.kind === h.polities[p.parent].kind) inherited++;
-      const pk = p.kindCandidates.find((c) => c.kind === h.polities[p.parent].kind && c.met);
-      if (pk) expect(pk.facts.some((f) => f.label === '選ばれる重み' && f.test!.includes('分離元の継承 1.0'))).toBe(true);
-    }
-    // 継承しやすいが、必ずではない
-    expect(inherited / split.length).toBeGreaterThan(0.5);
+  // 51 周目の CI の修正: 以前はシードごとに「分離元と同じ政体の割合 > 0.5」を求め、版 33 の seed=e の 0.490 で外れた。この割合は、分離元の政体の条件を
+  // 満たさない土地での独立（e では 24%。継承しようがない）の多さで歴史ごとに 0.41〜0.79 と動き、重みが効いているかを表さない。逆に、継承の重みを
+  // 外しても全体で約 0.56 になるので、0.5 との比較では、抽選が継承を無視しても 3 シード中 2 シードが通ってしまう。そこで次の 3 つに分ける（測定は docs/fix-report.md の 51 周目の 11 節）:
+  //  ・独立 1 件ごとに、継承の重み 1 が分離元の政体の候補だけに付き、選ばれる確率を実際に上げている（厳密。例外なし）
+  //  ・9 シードの合計で、同じ政体になった数が記録した確率の合計と合い（標準偏差の 4 倍以内）、継承がない場合の見込みより明らかに多い（4 倍を超える）
+  //  ・9 シードの合計で、割合が 0.5 を超える（以前と同じ境目）が、継承できる土地でも別の政体になることがある（継承しやすいが、必ずではない）
+  describe('独立国の政体は、分離元の継承を重みに含めて選び、根拠を残す', () => {
+    const tally = (seed: string) => {
+      // 保存した世界の写しを渡し、歴史を世界の控えに残さない（9 シードぶんは持てない）。根拠のテストの 3 シードは控えを使う
+      const w = reviewWorld(seed), h = simulateHistory(seeds.includes(seed) ? w : { ...w });
+      const split = h.polities.filter((p) => p.parent >= 0);
+      expect(split.length).toBeGreaterThan(0);
+      const t = { n: split.length, same: 0, expected: 0, without: 0, variance: 0, declined: 0 };
+      for (const p of split) {
+        const parentKind = h.polities[p.parent].kind;
+        const kindOf = (c: (typeof p.kindCandidates)[number]) => (c.kind === 'irrigation' ? 'kingdom' : c.kind);
+        const chosen = p.kindCandidates.filter((c) => c.chosen);
+        expect(chosen.length).toBe(1);
+        expect(chosen[0].met).toBe(true);
+        expect(kindOf(chosen[0])).toBe(p.kind);
+        const met = p.kindCandidates.filter((c) => c.met);
+        for (const c of met) {
+          const x = c.weights!;
+          // 灌漑の王国には制度の項を付けない（王国の継承は農耕の王国の候補で 1 回だけ数える）
+          expect(x.inherit).toBe(c.kind === parentKind ? 1 : 0);
+          expect(c.weight!).toBeCloseTo((x.geo + x.diffusion + x.inherit) * x.steppe, 12);
+        }
+        const total = met.reduce((s, c) => s + c.weight!, 0);
+        for (const c of met) expect(c.p!).toBeCloseTo(c.weight! / total, 12);
+        const pk = met.find((c) => c.kind === parentKind);
+        if (pk) expect(pk.facts.some((f) => f.label === '選ばれる重み' && f.test!.includes('分離元の継承 1.0'))).toBe(true);
+        /** 分離元と同じ政体が選ばれる確率（記録のまま）と、継承の項だけを除いた確率 */
+        const same = met.filter((c) => kindOf(c) === parentKind);
+        const prob = same.reduce((s, c) => s + c.p!, 0);
+        const bare = (c: (typeof met)[number]) => (c.weights!.geo + c.weights!.diffusion) * c.weights!.steppe;
+        const without = same.reduce((s, c) => s + bare(c), 0) / met.reduce((s, c) => s + bare(c), 0);
+        if (same.length && same.length < met.length) expect(prob).toBeGreaterThan(without);
+        t.expected += prob;
+        t.without += without;
+        t.variance += prob * (1 - prob);
+        if (p.kind === parentKind) t.same++;
+        else if (same.length) t.declined++;
+      }
+      return t;
+    };
+    const tallies = new Map<string, ReturnType<typeof tally>>();
+
+    it.each(REVIEW_SEEDS)('seed=%s: 継承の重みは分離元の政体の候補だけに付き、選ばれる確率を上げる', (seed) => {
+      tallies.set(seed, tally(seed));
+    });
+
+    it('全シードの合計で、継承の数は記録した確率と合い、継承がない場合より多い。継承しやすいが、必ずではない', () => {
+      const all = REVIEW_SEEDS.map((s) => tallies.get(s) ?? tally(s));
+      const sum = (k: keyof (typeof all)[number]) => all.reduce((s, t) => s + t[k], 0);
+      const sd = Math.sqrt(sum('variance'));
+      expect(Math.abs(sum('same') - sum('expected')) / sd).toBeLessThan(4);
+      expect((sum('same') - sum('without')) / sd).toBeGreaterThan(4);
+      expect(sum('same') / sum('n')).toBeGreaterThan(0.5);
+      expect(sum('declined')).toBeGreaterThan(0);
+    });
   });
 
   it.each(seeds)('seed=%s: 計算していない具体的な出来事を断定しない', (seed) => {

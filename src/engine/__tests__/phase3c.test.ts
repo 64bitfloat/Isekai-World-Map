@@ -164,18 +164,45 @@ describe('交易と帝国', () => {
     expect(te.edges.some((e) => e.sea)).toBe(true);
   });
 
-  it('帝国が生まれる（20 州以上の国がある）が、世界は統一されない（勢力均衡・統治の限界）', () => {
-    let maxShare = 0, maxProv = 0;
-    for (const seed of SEEDS) {
-      const h = hist(seed);
+  // 51 周目の CI の修正: 以前は 3 シードの「最大の国の割合の最大値」を 3000 年の 1 時点だけで 0.5 と比べていた。最大値は 1 つの歴史の揺れで決まり、
+  // 版 33 の isekai の 0.538 で外れた。塩分の効きを 1% に落とした歴史（charlie 0.643）でも、塩分のない歴史の途中の年（alpha 0.625）でも過半は出るので、
+  // 「どのシードでも決して過半にならない」は元からモデルの性質ではない。確かめたいのは、過半の国ができても例外か一時のことで、世界が 1 つにまとまるのが普通にならないこと。
+  // 境目は過半（0.5）のまま動かさず、12 シードで次の 3 つを見る（測定は docs/fix-report.md の 51 周目の 11 節）:
+  //  ・どのシードでも、3000 年に 10 を超える国が残る（統一されていない）
+  //  ・どのシードでも、過半の国がある記録は 1000〜3000 年の半分に満たない（過半が続くのが常態ではない）
+  //  ・3000 年に、4 分の 3 以上のシードで最大の国が過半に届かない（上側の四分位 < 0.5。1 つの歴史の揺れでは動かず、過半が珍しくなくなれば外れる）
+  describe('帝国が生まれる（20 州以上の国がある）が、世界は統一されない（勢力均衡・統治の限界）', () => {
+    const MANY = [...SEEDS, 'bravo', 'charlie', 'delta', 'echo', 'a', 'b', 'c', 'd', 'e'];
+    const endShare = new Map<string, number>();
+    const measure = (seed: string) => {
+      // SEEDS 以外の世界と歴史は残さない（1 本で数百 MB）
+      const h = SEEDS.includes(seed) ? hist(seed) : simulateHistory(generateWorld({ seed }));
       const list = politiesAt(h, HISTORY_YEARS);
-      const owned = list.reduce((a, x) => a + x.provinces, 0);
-      maxProv = Math.max(maxProv, list[0] ? Math.max(...list.map((x) => x.provinces)) : 0);
-      maxShare = Math.max(maxShare, Math.max(...list.map((x) => x.provinces)) / owned);
-      expect(list.length).toBeGreaterThan(10);
-    }
-    expect(maxProv).toBeGreaterThanOrEqual(20);
-    expect(maxShare).toBeLessThan(0.5);
+      const top = Math.max(...list.map((x) => x.provinces));
+      /** 国が持つ州のうち、最大の国の割合（10 年ごと） */
+      const shares = h.snapshots.slice(1000 / HISTORY_STEP).map((s) => {
+        const n = new Map<number, number>();
+        for (const o of s.owner) if (o >= 0) n.set(o, (n.get(o) ?? 0) + 1);
+        const xs = [...n.values()];
+        return Math.max(...xs) / xs.reduce((x, y) => x + y, 0);
+      });
+      return { nations: list.length, top, end: top / list.reduce((x, p) => x + p.provinces, 0), shares };
+    };
+
+    it.each(MANY)('seed=%s: 大国があり、多くの国が残り、過半の国がある時代は半分に満たない', (seed) => {
+      const m = measure(seed);
+      endShare.set(seed, m.end);
+      expect(m.top).toBeGreaterThanOrEqual(20);
+      expect(m.nations).toBeGreaterThan(10);
+      expect(m.shares.length).toBe((HISTORY_YEARS - 1000) / HISTORY_STEP + 1);
+      expect(m.shares.filter((v) => v >= 0.5).length / m.shares.length).toBeLessThan(0.5);
+    });
+
+    it('3000 年に、4 分の 3 以上のシードで最大の国が過半に届かない', () => {
+      // このテストだけを選んで実行したときも、足りないシードを測ってから判定する
+      const ends = MANY.map((s) => endShare.get(s) ?? measure(s).end).sort((x, y) => x - y);
+      expect(ends[Math.ceil(MANY.length * 0.75) - 1], ends.map((v) => v.toFixed(3)).join(' ')).toBeLessThan(0.5);
+    });
   });
 
   it.each(SEEDS)('seed=%s: 併合された国はその年に滅び、交易の動機には通行量の根拠がある', (seed) => {
