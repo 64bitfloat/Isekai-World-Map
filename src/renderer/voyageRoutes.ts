@@ -4,7 +4,7 @@
 // 版 26 以前の記録（fromSea / toSea がない）は組を推測せず、線を描かない（数だけ返して凡例で断る）。
 //
 // 表示する場面（推奨案）: 国家タブ・国家表示で国を選んだときだけ、その国が関わる航路（発見した国・表示年の港の州か到着の州の持ち主・
-// 植民した国）のうち、表示年までに記録されたものを描く。常時全航路を描くと交易路の線と重なって煩雑になるので、
+// 植民した国・交易の流れが出た年に港か到着の州を持っていたと出来事に記録された国）のうち、表示年までに記録されたものを描く。常時全航路を描くと交易路の線と重なって煩雑になるので、
 // 情報は段階的に出す既存の方針（国を選ぶと詳細）に合わせた。交易路の外洋の直線（港と到着の州を結ぶ点線）は従来どおり残す
 import type { History, OceanRoute } from '../engine/history';
 import { snapshotAt } from '../engine/history';
@@ -43,7 +43,12 @@ export interface VoyagePair {
 
 export function voyagePairs(h: History, year: number, polity: number): { pairs: VoyagePair[]; legacy: number } {
   const routes: OceanRoute[] = h.oceanRoutes ?? [];
-  const owner = snapshotAt(h, year).owner;
+  const snap = snapshotAt(h, year);
+  const owner = snap.owner;
+  // 交易の出来事は、記録した時点（ターンの始め）の港と到着の州の持ち主を国として持つ。同じターンの後の戦争などで州を失うと、
+  // ターンの終わりの記録の持ち主には残らない。その年は出来事の記録の国にも線を出す（年代記の「地図で航路を見る」の行き先。49 周目の CI の修正）
+  const tradedBy = (r: OceanRoute) => r.tradeYear === snap.year
+    && h.events.some((e) => e.year === snap.year && e.voyage?.stage === 'trade' && e.voyage.route === r.id && e.polities.includes(polity));
   const pairs: VoyagePair[] = [];
   const seen = new Set<string>();
   let legacy = 0;
@@ -57,7 +62,7 @@ export function voyagePairs(h: History, year: number, polity: number): { pairs: 
   };
   for (const r of routes) {
     if (r.year > year) continue;
-    if (r.polity === polity || owner[r.from] === polity || owner[r.to] === polity) {
+    if (r.polity === polity || owner[r.from] === polity || owner[r.to] === polity || tradedBy(r)) {
       push({ route: r.id, stage: 'discover', year: r.year, from: r.from, to: r.to, fromSea: r.fromSea, toSea: r.toSea, recorded: { outDays: r.outDays, backDays: r.backDays, outKm: r.outKm, backKm: r.backKm } });
     }
     for (const c of r.colonies) {

@@ -213,6 +213,18 @@ describe('R8 P1-2 計算済みの歴史: 段と題を fact・対象・時点に�
     expect(interp).toBeGreaterThan(1000);
   });
 
+  // 49 周目の CI の修正: 起きなかった独立の分岐カードの題に書いた同じ呼び名の別の州が残り、枯渇の段の州を ID に結べなかった（isekai 2450 年、版 31）
+  it('魔導産業の衰退: 枯渇した鉱山の段の州の呼び名は、すべて枯渇した鉱山の州の ID に順に結ばれる', () => {
+    let n = 0;
+    for (const x of h.events) {
+      if (x.kind !== 'decline') continue;
+      n++;
+      const dep = x.facts!.find((f) => f.label === '領内の枯渇した魔石鉱山')!.members!;
+      expect((x.claims![0].regions ?? []).map((r) => `province:${r.province}`), `${x.year} 年 ${x.title}`).toEqual(dep.slice(0, 2));
+    }
+    expect(n).toBeGreaterThan(0);
+  });
+
   it('反例: computed と型付けされた段でも、対象違い（依存の対象にない国名）・未来の時点の依存・依存なし・依存の欠落は歴史の枠に入れない', () => {
     const fFuture: Fact = { ...fA, id: `ev:${warK}/fx`, year: e.year + HISTORY_STEP };
     const steps: Claim[] = [

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { World } from '../../types/world';
 import { generateWorld } from '../world';
 import { getGrid } from '../sphere';
+import { linkOpenAt } from '../provinces';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt, simulateHistory, snapshotAt, tradeAt, type History } from '../history';
 
 const SEEDS = ['isekai', 'alpha', 'nova'];
@@ -77,18 +78,32 @@ describe('歴史', () => {
 
   it.each(SEEDS)('seed=%s: すべての戦争に地政学的な動機と能力の根拠があり、隣国どうしでしか起きない', (seed) => {
     const h = hist(seed);
-    for (const e of h.events.filter((x) => x.kind === 'war')) {
+    const P = h.map.provinces;
+    // 49 周目の CI の修正: 前のターンの記録だけで見ると、開戦と同じターンに国が分立し（標的の州が新しい国へ移る）、攻撃側も同じターンに
+    // 隣の無主の州を取り込んだ戦争（isekai 540 年 カチンナードゥ・ヴァンイム戦争、版 31）を隣国どうしと認められない。
+    // 移転の記録（moves・expansions、順番つき）で開戦の時点の領土を再生し、標的が防衛側の領土で、その年に使える境で攻撃側の領土に接することを
+    // 例外なしに確かめる（以前の「無主なら可」「どちらかの近くなら可」という緩い条件は使わない）
+    const turnMoves = new Map<number, { p: number; to: number; seq: number }[]>();
+    const add = (year: number, ms: { p: number; to: number; seq: number }[]) => turnMoves.set(year, [...(turnMoves.get(year) ?? []), ...ms]);
+    for (const e of h.events) if (e.moves?.length) add(e.year, e.moves);
+    for (const x of h.expansions ?? []) add(x.year, [x]);
+    let wars = 0;
+    h.events.forEach((e, k) => {
+      if (e.kind !== 'war') return;
+      wars++;
       expect(e.motives && e.motives.length).toBeGreaterThan(0);
       expect(e.chain.some((c) => c.startsWith('能力'))).toBe(true);
       const [a, b] = e.polities;
-      // 戦争の直前（前のターン）に、標的の州は B の領土で A の領土と隣接していた
-      const before = snapshotAt(h, e.year - HISTORY_STEP);
-      const t = h.map.provinces[e.province];
-      // 同じターン内の先行する戦争で持ち主が変わる場合があるので、前ターンでは A か B のどちらかの近く
-      const touchesA = t.links.some((l) => before.owner[l.to] === a) || before.owner[e.province] === a;
-      const ownerB = before.owner[e.province] === b || before.owner[e.province] === -1 || touchesA;
-      expect(ownerB).toBe(true);
-    }
+      // 開戦の時点 = この戦争の最初の移転の直前。移転のない戦争（防衛成功）は、同じターンでこの戦争より後に記録した出来事の最初の移転の直前
+      let start = Infinity;
+      for (let j = k; j < h.events.length && h.events[j].year === e.year; j++) for (const m of h.events[j].moves ?? []) start = Math.min(start, m.seq);
+      const owner = Array.from(snapshotAt(h, e.year - HISTORY_STEP).owner);
+      for (const m of (turnMoves.get(e.year) ?? []).filter((x) => x.seq < start).sort((x, y) => x.seq - y.seq)) owner[m.p] = m.to;
+      const label = `${e.year} 年 ${e.title}`;
+      expect(owner[e.province], `${label}: 標的の州は防衛側の領土`).toBe(b);
+      expect(P[e.province].links.some((l) => owner[l.to] === a && linkOpenAt(l, e.year)), `${label}: 標的の州は攻撃側の領土と隣接`).toBe(true);
+    });
+    expect(wars).toBeGreaterThan(10);
   });
 
   it.each(SEEDS)('seed=%s: 資源の動機は時代に合う（錫・銅は青銅器時代、鉄は鉄器時代）', (seed) => {

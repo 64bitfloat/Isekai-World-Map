@@ -222,8 +222,36 @@ describe('15 周目 余裕分 1: 年代記の航路の出来事から該当航�
       expect(evs.length).toBeGreaterThan(0);
       for (const e of evs) {
         const { pairs } = voyagePairs(h, e.year, e.polities[0]);
-        expect(pairs.some((p) => p.route === e.voyage!.route)).toBe(true);
+        expect(pairs.some((p) => p.route === e.voyage!.route), `${seed} ${e.year} 年 ${e.title}`).toBe(true);
       }
     }
+  }, 300_000);
+  // 49 周目の CI の修正: 交易を始めた国が同じターンの後の出来事で港の州を失うと（isekai 2650 年、版 31）、ターンの終わりの持ち主には残らない。
+  // その年は出来事に記録された国でも線を出し、関わりのない国・次の年には出さない
+  it('交易の出来事の国が、その年の終わりに港も到着の州も持っていなくても、その年の航路の線が出る（次の年と、関わりのない国には出ない）', async () => {
+    const { voyagePairs } = await import('../../renderer/voyageRoutes');
+    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const e = h.events.find((x) => x.kind === 'voyage' && x.voyage?.stage === 'trade' && x.polities.length > 1)!;
+    expect(e).toBeDefined();
+    const r = h.oceanRoutes![e.voyage!.route];
+    const id = e.polities[0];
+    // ターンの終わりの記録を「港も到着の州も別の国」に替えた写しで確かめる（特定の年の歴史に頼らない。発見・植民した国でもないことにする）
+    const outsider = h.polities.findIndex((_, i) => !e.polities.includes(i));
+    const lost = (s: Snapshot): Snapshot => {
+      const owner = Int16Array.from(s.owner);
+      owner[r.from] = outsider;
+      owner[r.to] = outsider;
+      return { ...s, owner };
+    };
+    const hh: History = {
+      ...h,
+      oceanRoutes: h.oceanRoutes!.map((x) => (x.id === r.id ? { ...x, polity: outsider, colonies: [] } : x)),
+      snapshots: h.snapshots.map((s) => (s.year === e.year || s.year === e.year + 10 ? lost(s) : s)),
+    };
+    const has = (year: number, p: number) => voyagePairs(hh, year, p).pairs.some((x) => x.route === r.id);
+    expect(has(e.year, id)).toBe(true);
+    expect(has(e.year + 10, id)).toBe(false);
+    const stranger = h.polities.findIndex((_, i) => i !== outsider && !e.polities.includes(i));
+    expect(has(e.year, stranger)).toBe(false);
   }, 300_000);
 });

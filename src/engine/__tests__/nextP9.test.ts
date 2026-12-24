@@ -85,8 +85,10 @@ describe('C08: 水辺・灌漑の州を持たない商業共和国の説明（me
   // 次の作業 22 周目追補2: 移動の既定オン（版 29）で zephyr に該当がなくなった。27 シード × 地形版 2・3 × 6 表示年を探し、既定の地形の該当は charlie の
   // ハルハランド（500・1000・1500 年）だけ、地形モデル 2 では alpha（500 年）・golf（2500・3000 年）・whiskey（1000 年）。charlie を先に、
   // なければ固定の順の候補から最初に該当のある歴史を使う（loopR8 の遺跡と同じ形。条件・検査は同じ）
-  const C08_CANDIDATES: { seed: string; tv?: 2 }[] = [{ seed: 'charlie' }, { seed: 'golf', tv: 2 }, { seed: 'alpha', tv: 2 }, { seed: 'whiskey', tv: 2 }, { seed: 'zephyr' }];
-  it('charlie（なければ固定の順の候補）: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く', () => {
+  // 次の作業 49 周目の CI の修正: 魔石の売買（版 31）で上の候補のどれにも該当がなくなった。29 シード × 地形版 2・3 × 6 表示年を探し、
+  // 該当は zulu（地形モデル 2）の 500 年 シルダタだけだったので先頭に足した（条件・検査は同じ。どれにも該当がなければ失敗する）
+  const C08_CANDIDATES: { seed: string; tv?: 2 }[] = [{ seed: 'zulu', tv: 2 }, { seed: 'charlie' }, { seed: 'golf', tv: 2 }, { seed: 'alpha', tv: 2 }, { seed: 'whiskey', tv: 2 }, { seed: 'zephyr' }];
+  it('zulu（地形モデル 2。なければ固定の順の候補）: 該当する商業共和国には必ず説明があり、成立時の根拠・現状・起源の州の行方（記録の根拠か「辿れない」）を分けて書く', () => {
     let hits = 0;
     const tried: string[] = [];
     for (const c of C08_CANDIDATES) {

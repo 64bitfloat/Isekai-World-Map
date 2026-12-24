@@ -2788,6 +2788,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const fPeakUse = withMeta(fact(`最盛期（${pk.year} 年）の産業への魔石の配分の充足率`, pk.use), { target: O, year: pk.year });
       const fLossAbs = withMeta(fact('枯渇の直接効果（反実仮想の富 − 今の富）', loss), { formula: 'max(0, 反実仮想の富 − 今の魔導産業の富)' });
       const fDrop = withMeta(fact('最盛期からの減少（最盛期の富 − 今の富）', drop), { formula: '最盛期の魔導産業の富 − 今の魔導産業の富' });
+      // 段を作らずに終わった処理（起きなかった独立の分岐カードの題など）の呼び名が残っていると、同じ呼び名の別の州と区別できず、この段の州を ID に結べない
+      // （isekai 2450 年 フンス: 独立の分岐カードの州 560 と鉱山の州 25 がどちらも「北方（33°N）」。49 周目の CI の修正）。この段より前の残りは捨てる
+      myRegions.length = 0;
       const shown = dep.slice(0, 2).map(regionName).join('・');
       record({
         year, kind: 'decline', title: `${polities[o].name}の魔導産業が衰退`, polities: [o], province: dep[0], subject: 'fictional',

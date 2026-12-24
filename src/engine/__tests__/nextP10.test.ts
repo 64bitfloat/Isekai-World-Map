@@ -188,11 +188,13 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // 次の作業 22 周目追補2: 移動の既定オン（版 29）で zephyr にエイケランド商業共和国が現れなくなった（旧: zephyr 2500 年 エイケランド。記録として残す）。
 // 27 シード × 地形版 2・3 × 6 表示年を探し、既定の地形の該当は charlie のハルハランド（500 年 6 州・1000 年 3 州・1500 年 4 州）だけだったので、
 // charlie 1000 年 ハルハランド（3 州）に替えた（条件・検査は同じ。代表例は実画面確認の材料なので固定する）
-describe('C08 の実画面確認の材料: charlie 1000 年 ハルハランド商業共和国', () => {
+// 次の作業 49 周目の CI の修正: 魔石の売買（版 31）で charlie に該当がなくなった（旧: charlie 1000 年 ハルハランド）。29 シード × 地形版 2・3 × 6 表示年を探し、
+// 該当は zulu（地形モデル 2）500 年 シルダタだけだったので替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: zulu（地形モデル 2）500 年 シルダタ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = simulateHistory(generateWorld({ seed: 'charlie' }));
-    const year = 1000;
-    const id = h.polities.findIndex((p) => p.name === 'ハルハランド' && p.kind === 'merchant');
+    const h = simulateHistory(generateWorld({ seed: 'zulu', terrainVersion: 2 }));
+    const year = 500;
+    const id = h.polities.findIndex((p) => p.name === 'シルダタ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];
