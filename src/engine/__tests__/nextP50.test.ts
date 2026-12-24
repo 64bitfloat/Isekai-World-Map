@@ -25,10 +25,10 @@ const wars = (h: History) => h.events.filter((e) => e.kind === 'war' && e.roles)
 const total = (xs: ArrayLike<number>) => Array.from(xs).reduce((a, b) => a + b, 0);
 const BAD = /繁栄|衰退|停滞|弱体|崩れ|NaN|Infinity|undefined|null/;
 
-it('歴史の計算が変わったので版 32。乱数は引かないので乱数版は 4 のまま', () => {
-  expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([32, 4]);
+it('歴史の計算が変わったので版 32 から。乱数は引かないので乱数版は 4 のまま', () => {
+  expect([HISTORY_ENGINE_VERSION >= 32, HISTORY_RNG_VERSION]).toEqual([true, 4]); // 次の作業 51 周目で 33（nextP51.test.ts で確かめる）
   expect(readFileSync('src/engine/warCost.ts', 'utf8')).not.toMatch(/Rng|Math\.random|\.fork\(|\.next\(/);
-  expect(isekai().engineVersion).toBe(32);
+  expect(isekai().engineVersion).toBe(HISTORY_ENGINE_VERSION);
 });
 
 describe('費用の式', () => {
@@ -181,10 +181,10 @@ it('保存: 選択の再生で同じ費用・統合になる。版 31 の保存�
   const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
   s.advance({ untilYear: 700 }, { auto: true });
   const save = parseSave(JSON.parse(JSON.stringify(s.save())))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => x.history!.snapshots.map((q) => [[...q.fatigue], [...q.integration], [...q.wealth]]);
-  expect([saveMismatch(save), save.engine]).toEqual([null, 32]);
+  expect([saveMismatch(save), save.engine]).toEqual([null, HISTORY_ENGINE_VERSION]);
   expect(look(again)).toEqual(look(s));
   expect(s.history!.events.some((e: HistEvent) => e.warCost)).toBe(true);
-  expect(saveMismatch(parseSave({ ...save, engine: 31 })!)).toContain('保存時 31 → 今 32');
+  expect(saveMismatch(parseSave({ ...save, engine: 31 })!)).toContain(`保存時 31 → 今 ${HISTORY_ENGINE_VERSION}`);
 });
 
 describe('49 周目の P2', () => {

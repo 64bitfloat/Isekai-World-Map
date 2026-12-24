@@ -20,6 +20,7 @@ import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS,
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { capitalConvertLead } from './capitalConvertChain';
 import { CT, crystalPairs, settleCrystal, type CrystalDeal } from './crystalTrade';
+import { saltFields, saltLoss, saltRates, saltStep, tilledShare } from './salinity';
 import { IG, WC, integrate, integrationYears, restFatigue, warCostShares, warCostSize, type WarCostRecord } from './warCost';
 import { attractionOf, migrationStep, type MigrationCause, type MigrationRecord, type MigrationTurn } from './migration';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
@@ -689,6 +690,8 @@ export interface Snapshot {
   fatigue: Float32Array;
   /** 州 → 統合の度合い 0..1（力で取られていない州は 1。版 32） */
   integration: Float32Array;
+  /** 州 → 灌漑地の塩分 0..1（川の水に頼る畑のない州・乾いていない州は 0。次の作業 51 周目、版 33。salinity.ts） */
+  salinity: Float32Array;
   /** 国 → 魔石の売買の収支（売った対価 − 買った対価）[富。1 年あたり]。このターンに富が減って払いきれない国は、富が 0 になる所まで（次の作業 49 周目、版 31） */
   crystalIncome: Float32Array;
   /** 国 → 売りに出した魔石の量 [マナ / ターン]（売れた量は crystalDeals） */
@@ -759,9 +762,11 @@ export interface HistoryOptions {
   crystalTrade?: boolean;
   /** 勝った側の戦争の費用と連戦の疲弊（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
   warCost?: boolean;
-  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost と両方 false なら版 31 と同じ歴史） */
+  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost・salinity も false なら版 31 と同じ歴史） */
   integration?: boolean;
-  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
+  /** 灌漑地の塩分（次の作業 51 周目、salinity.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。版 32 と同じ歴史） */
+  salinity?: boolean;
+  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）・灌漑地の塩分（版 33）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
   crystalV30?: boolean;
 }
 
@@ -1217,8 +1222,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   統合: 力で取られた州は、税と兵が初めは一部しか中央に届かず、首都からの日数・境の障壁・言葉・交易の通行量で決まる速さで戻る。
  *   人口・富・兵力・備蓄を通じて歴史の結果が変わるので版を上げた。どちらも乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方は変わらないので、
  *   乱数版は 4 のまま（版 29・31 と同じ扱い）。HistoryOptions.warCost・integration を両方 false にすると版 31、crystalV30 を true にすると版 30 と同じ歴史になる
+ * 33（次の作業 51 周目）: 灌漑地の塩分を入れた（salinity.ts）。乾いた土地で川の水に頼る畑に、耕す間は少しずつ塩がたまり、農耕の収容力（人口の目標）が下がる。
+ *   休ませる土地・川の氾濫（流量で代用）・雨で抜ける。牧畜・漁労の分は減らさず、水の上限の掛かるマスには効かない。人口を通じて歴史の結果が変わるので版を上げた。
+ *   乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方は変わらないので、乱数版は 4 のまま（版 29・31・32 と同じ扱い）。
+ *   HistoryOptions.salinity を false にすると版 32 と同じ歴史になる（版 31 と同じにするには、warCost・integration も false にする）
  */
-export const HISTORY_ENGINE_VERSION = 32;
+export const HISTORY_ENGINE_VERSION = 33;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1439,7 +1448,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && options.salinity !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1568,6 +1577,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const useWarCost = options.warCost !== false && !options.crystalV30, useIntegration = options.integration !== false && !options.crystalV30;
   const fatigue: number[] = [];
   const integ = new Float32Array(n).fill(1);
+  /** 州 → 塩が効く畑（世界だけで決まる）と、灌漑地の塩分 0..1（次の作業 51 周目、版 33。salinity.ts）。止めた歴史では 0 のまま */
+  const saltField = options.salinity !== false && !options.crystalV30 ? saltFields(world, P, arid) : [];
+  const soilSalt = new Float32Array(n);
   /** 国 → このターンの戦費（ターンの終わりの富から引く割合と、備蓄から使った魔石 [マナ]） */
   const warSpendShare = new Map<number, number>(), warCrystalOf = new Map<number, number>();
   /** 州 → 戦争の講和で奪われ人口が減った年（陸の人の移動の避難・入植の主因。判定には使わない。なければ −∞） */
@@ -3086,7 +3098,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     for (let i = 0; i < n; i++) {
       const farming = !Number.isNaN(agri[i]) && agri[i] <= year;
       // 魔導産業（魔道具による揚水・土壌の賦活・治癒）が農耕の生産性を上げる
-      const target = P[i].capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
+      // 灌漑地の塩分（版 33）: ターンの初めの人口と、この年の干ばつで進め、農耕の収容力だけを下げる
+      const field = saltField[i];
+      if (field && year > 0) soilSalt[i] = saltStep(soilSalt[i], saltRates(field, tilledShare(pop[i], field.capacity, farming), drought[i]), HISTORY_STEP);
+      const capacity = field ? P[i].capacity - saltLoss(field.cells, soilSalt[i]) : P[i].capacity;
+      const target = capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
       targetYr[i] = target;
       if (pop[i] > target * FAMINE_RULE.over && farming && drought[i] > FAMINE_RULE.drought) famineUntil[i] = year + HISTORY_STEP;
       const before = pop[i];
@@ -4082,8 +4098,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (warCost) {
         const c = warCost, W = polityRef(c.winner), L = polityRef(win ? b : a);
         costFacts.push(
-          withMeta(fact('戦費: 費用の大きさ（互角・同じ規模・首都での戦い・疲弊なしで 1）', c.size), { target: `${W},${L},${T}`, formula: '2 / (1 + 比²) × min(1, 負けた側の人口 / 勝った側の人口) × (1 + 遠さ) × (1 + 疲弊)' }),
-          withMeta(fact('戦費: 勝った側の首都から争った州までの日数 / 統治の到達範囲', c.days / c.reach), { target: `${W},${T}` }),
+          withMeta(fact('戦費: 費用の大きさ（互角・同じ規模・首都での戦い・疲弊なしで 1）', c.size), { target: `${W},${L},${T}`, formula: `2 / (1 + 兵力比²) × min(1, 人口比) × (1 + min(${WC.farMax}, 日数 / 到達範囲)) × (1 + 疲弊)。兵力比 = 勝った側 / 負けた側、人口比 = 負けた側 / 勝った側（次の 4 つの値）` }),
+          // 守りきった国では、上の「局地的な兵力比」（攻撃側 / 防衛側）の逆数になる（50 周目の P2-1）
+          withMeta(fact('戦費: 勝った側 / 負けた側の兵力比（争った州で）', c.ratio, undefined, undefined, '倍'), { target: `${W},${L},${T}`, formula: win ? '局地的な兵力比（攻撃側 / 防衛側）と同じ' : '1 / 局地的な兵力比（攻撃側 / 防衛側）' }),
+          withMeta(fact('戦費: 負けた側 / 勝った側の人口比（戦争の前。1 を超える分は数えない）', c.winnerPeople > 0 ? c.loserPeople / c.winnerPeople : 0, undefined, undefined, '倍'), { target: `${W},${L}` }),
+          withMeta(fact(`戦費: 勝った側の首都から争った州までの日数 / 統治の到達範囲（${WC.farMax} を超える分は数えない）`, c.days / c.reach), { target: `${W},${T}` }),
           withMeta(fact('戦費: 勝った側の疲弊（この戦争の前）', c.fatigue), { target: W, formula: `戦争 1 回ごとに +${WC.fatigueAdd}、10 年ごとに ×${WC.fatigueKeep}` }),
           withMeta(fact('戦費: 勝った側が失った人口（争った州と取った州を除く）', c.people, undefined, undefined, '人'), { target: W, formula: `戦前からの州の人口 × min(${WC.peopleMax}, ${WC.people} × 費用の大きさ)` }),
           withMeta(fact('戦費: 勝った側の富から引く割合（その年の終わり）', c.wealthShare), { target: W, formula: `min(${WC.wealthMax}, ${WC.wealth} × 費用の大きさ)` }),
@@ -4599,6 +4618,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       crystalWarUse: Float32Array.from(polities.map((p) => warCrystalOf.get(p.id) ?? 0)),
       fatigue: Float32Array.from(fatigue),
       integration: integ.slice(),
+      salinity: soilSalt.slice(),
       crystalIncome: Float32Array.from(polities.map((p) => crystalPayOf.get(p.id) ?? 0)),
       crystalOffer: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.offer ?? 0)),
       crystalDeals: deals,

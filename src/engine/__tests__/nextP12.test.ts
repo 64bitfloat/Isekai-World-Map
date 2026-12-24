@@ -277,29 +277,31 @@ describe('代表例（スクリーンショット用、fix-report 12 周目 §7�
   // alpha 2050 年クァンウルソナラ・2150 年植民、alpha 2350 年ブミ・ジャサン・2450 年と 2650 年（リディ）植民。版 32 の lima には独立の起源のまとまりへの航路がないので、
   // 既定の地形の 32 シードを探し、交易があり植民のない独立の起源への航路（november・papa・romeo・sierra・tango・victor・xray）から sierra 2100 年シュク→マルナサを選んだ。
   // alpha の 2 件は同じシードの中で選んだ。検査の条件（独立の起源・無主・往復の差 15 日超など）は変えていない
-  it('sierra 2100 年: シュクが独立の起源の大陸（マルナサの州）を発見し、2150 年に交易。植民はない（50周目で代表例を更新。旧: lima 2150 年バビウ、その前 2100 年ドビヌ）', () => {
+  // 次の作業 51 周目（版 33、灌漑地の塩分で歴史が変わった）で 3 件を更新。旧（版 32）: sierra 2100 年シュク→マルナサ・2150 年交易、alpha 2150 年サンプ・2250 年植民、
+  // alpha 2500 年リパリ・2600〜2950 年ブミ・ヒトリサ植民 4 件。どれも同じシードの中で同じ条件を満たす航路を選び、検査の条件は変えていない
+  it('sierra 2050 年: ヨルンスランドが独立の起源の大陸（アスナズルジェルの州）を発見し、2100 年に交易。植民はない（51周目で代表例を更新。旧: 50周目 2100 年シュク、その前 lima 2150 年バビウ、その前 2100 年ドビヌ）', () => {
     const h = hist('sierra');
-    const r = route(h, 'シュク', 2100)!;
+    const r = route(h, 'ヨルンスランド', 2050)!;
     expect(r).toBeDefined();
-    expect(h.polities[snapshotAt(h, 2100).owner[r.to]]?.name).toBe('マルナサ');
+    expect(h.polities[snapshotAt(h, 2050).owner[r.to]]?.name).toBe('アスナズルジェル');
     // 到着先は独立の農耕の起源のあるまとまり
     expect(h.independentCradles!.some((c) => h.landGroup![c] === r.toGroup)).toBe(true);
-    expect(r.tradeYear).toBe(2150);
+    expect(r.tradeYear).toBe(2100);
     expect(r.colonies).toEqual([]);
   });
-  it('alpha 2150 年: サンプが無人のまとまりを発見し、2250 年にサンプが植民（50周目で代表例を更新。旧: 49周目 2050 年クァンウルソナラ、22周目追補2 ポソンナラ、その前 ピョンナンナラ・ナハン）', () => {
+  it('alpha 2050 年: ピョンムラが無人のまとまりを発見し、2150 年にピョンムラが植民（51周目で代表例を更新。旧: 50周目 2150 年サンプ、49周目 2050 年クァンウルソナラ、22周目追補2 ポソンナラ、その前 ピョンナンナラ・ナハン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'サンプ', 2150)!;
+    const r = route(h, 'ピョンムラ', 2050)!;
     expect(r).toBeDefined();
-    expect(snapshotAt(h, 2150).owner[r.to]).toBe(-1);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2250, 'サンプ']);
+    expect(snapshotAt(h, 2050).owner[r.to]).toBe(-1);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toContainEqual([2150, 'ピョンムラ']);
   });
-  it('alpha 2500 年: リパリの往復の非対称な航路（往路が復路より 15 日以上長い）と 2600〜2950 年のブミ・ヒトリサの植民 4 件（50周目で代表例を更新。旧: 49周目 2350 年ブミ・ジャサン、22周目追補2 パガリ、その前 ブミ・パクガ、ブミ・シンジャト→リパン）', () => {
+  it('alpha 2350 年: ヒトガシンの往復の非対称な航路（往路が復路より 15 日以上長い）と 2450 年シンクリン・2650 年リディヒトの植民（51周目で代表例を更新。旧: 50周目 2500 年リパリ、49周目 2350 年ブミ・ジャサン、22周目追補2 パガリ、その前 ブミ・パクガ、ブミ・シンジャト→リパン）', () => {
     const h = hist('alpha');
-    const r = route(h, 'リパリ', 2500)!;
+    const r = route(h, 'ヒトガシン', 2350)!;
     expect(r).toBeDefined();
     expect(r.outDays - r.backDays).toBeGreaterThan(15);
-    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toEqual([[2600, 'ブミ・ヒトリサ'], [2750, 'ブミ・ヒトリサ'], [2850, 'ブミ・ヒトリサ'], [2950, 'ブミ・ヒトリサ']]);
+    expect(r.colonies.map((c) => [c.year, h.polities[c.polity].name])).toEqual([[2450, 'シンクリン'], [2650, 'リディヒト']]);
   });
   it('海流タブ（isekai）: 26°S・0.7°W 付近は西岸境界流の暖流（南向き）、19°S・144.1°W 付近は東岸境界流の寒流（北向き）', () => {
     const w = world('isekai');

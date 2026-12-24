@@ -48,9 +48,16 @@ export interface WealthExplanation {
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
+/** 0 以上の量の表示。0 でないのに丸めて 0 になる量は「0.01 未満」のように書く（50 周目の P2-2 で、比較・因果の説明にもそろえた） */
+export const amountText = (v: number, digits: number): string => (v > 0 && v < 10 ** -digits / 2 ? `${(10 ** -digits).toFixed(digits)} 未満` : v.toFixed(digits));
+/** 符号つきの表示。0 だけを ± とし、0 でないのに丸めて 0 になる量は「−（0.01 未満）」のように向きを残す */
+export function signedAmount(v: number, digits: number, unit = ''): string {
+  const a = Math.abs(v), t = amountText(a, digits);
+  return `${v === 0 ? '±' : v > 0 ? '+' : '−'}${t.endsWith('未満') ? `（${t.replace(' 未満', `${unit} 未満`)}）` : `${t}${unit}`}`;
+}
 /** 富の内訳の式の、引く項（版 32）。0 の項は書かない。丸めて 0 になる量は「〜未満」と書く */
 export function minusTerms(x: { unreached: number; warSpend: number }, digits: number): string {
-  const step = 10 ** -digits, num = (v: number) => (v < step / 2 ? `${step.toFixed(digits)} 未満` : v.toFixed(digits));
+  const num = (v: number) => amountText(v, digits);
   return `${x.unreached > 0 ? ` − 統合の途中で届かない分 ${num(x.unreached)}` : ''}${x.warSpend > 0 ? ` − 戦費 ${num(x.warSpend)}` : ''}`;
 }
 
@@ -145,11 +152,11 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
   // 決めた対価と、富から実際に引かれた額の差（次の作業 50 周目。49 周目の P2-3）
   const due = (s.crystalDeals ?? []).reduce((a, d) => a + (d.to === polity ? d.pay : 0), 0), unpaid = unpaidOf(due, crystal);
   const short = unpaid > 0 ? `。売買の時に決めた対価は ${due.toFixed(3)} で、その後に富が減って払いきれない分は引いていない` : '';
-  if (crystal !== 0) chain.push(crystal > 0 ? `国の外へ魔石を売った対価 → 富 +${crystal.toFixed(3)}（相手と量は「魔石の収支」）` : `国の外から魔石を買った対価 → 富 −${(-crystal).toFixed(3)}（相手と量は「魔石の収支」）${short}`);
-  if (unreached > 0) chain.push(`力で取って間もない土地は、税がまだ全部は中央に届かない → 富 −${unreached.toFixed(3)}（内訳は「まとまり」）`);
-  if (warSpend > 0) chain.push(`この年に勝った戦争の戦費 → 富 −${warSpend.toFixed(3)}（消える分で、相手の国には移らない）`);
+  if (crystal !== 0) chain.push(crystal > 0 ? `国の外へ魔石を売った対価 → 富 ${signedAmount(crystal, 3)}（相手と量は「魔石の収支」）` : `国の外から魔石を買った対価 → 富 ${signedAmount(crystal, 3)}（相手と量は「魔石の収支」）${short}`);
+  if (unreached > 0) chain.push(`力で取って間もない土地は、税がまだ全部は中央に届かない → 富 ${signedAmount(-unreached, 3)}（内訳は「まとまり」）`);
+  if (warSpend > 0) chain.push(`この年に勝った戦争の戦費 → 富 ${signedAmount(-warSpend, 3)}（消える分で、相手の国には移らない）`);
   const facts = [
-    fact('富（合計）', total, `= 交易 ${trade.toFixed(2)} + 魔導産業 ${magi.toFixed(2)}${crystal !== 0 ? ` ${crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(crystal).toFixed(3)}` : ''}${minusTerms({ unreached, warSpend }, 3)}`),
+    fact('富（合計）', total, `= 交易 ${trade.toFixed(2)} + 魔導産業 ${magi.toFixed(2)}${crystal !== 0 ? ` ${crystal > 0 ? '+' : '−'} 魔石の売買 ${amountText(Math.abs(crystal), 3)}` : ''}${minusTerms({ unreached, warSpend }, 3)}`),
     fact('交易の富', trade),
     fact('魔導産業の富', magi, `= ${MAGI_TRADE}${eff.magi !== 1 ? ` × 政体の係数 ${eff.magi}` : ''} × Σ 稼働度 × (0.3 + 0.7 × 通行量)。稼働度 = 人の割合 × 魔導適性 × 産業への魔石の充足率 + 魔族の割合 × 補充率 × ${DEMON_MAGIC_CAP}`),
     ...(crystal !== 0 ? [fact('魔石の売買の収支', crystal, '= 売った対価 − 買った対価（値段は仮置きで動かない）')] : []),

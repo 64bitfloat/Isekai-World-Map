@@ -110,7 +110,7 @@ export function medievalAudit(): AuditRow[] {
     boundary: [{ input: '年 0・富 0', value: reachAt(0) }, { input: `年 ${Y}・富 0`, value: reachAt(Y) }] });
   const farmMax = farmFracAt(Y) * (1 + MAGI_YIELD);
   row({ category: '技術', name: '農法・道具の改良', unlock: 0, until: null, prerequisite: '農耕の民が住む州',
-    effect: `農耕で実現できる人口 = 収容力 × (0.015 + 0.135 × smoothstep(0, ${Y}, 年)) × (1 + 魔導産業 ${MAGI_YIELD} × 稼働度)`, max: `収容力の ${r2(farmFracAt(0))} → ${r2(farmFracAt(Y))}（魔導産業で最大 ${r2(farmMax)}）`, maxValue: farmMax,
+    effect: `農耕で実現できる人口 = (収容力 − 灌漑地の塩分で減る分) × (0.015 + 0.135 × smoothstep(0, ${Y}, 年)) × (1 + 魔導産業 ${MAGI_YIELD} × 稼働度)`, max: `収容力の ${r2(farmFracAt(0))} → ${r2(farmFracAt(Y))}（魔導産業で最大 ${r2(farmMax)}）`, maxValue: farmMax,
     boundary: [{ input: '年 0', value: farmFracAt(0) }, { input: `年 ${Y}`, value: farmFracAt(Y) }] });
   row({ category: '技術', name: '青銅器（銅・錫を求める戦争の動機）', unlock: 0, until: BRONZE_END, prerequisite: `領内に銅か錫がない（${BRONZE_END} 年まで）`,
     effect: '資源の動機の候補に銅・錫の鉱床の州を入れる', max: `${BRONZE_END} 年で終わる`, maxValue: BRONZE_END });

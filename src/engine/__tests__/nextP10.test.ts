@@ -192,11 +192,12 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // 該当は zulu（地形モデル 2）500 年 シルダタだけだったので替えた（条件・検査は同じ）
 // 次の作業 50 周目の追補: 勝った側の戦争の費用と取った土地の統合（版 32）で zulu（地形モデル 2）に該当がなくなった（旧: zulu 500 年 シルダタ）。32 シード × 地形版 2・3 × 6 表示年を探し、
 // 該当は sierra（既定の地形）の オルトオル（2500・3000 年、1 州）だけだったので 2500 年に替えた（条件・検査は同じ）
-describe('C08 の実画面確認の材料: sierra（既定の地形）2500 年 オルトオル商業共和国', () => {
+// 次の作業 51 周目: 灌漑地の塩分（版 33）で sierra のオルトオルは該当しなくなった。同じ sierra の 2500 年 ガンニュ（2 州）に替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: sierra（既定の地形）2500 年 ガンニュ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
     const h = simulateHistory(generateWorld({ seed: 'sierra' }));
     const year = 2500;
-    const id = h.polities.findIndex((p) => p.name === 'オルトオル' && p.kind === 'merchant');
+    const id = h.polities.findIndex((p) => p.name === 'ガンニュ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

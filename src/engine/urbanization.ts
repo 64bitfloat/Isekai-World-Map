@@ -2,7 +2,7 @@
 // 歴史の計算・乱数・保存には使わない（記録 Snapshot・交易網 h.trade・地図から読むだけ）。係数・上限・時代の基準はすべて仮置き。
 //
 // 式（州 i・表示年 y）:
-//   養える人口 fed_i       = 収容力 × 農法の水準 farmFracAt(y) × (1 + MAGI_YIELD × 魔導産業の稼働度)   … 歴史の人口の目標と同じ式（干ばつの項を除く）
+//   養える人口 fed_i       = （収容力 − 灌漑地の塩分で減る分）× 農法の水準 farmFracAt(y) × (1 + MAGI_YIELD × 魔導産業の稼働度)   … 歴史の人口の目標と同じ式（干ばつの項を除く）
 //   余剰の係数 coef_i      = 穀作の割合 grain_i × min(1, fed_i / 人口_i)                               … 農耕が始まっていない州・人口 0 は 0
 //   余剰で養える人口 F_i    = 時代の基準 r(y) × coef_i × 人口_i                                         … 穀物の生産のうち農民自身が食べる分を超える割合
 //   動員率 m_i            = (1 + 交易の項 + 首都の項) / (1 + TRADE_K + CAPITAL_K)                    … 余剰のうち市場（交易）・徴税（首都）で都市へ回る割合。≤ 1
@@ -13,6 +13,7 @@
 // しか表さなかったので使わない（fix-report 26 周目 §2）。かわりに「今の人口を養えているか」（fed / 人口）を余剰の係数の上限側に入れる。
 import { getGrid, smoothstep } from './sphere';
 import { HISTORY_YEARS, MAGI_YIELD, farmFracAt, snapshotAt, tradeAt, type History } from './history';
+import { saltLossOf } from './salinityView';
 
 /** 時代の基準（穀物の生産のうち農民自身が食べる分を超える割合）: 0 年 URBAN_SURPLUS_START → 3000 年 START + RISE（仮置き。出典照合なし） */
 export const URBAN_SURPLUS_START = 0.1;
@@ -31,7 +32,10 @@ export interface ProvinceUrban {
   province: number;
   year: number;
   population: number;
+  /** 州の収容力（塩分なし） */
   capacity: number;
+  /** 灌漑地の塩分で減る収容力（次の作業 51 周目、版 33） */
+  saltLoss: number;
   /** 農法の水準 farmFracAt(年) */
   farmFrac: number;
   /** 魔導産業の稼働度（記録の値） */
@@ -40,7 +44,7 @@ export interface ProvinceUrban {
   farming: boolean;
   /** 収容力のうち穀作の割合（セルごとに農耕 ≥ 遊牧なら農耕の分。収容力 = max(農耕, 遊牧) + 漁労 と同じ分け方） */
   grainShare: number;
-  /** 養える人口 = 収容力 × 農法の水準 × (1 + MAGI_YIELD × 稼働度)。農耕が始まっていなければ 0 */
+  /** 養える人口 = (収容力 − saltLoss) × 農法の水準 × (1 + MAGI_YIELD × 稼働度)。農耕が始まっていなければ 0 */
   fed: number;
   /** 時代の基準 r(年) */
   surplusRate: number;
@@ -110,12 +114,12 @@ export function provinceUrban(h: History, i: number, year: number): ProvinceUrba
   const tr = tradeAt(h, y);
   const p = h.map.provinces[i];
   const population = s.population[i];
-  const farmFrac = farmFracAt(y);
+  const farmFrac = farmFracAt(y), saltLoss = saltLossOf(h, i, y);
   const magi = s.magi[i] ?? 0;
   const ay = h.agricultureYear[i];
   const farming = !Number.isNaN(ay) && ay <= y;
   const grainShare = grainShares(h)[i];
-  const fed = farming ? Math.max(0, p.capacity) * farmFrac * (1 + MAGI_YIELD * magi) : 0;
+  const fed = farming ? Math.max(0, p.capacity - saltLoss) * farmFrac * (1 + MAGI_YIELD * magi) : 0;
   const surplusRate = urbanSurplusRateAt(y);
   const surplusCoef = farming && population > 0 ? grainShare * Math.min(1, fed / population) : 0;
   const surplusPop = surplusRate * surplusCoef * population;
@@ -132,7 +136,7 @@ export function provinceUrban(h: History, i: number, year: number): ProvinceUrba
   const k = raw > 0 ? urbanPop / raw : 0;
   const unit = surplusPop / (1 + URBAN_TRADE_K + URBAN_CAPITAL_K) * k;
   return {
-    province: i, year: y, population, capacity: p.capacity, farmFrac, magi, farming, grainShare, fed, surplusRate, surplusCoef, surplusPop,
+    province: i, year: y, population, capacity: p.capacity, saltLoss, farmFrac, magi, farming, grainShare, fed, surplusRate, surplusCoef, surplusPop,
     traffic, capital, tradeTerm, capitalTerm, mobilization, capped, urbanPop,
     parts: { base: unit, trade: unit * tradeTerm, capital: unit * capitalTerm },
   };

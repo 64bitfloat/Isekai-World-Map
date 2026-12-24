@@ -188,6 +188,18 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
     }
   });
 
+  it('同じ州で宗教が 2 つ生まれていても、成立の時に奉じていた方を聖都の宗教とする（次の作業 51 周目で見つかった不具合）', () => {
+    // 記録に、同じ州で先に生まれた別の宗教を作って確かめる（実例: 版 33 の charlie（版 2）650 年 ラソン）
+    const h = hist('delta');
+    const p = h.polities.find((x) => x.kind === 'theocracy' && x.basis?.includes('holyCity') && snapshotAt(h, x.founded).religion[x.originProvince] > 0)!;
+    const k = snapshotAt(h, p.founded).religion[p.originProvince];
+    expect(h.religions[k].origin).toBe(p.originProvince);
+    const twin = { ...h, religions: h.religions.map((r, i) => (i === 0 ? { ...r, name: '先に生まれた信仰', origin: p.originProvince, founded: 0 } : r)) } as History;
+    const o = faithNotes(twin, p.id, p.founded).find((y) => y.kind === 'theocracyOrigin')!;
+    expect(o.body).toContain(`${h.religions[k].name}`);
+    expect(o.body).not.toContain('先に生まれた信仰');
+  });
+
   it('代理の明示の割合は、国教と違う信仰の割合（国の表示）の補数と四捨五入まで一致する', () => {
     const h = hist('bravo');
     for (const year of YEARS) {

@@ -12,6 +12,7 @@ import { PHASE_NAME, phaseText } from '../engine/polityPhase';
 import { provinceName } from '../engine/capitals';
 import { useWorldStore } from '../store/useWorldStore';
 import { ClaimLine, fmtPop } from './NationTab';
+import { amountText, signedAmount as signed } from '../engine/wealth';
 import { cityNameOf, polityNameOf } from './names';
 import { POP_SCOPE, POP_SCOPE_NOTE, term } from './terms';
 import { BTN, InfoTip, SectionTitle } from './ui';
@@ -19,10 +20,6 @@ import { BTN, InfoTip, SectionTitle } from './ui';
 /** 首都の区画の名前（改名を含む） */
 export const capitalName = (h: History, p: number, year: number) => term(cityNameOf(p, provinceName(h, p, year).name));
 const pct = (v: number | null) => (v === null ? '—' : `${(v * 100).toFixed(1)}%`);
-const signed = (v: number, digits: number, unit = '') => {
-  const t = Math.abs(v).toFixed(digits);
-  return `${Number(t) === 0 ? '±' : v > 0 ? '+' : '−'}${t}${unit}`;
-};
 const tone = (t: string) => (t.startsWith('+') ? 'text-emerald-300' : t.startsWith('−') ? 'text-rose-300' : 'text-slate-400');
 const Diff = ({ t }: { t: string }) => <span className={tone(t)}>{t}</span>;
 /** 人口の差の表示（二つの年の差。分解の総変化と同じ丸め） */
@@ -73,7 +70,7 @@ function Table({ head, rows, testId }: { head: [string, string, string]; rows: {
   );
 }
 
-const perM = (v: number | null) => (v === null ? '—' : v.toFixed(3));
+const perM = (v: number | null) => (v === null ? '—' : amountText(v, 3));
 const perMDiff = (a: number | null, b: number | null) => (a === null || b === null ? '—' : signed(b - a, 3));
 
 function SideTable({ a, b }: { a: NationSide; b: NationSide }) {
@@ -90,9 +87,9 @@ function SideTable({ a, b }: { a: NationSide; b: NationSide }) {
         { k: <><InfoTip label={POP_SCOPE.all}><p>{POP_SCOPE_NOTE}</p></InfoTip>（{u.unit}）</>, ...pop('total') },
         { k: `うち${POP_SCOPE.human}`, ...pop('human') },
         { k: <>うち<InfoTip label={POP_SCOPE.demon}><p>{term(DEMON_POP_NOTE)}</p></InfoTip></>, ...pop('demon') },
-        { k: <InfoTip label="富"><p>{WEALTH_NOTE}</p></InfoTip>, a: a.wealth.toFixed(2), b: b.wealth.toFixed(2), d: signed(b.wealth - a.wealth, 2) },
-        { k: 'うち交易', a: a.trade.toFixed(2), b: b.trade.toFixed(2), d: signed(b.trade - a.trade, 2) },
-        { k: 'うち魔導', a: a.magi.toFixed(2), b: b.magi.toFixed(2), d: signed(b.magi - a.magi, 2) },
+        { k: <InfoTip label="富"><p>{WEALTH_NOTE}</p></InfoTip>, a: amountText(a.wealth, 2), b: amountText(b.wealth, 2), d: signed(b.wealth - a.wealth, 2) },
+        { k: 'うち交易', a: amountText(a.trade, 2), b: amountText(b.trade, 2), d: signed(b.trade - a.trade, 2) },
+        { k: 'うち魔導', a: amountText(a.magi, 2), b: amountText(b.magi, 2), d: signed(b.magi - a.magi, 2) },
         ...(a.crystal || b.crystal ? [{ k: 'うち魔石の売買', a: signed(a.crystal, 2), b: signed(b.crystal, 2), d: signed(b.crystal - a.crystal, 2) }] : []),
         ...(a.unreached || b.unreached ? [{ k: 'うち統合の途中で届かない分', a: signed(-a.unreached, 2), b: signed(-b.unreached, 2), d: signed(a.unreached - b.unreached, 2) }] : []),
         ...(a.warSpend || b.warSpend ? [{ k: 'うち戦費', a: signed(-a.warSpend, 2), b: signed(-b.warSpend, 2), d: signed(a.warSpend - b.warSpend, 2) }] : []),

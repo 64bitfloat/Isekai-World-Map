@@ -7,7 +7,7 @@
 // - 本文（body）は世界の中の言葉で書き、計算の用語・数値・閾値はメタ（meta・facts）に置く
 // - 記録から辿れること（建国の成立理由・首都の改宗の出来事・建国の地や信仰の生まれた州の位置）だけを計算値として書き、
 //   辿れない因果（いつ・なぜ信仰が変わったか、どの経路で広まったか）は「辿れない」「解釈」と書く
-import { KIND_NAME, RELIGION_KIND, fact, foundingCapital, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
+import { HISTORY_STEP, KIND_NAME, RELIGION_KIND, fact, foundingCapital, snapshotAt, type Fact, type History, type KindBasis, type ReligionKind, type Snapshot } from './history';
 import type { ClaimNature } from './claims';
 import { faithLabel } from './faithNames';
 
@@ -151,9 +151,11 @@ export function faithNotes(h: History, id: number, year: number): FaithNote[] {
     const basis = (p.basis ?? []).filter((b): b is KindBasis => b === 'sanctuary' || b === 'holyCity');
     const chosen = p.kindCandidates.find((c) => c.chosen && c.kind === 'theocracy');
     const sanctFact = chosen?.facts.find((f) => f.label.startsWith('聖地度'));
-    const holyRel = basis.includes('holyCity')
-      ? h.religions.find((r) => r.origin === p.originProvince && r.founded <= p.founded) ?? null
-      : null;
+    // 聖都の宗教: 政体の判定と同じく、成立の時に建国の州が奉じていた、その州生まれの宗教（同じ州で宗教が 2 つ生まれることがあり、先に生まれた方とは限らない。次の作業 51 周目で修正）。
+    // 成立の年のうちに改宗して記録に残らなければ 1 つ前の記録、どちらにもなければその州で最初に生まれた宗教
+    const bornHere = basis.includes('holyCity') ? h.religions.filter((r) => r.origin === p.originProvince && r.founded <= p.founded) : [];
+    const heldAt = (year: number) => { const k = snapshotAt(h, Math.max(0, year)).religion[p.originProvince]; return bornHere.find((r) => r.id === k); };
+    const holyRel = heldAt(p.founded) ?? heldAt(p.founded - HISTORY_STEP) ?? bornHere[0] ?? null;
     const known = basis.length > 0;
     const coreText = !known ? '聖地か聖都'
       : basis.includes('sanctuary') && holyRel ? `聖地（マナの泉）と${relName(h, holyRel.id, snap.year)}の聖都`

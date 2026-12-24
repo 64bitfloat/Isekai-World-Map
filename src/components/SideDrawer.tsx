@@ -8,6 +8,7 @@ import { HistorySettings, HistoryStats } from './Timeline';
 import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { WarStatsSection } from './WarStatsSection';
 import { CrystalSpreadSection } from './CrystalBalance';
+import { ProvinceSoilSalt } from './SoilSalt';
 import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
@@ -96,6 +97,7 @@ function PointTab() {
       </div>
       <ClimateSection i={i} />
       <ProvinceWaterSection i={i} />
+      <ProvinceSoilSalt i={i} />
       <ProvinceWaterwaySection i={i} />
       <ProvinceLandformSection i={i} />
       <ExplainSection i={i} />

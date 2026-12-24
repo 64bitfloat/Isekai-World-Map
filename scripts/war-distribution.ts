@@ -3,22 +3,26 @@
 // 例: ./node_modules/.bin/jiti scripts/war-distribution.ts docs/audit/war-distribution-p44
 // 1 シード 20〜60 秒・約 700 MB。シードは 1 つずつ計算し、歴史は残さない
 // 次の作業 50 周目: --mode で、勝った側の戦争の費用（cost）と取った土地の統合の時間（integration）を別々に止めて比べる。
-//   none = 両方なし（版 31 と同じ歴史）・cost = 費用だけ・integration = 統合だけ・both = 両方（既定。画面と同じ歴史）
+//   none = 両方なし（版 31 と同じ歴史）・cost = 費用だけ・integration = 統合だけ・both = 両方（版 32 と同じ歴史）。どれも灌漑地の塩分（51 周目、版 33）は止める
+//   full = 全部あり（既定。画面と同じ歴史）
+// 次の作業 51 周目（50 周目の P2-3）: 「中央」は小さい方から数える分位点（quantile。偶数個なら中央 2 つの小さい方）。少ないシードでは中央 2 つの平均と大きく違いうるので、両方を並べる
+//   --against=<別の実行の JSON> を付けると、シードごとの増減も出す
 // 例: ./node_modules/.bin/jiti scripts/war-distribution.ts docs/audit/war-distribution-p50-none --mode=none isekai alpha bravo charlie delta echo
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { generateWorld } from '../src/engine/world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, LARGE_STATE, simulateHistory } from '../src/engine/history';
-import { WS, medianLife, momentumGap, quantile, warDistribution, type Life, type Rate, type WarDistribution } from '../src/engine/warStats';
+import { WS, medianLife, middleMean, momentumGap, quantile, warDistribution, type Life, type Rate, type WarDistribution } from '../src/engine/warStats';
 
-const argv = process.argv.slice(2), modeArg = argv.find((a) => a.startsWith('--mode='));
-const [out = 'war-distribution', ...args] = argv.filter((a) => a !== modeArg);
+const argv = process.argv.slice(2), modeArg = argv.find((a) => a.startsWith('--mode=')), againstArg = argv.find((a) => a.startsWith('--against='));
+const [out = 'war-distribution', ...args] = argv.filter((a) => a !== modeArg && a !== againstArg);
 const MODES = {
-  none: { name: '戦争の費用も統合の時間もなし（版 31 と同じ歴史）', options: { warCost: false, integration: false } },
-  cost: { name: '勝った側の戦争の費用だけ', options: { integration: false } },
-  integration: { name: '取った土地の統合の時間だけ', options: { warCost: false } },
-  both: { name: '戦争の費用と統合の時間の両方（画面と同じ歴史）', options: {} },
+  none: { name: '戦争の費用も統合の時間もなし（版 31 と同じ歴史）', options: { warCost: false, integration: false, salinity: false } },
+  cost: { name: '勝った側の戦争の費用だけ', options: { integration: false, salinity: false } },
+  integration: { name: '取った土地の統合の時間だけ', options: { warCost: false, salinity: false } },
+  both: { name: '戦争の費用と統合の時間の両方（灌漑地の塩分なし。版 32 と同じ歴史）', options: { salinity: false } },
+  full: { name: '全部あり（画面と同じ歴史）', options: {} },
 };
-const modeKey = modeArg?.slice('--mode='.length) ?? 'both';
+const modeKey = modeArg?.slice('--mode='.length) ?? 'full';
 if (!(modeKey in MODES)) throw new Error(`--mode は ${Object.keys(MODES).join('・')} のどれか`);
 const mode = MODES[modeKey as keyof typeof MODES];
 const seeds = args.length ? args : ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo'];
@@ -27,7 +31,7 @@ const pct = (v: number) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '�
 const rate = (r: Rate) => (r.n ? `${pct(r.win / r.n)} (${r.win}/${r.n})` : '— (0)');
 const sum = (rs: Rate[]): Rate => rs.reduce((a, r) => ({ n: a.n + r.n, win: a.win + r.win }), { n: 0, win: 0 });
 const med = (ls: Life[]) => { const m = medianLife(ls); return `${m ?? '出せない'}${m === null ? '' : ' 年'}（${ls.length} 件・継続中 ${ls.filter((l) => l.end === null).length}）`; };
-const range = (xs: number[], f: (v: number) => string) => `${f(Math.min(...xs))} / ${f(quantile(xs, 0.5))} / ${f(Math.max(...xs))}`;
+const range = (xs: number[], f: (v: number) => string) => `${f(Math.min(...xs))} / ${f(quantile(xs, 0.5))} / ${f(Math.max(...xs))}${xs.length % 2 ? '' : `（中央 2 つの平均 ${f(middleMean(xs))}）`}`;
 
 /** 費用と統合の合計（50 周目）: 人口は人、魔石はマナ、富は各年の記録の合計 */
 interface Load { wars: number; people: number; field: number; beaten: number; crystal: number; spend: number; unreached: number; made: number; open: number; owned: number }
@@ -49,14 +53,23 @@ const D = all.map((x) => x.d), pool = <T,>(f: (d: WarDistribution) => T[]) => D.
 const W = sum(D.map((d) => d.attack)), names = ['連勝なし', '1 連勝の後', '2 連勝の後', '3 連勝以上の後'], moms = ['0.15 未満', '0.15〜0.5', '0.5〜1', '1 以上'];
 const grp = (f: (d: WarDistribution) => { n: number; alive: number; delta: number }) => { const g = D.map(f), n = g.reduce((a, x) => a + x.n, 0); return `${n} 件・残った国 ${pct(g.reduce((a, x) => a + x.alive, 0) / n)}・面積の割合の差の平均 ${((g.reduce((a, x) => a + x.delta * x.n, 0) / n) * 100).toFixed(2)} pt`; };
 const len = (xs: number[]) => `中央値 ${quantile(xs, 0.5)}・上位 1 割 ${quantile(xs, 0.9)} 以上・上位 1% ${quantile(xs, 0.99)} 以上・最大 ${Math.max(...xs)}（${xs.length} 列）`;
+/** 別の実行（--against）とのシードごとの増減。全期間の最大は、51 周目より前の JSON にはない */
+const against = againstArg ? JSON.parse(readFileSync(againstArg.slice('--against='.length), 'utf8')) as { mode: string; engine: number; results: { seed: string; topEver?: number; attack: Rate; topShare: [number, number, number][] }[] } : null;
+const everTop = (d: WarDistribution) => Math.max(...d.tops.map((t) => t.share)), pt = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(1)}pt`;
+const versus = () => {
+  if (!against) return '';
+  const pairs = all.flatMap(({ seed, d }) => { const o = against.results.find((r) => r.seed === seed); return o ? [{ seed, rate: d.attack.win / d.attack.n - o.attack.win / o.attack.n, last: topAt(d, 3000).share - (o.topShare.find((t) => t[0] === 3000)?.[2] ?? NaN), ever: everTop(d) - (o.topEver ?? NaN) }] : []; });
+  const show = (v: number) => (Number.isFinite(v) ? pt(v) : '—');
+  return `\n## シードごとの増減（比べた相手: ${againstArg!.slice('--against='.length)}、エンジン版 ${against.engine}・${against.mode}）\n| シード | 勝率 | 3000 年の最大の国 | 全期間の最大 |\n|---|---|---|---|\n${pairs.map((p) => `| ${p.seed} | ${show(p.rate)} | ${show(p.last)} | ${show(p.ever)} |`).join('\n')}\n\n増えた・減ったシードの数がどちらかに寄っていなければ、中央の値の差を効果とは読めない。\n`;
+};
 const big = (v: number) => Math.round(v).toLocaleString('en-US'), tot = (k: keyof Load) => all.reduce((a, x) => a + x.load[k], 0);
 const md = `# 戦争と大国の分布の計測（${mode.name}）
 
-- 作り方: \`./node_modules/.bin/jiti scripts/war-distribution.ts ${out}${modeArg ? ` ${modeArg}` : ''}${args.length ? ` ${args.join(' ')}` : ''}\`（この表は自動で書いたもの。手で直さない）
+- 作り方: \`./node_modules/.bin/jiti scripts/war-distribution.ts ${out}${modeArg ? ` ${modeArg}` : ''}${againstArg ? ` ${againstArg}` : ''}${args.length ? ` ${args.join(' ')}` : ''}\`（この表は自動で書いたもの。手で直さない）
 - 対象: ${seeds.length} シード（${seeds.join('・')}）の 0〜3000 年、すべて自動で進めた歴史。エンジン版 ${HISTORY_ENGINE_VERSION}・乱数版 ${HISTORY_RNG_VERSION}
 - 分母: 全国家・全戦争 ${W.n} 件。1 つの戦争は種類 war の出来事 1 件。出来事の ID と「同じ年・同じ攻撃側」の二つで重複がないことを確かめ、歴史の計算が自分で数えた開戦・勝利の数とシードごとに一致する
 - 戦争に入れなかった記録: 講和の後の併合 ${D.reduce((a, d) => a + d.excluded.peaceAnnex, 0)} 件・服属 ${D.reduce((a, d) => a + d.excluded.submit, 0)} 件（同じ戦争の結果の記録なので、入れると二重に数える）
-- 「最小 / 中央 / 最大」はシードの間の幅。区切り（${WS.chainGap} 年・${WS.window} 年・${WS.after} 年・陸の ${WS.bigShare * 100}%）は仮置き
+- 「最小 / 中央 / 最大」はシードの間の幅。中央は小さい順の分位点で、シードが偶数なら中央 2 つの小さい方（6 シードなら 3 番目）。中央 2 つの平均も括弧に出す。区切り（${WS.chainGap} 年・${WS.window} 年・${WS.after} 年・陸の ${WS.bigShare * 100}%）は仮置き
 - この表は数を示すだけで、勝つほど強くなる循環があるかの判断と、係数の決定は行わない
 
 ## 攻撃側の勝率
@@ -117,7 +130,7 @@ ${YEARS.map((y) => `| ${y} | ${range(D.map((d) => topAt(d, y).share), pct)} |`).
 | シード | 戦争 | 勝率 | 3000 年の最大の国 | 全期間の最大 | 大国の寿命の中央値 | 最長の連戦 |
 |---|---|---|---|---|---|---|
 ${all.map(({ seed, d }) => { const m = d.tops.reduce((a, b) => (b.share > a.share ? b : a)); return `| ${seed} | ${d.attack.n} | ${pct(d.attack.win / d.attack.n)} | ${pct(topAt(d, 3000).share)} | ${pct(m.share)}（${m.year} 年） | ${medianLife(d.largeLives) ?? '—'} 年 | ${Math.max(...d.chains)} |`; }).join('\n')}
-`;
+${versus()}`;
 writeFileSync(`${out}.md`, md);
-writeFileSync(`${out}.json`, JSON.stringify({ seeds, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, mode: modeKey, bounds: WS, results: all.map(({ seed, d, load }) => ({ seed, load, attack: d.attack, expected: d.expected, excluded: d.excluded, byEra: d.byEra, byStreak: d.byStreak, byMomentum: d.byMomentum, after: d.after, topShare: d.tops.filter((t) => t.year % 100 === 0).map((t) => [t.year, t.id, Number(t.share.toFixed(5))]), topChanges: d.topChanges, medianLarge: medianLife(d.largeLives) })) }));
+writeFileSync(`${out}.json`, JSON.stringify({ seeds, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, mode: modeKey, bounds: WS, results: all.map(({ seed, d, load }) => ({ seed, load, attack: d.attack, expected: d.expected, excluded: d.excluded, byEra: d.byEra, byStreak: d.byStreak, byMomentum: d.byMomentum, after: d.after, topShare: d.tops.filter((t) => t.year % 100 === 0).map((t) => [t.year, t.id, Number(t.share.toFixed(5))]), topEver: everTop(d), topChanges: d.topChanges, medianLarge: medianLife(d.largeLives) })) }));
 console.log(`書き出した: ${out}.md / ${out}.json`);

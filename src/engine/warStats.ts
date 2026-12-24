@@ -150,10 +150,15 @@ export function medianLife(lives: readonly Life[], q = 0.5): number | null {
   }
   return null;
 }
-/** 分位点（小さい順の、下から q の位置の値。空なら NaN） */
+/** 分位点（小さい順の、下から q の位置の値。空なら NaN）。偶数個の中央（q = 0.5）は、中央 2 つのうち小さい方になる（6 個なら 3 番目）。少ない個数の比較には middleMean も使う */
 export const quantile = (xs: readonly number[], q: number): number => {
   const v = [...xs].sort((a, b) => a - b);
   return v.length ? v[Math.min(v.length - 1, Math.max(0, Math.ceil(q * v.length) - 1))] : NaN;
+};
+/** 中央値（偶数個なら中央 2 つの値の平均。空なら NaN）。少ないシードの比較用（50 周目の P2-3） */
+export const middleMean = (xs: readonly number[]): number => {
+  const v = [...xs].sort((a, b) => a - b), m = v.length >> 1;
+  return v.length % 2 ? v[m] : v.length ? (v[m - 1] + v[m]) / 2 : NaN;
 };
 /** 作り直した勢いと、戦争の記録の勢いの差の最大（測定の前提の確認） */
 export function momentumGap(h: History, year: number): number {
