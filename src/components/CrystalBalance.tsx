@@ -9,6 +9,9 @@ import { polityNameOf } from './names';
 import { term } from './terms';
 import { SectionTitle } from './ui';
 
+/** 1% に届かない割合も読めるように、小数 2 桁で出す */
+const fine = (v: number) => (v > 0 && v < 0.00005 ? '0.01% 未満' : `${(v * 100).toFixed(2)}%`);
+
 export function NationCrystalBalance({ h, id, year }: { h: History; id: number; year: number }) {
   const b = useMemo(() => crystalBalance(h, id, year), [h, id, year, h.snapshots.length]);
   if (!b) return null;
@@ -33,7 +36,7 @@ export function NationCrystalBalance({ h, id, year }: { h: History; id: number; 
       {b.unknownCapture && <p>ほかの国から移った備蓄の量が記録にない出来事があり、この期間の等式は確かめられない。</p>}
       {deal.rows.length > 0 && (
         <table className="w-full" data-testid="crystal-deals">
-          <caption className="pb-0.5 text-left text-[10px] text-slate-400">売買の相手（量は同じ単位、対価は 1 年あたりの富）</caption>
+          <caption className="pb-0.5 text-left text-[10px] text-slate-400">売買の相手（量は同じ単位、対価は売買の時に決めた額で、1 年あたりの富）</caption>
           <thead><tr className="border-b border-slate-700 text-[10px] text-slate-400"><th scope="col" className="text-left font-normal">相手</th><th scope="col" className="text-right font-normal">日数</th><th scope="col" className="whitespace-nowrap pl-1.5 text-right font-normal">送り出し</th><th scope="col" className="whitespace-nowrap pl-1.5 text-right font-normal">届いた</th><th scope="col" className="whitespace-nowrap pl-1.5 text-right font-normal">対価</th></tr></thead>
           <tbody>
             {deal.rows.map((r) => (
@@ -89,9 +92,11 @@ export function CrystalSpreadBody({ h, year }: { h: History; year: number }) {
     ['送り出した量', `${num(m.sent)}（売りに出した量の ${m.offer > 0 ? share(m.sent / m.offer) : '—'}）`],
     ['　運ぶ間に失われた量', num(m.lost)],
     ['　届いた量', num(m.got)],
-    ['届いた量の、売買の前の不足に対する割合', m.lackBefore > 0 ? share(m.got / m.lackBefore) : '—'],
+    ['届いた量の、売買の前の不足に対する割合', m.lackBefore > 0 ? fine(m.gotAlive / m.lackBefore) : '—'],
     ['運ぶ日数', m.days === null ? '—' : `中央値 ${Math.round(m.days)} 日`],
     ['対価の合計（1 年あたりの富）', m.pay.toFixed(3)],
+    ['　買った国の富から引かれた額', `${m.paid.toFixed(3)}${m.unpaidNations ? `（${m.unpaidNations} か国は、滅びたか富が足りず、決めた額より少ない）` : ''}`],
+    ['　売った国の富に入った額', m.earned.toFixed(3)],
     ...whys.map((k): [string, string] => [`売れ残り: ${UNSOLD_NAME[k]}`, `${num(m.unsold[k])}（${m.unsoldNations[k]} か国）`]),
   ];
   const rows: [string, string][] = [

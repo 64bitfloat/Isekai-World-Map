@@ -20,6 +20,7 @@ import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS,
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { capitalConvertLead } from './capitalConvertChain';
 import { CT, crystalPairs, settleCrystal, type CrystalDeal } from './crystalTrade';
+import { IG, WC, integrate, integrationYears, restFatigue, warCostShares, warCostSize, type WarCostRecord } from './warCost';
 import { attractionOf, migrationStep, type MigrationCause, type MigrationRecord, type MigrationTurn } from './migration';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 import { COLONY, CONTACT_SHOCK, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, contactIsolation, linkComponents, navigation, oneWayAt, portFields, roundTripAt, type ContactStage, type OneWay, type PortFields, type RoundTrip } from './voyage';
@@ -474,6 +475,8 @@ export interface HistEvent {
    * 鉱床も採掘もない国の魔石の配分の出どころ（crystalOrigin.ts）を記録から辿るために使う。24 周目より前の記録にはない（量は照合できない）
    */
   capturedReserve?: number;
+  /** 戦争: 人口の損失と、勝った側の費用（次の作業 50 周目、版 32 から。warCost.ts）。費用を計算しない歴史にはない */
+  warCost?: WarCostRecord;
   /** 戦争: 攻撃側・防衛側・争う州・加勢した国（polities の並びに頼らず、個別の対象として持つ） */
   roles?: { attacker: number; defender: number; province: number; allies: number[] };
   /**
@@ -670,12 +673,22 @@ export interface Snapshot {
   owner: Int16Array;
   /** 国 → 首都の州（-1 = 滅亡） */
   capital: Int32Array;
-  /** 国 → 富（= 交易の富 + 魔導産業の富 + 魔石の売買の収支） */
+  /** 国 → 富（= 交易の富 + 魔導産業の富 − 統合の途中の土地から届かない分 + 魔石の売買の収支 − 戦費） */
   wealth: Float32Array;
-  /** 国 → 交易の富（通行税・関税） */
+  /** 国 → 交易の富（通行税・関税）。統合の途中の土地の分も全部含む（届かない分は integrationLoss で引く） */
   tradeWealth: Float32Array;
-  /** 国 → 魔導産業の富（魔道具の生産と輸出） */
+  /** 国 → 魔導産業の富（魔道具の生産と輸出）。統合の途中の土地の分も全部含む */
   magiWealth: Float32Array;
+  /** 国 → 統合の途中の土地の交易・魔導産業の富のうち、中央に届かない分（0 以上。次の作業 50 周目、版 32） */
+  integrationLoss: Float32Array;
+  /** 国 → このターンに勝った戦争の戦費として富から引いた分（0 以上。版 32） */
+  warSpend: Float32Array;
+  /** 国 → このターンに勝った戦争で備蓄から使った魔石 [マナ / ターン]。軍事への配分（crystalMilUse）とは別（版 32） */
+  crystalWarUse: Float32Array;
+  /** 国 → ターンの終わりの戦争の疲弊（版 32） */
+  fatigue: Float32Array;
+  /** 州 → 統合の度合い 0..1（力で取られていない州は 1。版 32） */
+  integration: Float32Array;
   /** 国 → 魔石の売買の収支（売った対価 − 買った対価）[富。1 年あたり]。このターンに富が減って払いきれない国は、富が 0 になる所まで（次の作業 49 周目、版 31） */
   crystalIncome: Float32Array;
   /** 国 → 売りに出した魔石の量 [マナ / ターン]（売れた量は crystalDeals） */
@@ -744,7 +757,11 @@ export interface HistoryOptions {
   migration?: boolean;
   /** 国どうしの魔石の売買（次の作業 49 周目、crystalTrade.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
   crystalTrade?: boolean;
-  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
+  /** 勝った側の戦争の費用と連戦の疲弊（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
+  warCost?: boolean;
+  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost と両方 false なら版 31 と同じ歴史） */
+  integration?: boolean;
+  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
   crystalV30?: boolean;
 }
 
@@ -1194,8 +1211,14 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   売買は乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方も変わらないので、乱数版は 4 のまま（版 29 と同じ扱い）。
  *   同じ版で、服属した国の備蓄を勝者へ移し（版 30 までは帳簿に残っていた）、魔石の生成を版 30 の 1/200 にした（CRYSTAL_SOLID。初期在庫・需要・採掘の係数は同じ）。
  *   どちらも乱数を引かない。HistoryOptions.crystalTrade が明示的に false のときは売買だけを止め、crystalV30 が true のときは 3 つとも版 30 に戻す（歴史の結果は版 30 と同じ）
+ * 32（次の作業 50 周目）: 勝った側の戦争の費用・連戦の疲弊と、力で取った土地の統合の時間を入れた（warCost.ts）。
+ *   費用: 勝った国（攻めて勝った国・守りきった国）が、拮抗の度合い・相手の規模・遠さ・疲弊に応じて人口・富・備蓄の魔石を失う。どれも消え、相手には移らない。
+ *   敗れた側の損失（争った州・取られた州・攻めて敗れた国の 3%）は前のままで、勝った側の費用と重ねて引かない。
+ *   統合: 力で取られた州は、税と兵が初めは一部しか中央に届かず、首都からの日数・境の障壁・言葉・交易の通行量で決まる速さで戻る。
+ *   人口・富・兵力・備蓄を通じて歴史の結果が変わるので版を上げた。どちらも乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方は変わらないので、
+ *   乱数版は 4 のまま（版 29・31 と同じ扱い）。HistoryOptions.warCost・integration を両方 false にすると版 31、crystalV30 を true にすると版 30 と同じ歴史になる
  */
-export const HISTORY_ENGINE_VERSION = 31;
+export const HISTORY_ENGINE_VERSION = 32;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1416,7 +1439,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1516,6 +1539,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 州の呼び名（生成時の州 ID を次に作る段に渡す。ループ 9 の P1-3） */
   const myRegions: { label: string; province: number }[] = [];
   const regionName = (i: number) => { const label = regionLabel(P[i], irrigated[i], lat[i]); pendingRegions = myRegions; myRegions.push({ label, province: i }); return label; };
+  /**
+   * 分岐点のカードができたら、段にならなかった呼び名（題・見方・波及）を捨てる（次の作業 50 周目。出来事の記録の終わりでも捨てる: record）。
+   * 残すと、同じ呼び名の別の州と区別できず、後の出来事の段を州の ID に結べない（49 周目の CI の isekai 2450 年 フンス）
+   */
+  const card = (d: Decision): Decision => { myRegions.length = 0; return d; };
 
   // ---- 都市適合度の候補（次の作業 8 周目）: 静的な要素（水源・灌漑・気候・地形・港・マナ・魔石）は世界だけで決まるので、歴史の初めに一度計算して持つ。
   // 首都の選択では、国ごとに動的な要素（国内の人口の比・交易の通行量・国土の中心への近さ）と政体の重みを足す（citySuitability.ts）
@@ -1536,6 +1564,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const glory: number[] = [];
   /** 州 → 力で奪われた年（征服地。なければ −∞） */
   const conqueredAt = new Float32Array(n).fill(-1e9);
+  /** 国 → 戦争の疲弊、州 → 統合の度合い 0..1（次の作業 50 周目、版 32。warCost.ts）。止めた歴史では 0 と 1 のまま */
+  const useWarCost = options.warCost !== false && !options.crystalV30, useIntegration = options.integration !== false && !options.crystalV30;
+  const fatigue: number[] = [];
+  const integ = new Float32Array(n).fill(1);
+  /** 国 → このターンの戦費（ターンの終わりの富から引く割合と、備蓄から使った魔石 [マナ]） */
+  const warSpendShare = new Map<number, number>(), warCrystalOf = new Map<number, number>();
   /** 州 → 戦争の講和で奪われ人口が減った年（陸の人の移動の避難・入植の主因。判定には使わない。なければ −∞） */
   const foughtAt = new Float32Array(n).fill(-1e9);
   /** 州 → その講和で奪った国（foughtAt と同じ時に書く。判定には使わない。なければ −1） */
@@ -1666,7 +1700,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     crisisUntil.push(-1);
     momentum.push(0);
     glory.push(0);
+    fatigue.push(0);
     owner[prov] = id;
+    integ[prov] = 1;
     return id;
   };
 
@@ -1956,7 +1992,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const d = dist.get(i) ?? reach * 3;
       // 支配層と言語・信仰が違う州は、徴税も徴兵も思うように進まない
       const loyal = (cultureOf[i] === stateCulture(id) ? 1 : 0.85) * (relOf[i] === stateReligion(id) ? 1 : 0.9);
-      s += pop[i] * effectOf(id).levy * (1 + 1.5 * P[i].martial) * Math.exp(-d / (reach * 1.5)) * (famineUntil[i] > year ? 0.7 : 1) * loyal;
+      s += pop[i] * effectOf(id).levy * (1 + 1.5 * P[i].martial) * Math.exp(-d / (reach * 1.5)) * (famineUntil[i] > year ? 0.7 : 1) * loyal * integ[i];
     }
     // 富は傭兵・艦隊・兵站を買う。軍事に配った魔石は魔術兵・魔道具の武具として戦力を上げる（使えば減る）
     // 征服の勢い: 連勝した軍は経験と自信を持ち、戦利品で兵を雇い、周辺の諸勢力が加わる
@@ -1987,6 +2023,21 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     if (owner[i] === to) return;
     log.push({ p: i, from: owner[i], to, seq: moveSeq++ });
     owner[i] = to;
+    integ[i] = 1;
+  };
+  /** 力で取った州（戦争の講和・併合・服属）。奪い返した州も同じ。独立・内戦・中央崩壊で自ら立った国の州と、植民・取り込みの州は 1（moveTo・newPolity） */
+  const seized = (i: number) => { if (useIntegration) integ[i] = IG.start; };
+  /** 統合を 1 ターン進める（ターンの終わり、富の計算の前）。このターンに取った州は次のターンから進む */
+  const stepIntegration = (year: number) => {
+    const open = new Map<number, number[]>();
+    for (let i = 0; i < n; i++) if (owner[i] >= 0 && integ[i] < 1 && conqueredAt[i] !== year) (open.get(owner[i]) ?? open.set(owner[i], []).get(owner[i])!).push(i);
+    for (const [o, ps] of open) {
+      const dist = distFrom(o), reach = reachOf(o, year), sc = stateCulture(o);
+      for (const i of ps) {
+        const barrier = nearLinks[i].reduce((m, l) => (owner[l.to] === o ? Math.min(m, l.barrier) : m), 1);
+        integ[i] = integrate(integ[i], integrationYears({ sameCulture: cultureOf[i] === sc, barrier, days: dist.get(i) ?? Infinity, reach, traffic: traffic[i] }), HISTORY_STEP);
+      }
+    }
   };
   /** newPolity が拠点の州を新しい国に移したときの記録（newPolity は州の持ち主を直接書き換える） */
   const logSeat = (log: ProvinceMove[], i: number, from: number) => {
@@ -2029,6 +2080,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       return { ...c, deps, ...(quantities?.length ? { quantities } : {}), ...(slots?.length ? { slots } : {}) };
     });
     events.push({ id: eventId, ...e, subject, chain: stepTexts(chain), claims, ...(fs ? { facts: fs } : {}), ...(ev ? { evidence: ev } : {}) });
+    myRegions.length = 0;
     return eventId;
   };
   /** 宗教の成り立ちの型つきの段（religions[id].chain は表示用の文） */
@@ -2557,6 +2609,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const magiWealthOf = new Map<number, number>();
   /** 国 → このターンの魔石の売買の対価（売った分 − 買った分）[富。1 年あたり] */
   const crystalPayOf = new Map<number, number>();
+  /** 国 → 統合の途中の土地から届かない富・このターンの戦費 [富。1 年あたり]（次の作業 50 周目、版 32） */
+  const lostWealthOf = new Map<number, number>(), warSpendOf = new Map<number, number>();
   /** 国 → このターンの魔石の収支 */
   interface CrystalBook {
     /** 採掘能力どおりに掘れる量の合計 [マナ/年]（在庫で頭打ち） */
@@ -2756,7 +2810,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const checkMagiDecline = (year: number) => {
     for (const [o, w] of magiWealthOf) {
       if (polities[o].fell !== null) continue;
-      const total = wealthOf.get(o) ?? 0;
+      // 依存度は、稼いだ富に占める割合（版 32 の、届かない分と戦費を引く前。引いた後だと、戦争の年に依存度が上がって見える）
+      const total = (wealthOf.get(o) ?? 0) + (lostWealthOf.get(o) ?? 0) + (warSpendOf.get(o) ?? 0);
       const pk = magiPeak.get(o) ?? { w: 0, year, use: 0, share: 0, declined: false };
       if (w > pk.w) Object.assign(pk, { w, year, use: indUseOf(o), share: total > 0 ? Math.min(1, w / total) : 0 });
       if (pk.declined && w > pk.w * 0.8) pk.declined = false;
@@ -2788,9 +2843,6 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const fPeakUse = withMeta(fact(`最盛期（${pk.year} 年）の産業への魔石の配分の充足率`, pk.use), { target: O, year: pk.year });
       const fLossAbs = withMeta(fact('枯渇の直接効果（反実仮想の富 − 今の富）', loss), { formula: 'max(0, 反実仮想の富 − 今の魔導産業の富)' });
       const fDrop = withMeta(fact('最盛期からの減少（最盛期の富 − 今の富）', drop), { formula: '最盛期の魔導産業の富 − 今の魔導産業の富' });
-      // 段を作らずに終わった処理（起きなかった独立の分岐カードの題など）の呼び名が残っていると、同じ呼び名の別の州と区別できず、この段の州を ID に結べない
-      // （isekai 2450 年 フンス: 独立の分岐カードの州 560 と鉱山の州 25 がどちらも「北方（33°N）」。49 周目の CI の修正）。この段より前の残りは捨てる
-      myRegions.length = 0;
       const shown = dep.slice(0, 2).map(regionName).join('・');
       record({
         year, kind: 'decline', title: `${polities[o].name}の魔導産業が衰退`, polities: [o], province: dep[0], subject: 'fictional',
@@ -3369,9 +3421,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const power = new Map<number, number>();
     for (const id of alive) power.set(id, powerOf(id, dists.get(id)!, year));
     lastPower = power;
-    // 征服の勢いは時とともに冷める（征服者の世代が去る）
+    warSpendShare.clear();
+    warCrystalOf.clear();
+    // 征服の勢いは時とともに冷める（征服者の世代が去る）。戦争の疲弊も戻る（版 32）
     for (const id of alive) {
       momentum[id] *= MOMENTUM_DECAY;
+      fatigue[id] = restFatigue(fatigue[id]);
       glory[id] = Math.max(momentum[id], glory[id] * 0.985);
     }
     // 内政の危機（王位継承争い・反乱）: 毎ターン一定確率で起き、20 年ほど国が割れる。版図を広げすぎた国ほど起きやすい
@@ -3411,7 +3466,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const civId = `civ:${year}:${id}`;
       const civReply: DecisionReply | undefined = yield {
         type: 'decision',
-        decision: {
+        decision: card({
           id: civId, year, kind: 'civilwar', title: `${polities[id].name}の継承争いが内戦になるか`,
           polities: [id], province: seat, p: pCivil, importance: ownedShare([id]), facts: civFacts,
           views: [{ title: `${polities[id].name}の宮廷`, facts: civFacts.slice(0, 3), chain: [
@@ -3424,7 +3479,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               chain: [civFactor.ripple], ripple: [`${regionName(seat)}などを拠点に地方政権が立ち（最大 ${Math.min(5, 2 + Math.floor((over * mine.length) / 15)) - 1} 勢力）、近い州が従う`, `${polities[id].name}の征服の勢いは失われる`] },
             { key: 'none', title: '継承が収まる', factor: null, also: [], cause: null, p: 1 - pCivil, facts: [], chain: [`${polities[id].name}は新しい王のもとにまとまる`], ripple: ['20 年ほど守りが弱まる（危機）'] },
           ],
-        },
+        }),
       };
       if (civReply ? civReply.key === 'none' : rollCivil > pCivil) continue;
       diag.civilWar++;
@@ -3829,6 +3884,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ripple: [
           `勝つ見込み ${pct(pWin)}（兵力比 ${ratio.toFixed(2)}）。勝てば${regionName(t)}から続く州を最大 ${termsBudget(a, ratio, gr.motives[0].kind)} 州得る（兵站の届く範囲だけ）${ratio > 2.2 ? '。小国なら併合もありうる' : ''}`,
           `負ければ${polities[a].name}の人口が 3% 減る。戦時は魔石の消費が ${WAR_MULT} 倍`,
+          ...(useWarCost ? [`勝っても${polities[a].name}の人口・富・備蓄の魔石が減る（兵力が拮抗し、相手が大きく、首都から遠く、戦争が続くほど多い）`] : []),
+          ...(useIntegration ? [`取った州の税と兵は、初めは ${pct(IG.start)} しか届かず、年月をかけて戻る`] : []),
           gr.factors[0].ripple,
         ],
       }));
@@ -3845,11 +3902,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       ];
       const reply: DecisionReply | undefined = yield {
         type: 'decision',
-        decision: {
+        decision: card({
           id: `war:${year}:${a}:${b}:${t}`, year, kind: 'war', title: `${polities[a].name}が${polities[b].name}（${regionName(t)}）を攻めるか`,
           polities: [a, b], province: t, p: pStart, importance: ownedShare([a, b]), options: warOptions, facts: decisionFacts,
           views: warViews(a, b, t, best, groups, ratio, pWin, allies, hasRes, year),
-        },
+        }),
       };
       const chosen = reply ? warOptions.find((o) => o.key === reply.key) : undefined;
       // 自動・ランダムのときも、カードに示した確率どおりに 1 枚を引く: 開戦の乱数をカードの確率の累積に当てる
@@ -3878,13 +3935,40 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const momentumBefore = momentum[a];
       const submitted: number[] = [];
       const warMoves: ProvinceMove[] = [];
+      /** 州の人口を keep 倍にして、減った人数を返す */
+      const cut = (i: number, keep: number) => { const before = pop[i]; pop[i] *= keep; return before - pop[i]; };
+      let field = 0, beaten = 0;
+      let warCost: WarCostRecord | undefined;
+      // 勝った側の費用（次の作業 50 周目、版 32。warCost.ts）: 戦前の領土・人口・備蓄で決め、州と備蓄が移る前に引く
+      if (useWarCost) {
+        const own = [ownedBy(a), ownedBy(b)], people = own.map((ps) => ps.reduce((x, i) => x + pop[i], 0));
+        const winner = win ? a : b, k = win ? 0 : 1, reach = reachOf(winner, year);
+        const x = {
+          ratio: win ? ratio : 1 / ratio, winnerPeople: people[k], loserPeople: people[1 - k],
+          // 争う州は勝った側の領土か隣の州なので届く。届かない記録なら遠さの上限にする
+          days: dists.get(winner)!.get(t) ?? WC.farMax * reach, reach, fatigue: fatigue[winner],
+        };
+        const size = warCostSize(x), share = warCostShares(size);
+        let lost = 0;
+        for (const i of own[k]) if (i !== t) lost += cut(i, 1 - share.people);
+        const want = share.crystalYears * MIL_DEMAND * x.winnerPeople, have = reserveOf.get(winner) ?? 0, crystal = Math.min(have, want);
+        if (crystal > 0) {
+          reserveOf.set(winner, have - crystal);
+          ledger.usedMil += crystal;
+          warCrystalOf.set(winner, (warCrystalOf.get(winner) ?? 0) + crystal);
+        }
+        warSpendShare.set(winner, 1 - (1 - (warSpendShare.get(winner) ?? 0)) * (1 - share.wealth));
+        warCost = { ...x, winner, size, people: lost, wealthShare: share.wealth, crystal, crystalWant: want, field: 0, beaten: 0 };
+        fatigue[a] += WC.fatigueAdd;
+        fatigue[b] += WC.fatigueAdd;
+      }
       if (win) {
         terms = peaceTerms(a, b, t, ratio, goal);
-        for (const i of terms.taken) { moveTo(warMoves, i, a); taken.push(i); conqueredAt[i] = year; foughtAt[i] = year; foughtBy[i] = a; pop[i] *= i === t ? 0.85 : 0.92; }
+        for (const i of terms.taken) { moveTo(warMoves, i, a); seized(i); taken.push(i); conqueredAt[i] = year; foughtAt[i] = year; foughtBy[i] = a; field += cut(i, i === t ? 0.85 : 0.92); }
         const bLeft = ownedBy(b);
         if (ratio > 2.2 && bLeft.length > 0 && (bLeft.length <= ANNEX_MAX_PROVINCES || power.get(b)! < power.get(a)! * 0.25)) {
           // 併合: 抗戦をあきらめた支配層が臣従し、全土が編入される
-          for (const i of bLeft) { moveTo(warMoves, i, a); taken.push(i); conqueredAt[i] = year; }
+          for (const i of bLeft) { moveTo(warMoves, i, a); seized(i); taken.push(i); conqueredAt[i] = year; }
           annexed = true;
           annexRest = bLeft.length;
           annexList = bLeft;
@@ -3905,7 +3989,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             const rollSub = trng.next();
             if (rollSub >= pSub) continue;
             const subMoves: ProvinceMove[] = [];
-            for (const i of cp) { moveTo(subMoves, i, a); conqueredAt[i] = year; }
+            for (const i of cp) { moveTo(subMoves, i, a); seized(i); conqueredAt[i] = year; }
             polities[c].fell = year;
             capital[c] = -1;
             submitted.push(c);
@@ -3934,13 +4018,14 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           }
         }
       } else {
-        for (const i of ownedBy(a)) pop[i] *= 0.97;
+        for (const i of ownedBy(a)) beaten += cut(i, 0.97);
         momentum[a] *= 0.4;
         momentum[b] = Math.min(MOMENTUM_MAX, momentum[b] + 0.05);
       }
       if (win) diag.warWin++;
       diag.transfers.push(taken.length);
-      pop[t] *= 0.95;
+      field += cut(t, 0.95);
+      if (warCost) Object.assign(warCost, { field, beaten });
       const motives = best.motives;
       // 計算値は対象ごとに分ける（攻撃側 a・防衛側 b・争う州 t・加勢した国）。文は計算値から作る
       const A = polityRef(a), B = polityRef(b), T = provinceRef(t);
@@ -3992,6 +4077,21 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 開戦の判定（動機の重みの合計・開戦確率・乱数）も段に結ぶ（ループ 6: 条件の根拠の棚卸し）
       const fScore = withMeta(fact('動機の重みの合計', best.score, '≥ 0.4', true), { target: A, threshold: 0.4 });
       const fPStart = withMeta(fact('開戦確率', pStart), { target: ABT });
+      // 勝った側の費用（版 32）。年代記の段には書かず、計算値として残す（合否の条件はない）
+      const costFacts: Fact[] = [];
+      if (warCost) {
+        const c = warCost, W = polityRef(c.winner), L = polityRef(win ? b : a);
+        costFacts.push(
+          withMeta(fact('戦費: 費用の大きさ（互角・同じ規模・首都での戦い・疲弊なしで 1）', c.size), { target: `${W},${L},${T}`, formula: '2 / (1 + 比²) × min(1, 負けた側の人口 / 勝った側の人口) × (1 + 遠さ) × (1 + 疲弊)' }),
+          withMeta(fact('戦費: 勝った側の首都から争った州までの日数 / 統治の到達範囲', c.days / c.reach), { target: `${W},${T}` }),
+          withMeta(fact('戦費: 勝った側の疲弊（この戦争の前）', c.fatigue), { target: W, formula: `戦争 1 回ごとに +${WC.fatigueAdd}、10 年ごとに ×${WC.fatigueKeep}` }),
+          withMeta(fact('戦費: 勝った側が失った人口（争った州と取った州を除く）', c.people, undefined, undefined, '人'), { target: W, formula: `戦前からの州の人口 × min(${WC.peopleMax}, ${WC.people} × 費用の大きさ)` }),
+          withMeta(fact('戦費: 勝った側の富から引く割合（その年の終わり）', c.wealthShare), { target: W, formula: `min(${WC.wealthMax}, ${WC.wealth} × 費用の大きさ)` }),
+          withMeta(ffact('戦費: 勝った側が備蓄から使った魔石', c.crystal, undefined, undefined, 'マナ'), { target: W, formula: `min(備蓄, 軍事の平時の需要 × ${WC.crystalYears} 年 × 費用の大きさ)` }),
+          withMeta(fact('争った州と取られた州で失われた人口', c.field, undefined, undefined, '人'), { target: win ? L : `${W},${T}` }),
+        );
+        if (!win) costFacts.push(withMeta(fact('攻めて敗れた国が失った人口', c.beaten, undefined, undefined, '人'), { target: L }));
+      }
       const fRollStart = withMeta(chosen
         ? fact('開戦の乱数（丸めない値。カードで決めたので使っていない）', rollStart)
         : fact('開戦の乱数（丸めない値）', rollStart, `≤ 開戦確率 ${pStart} で開戦。カードの確率を積み上げた区間で、どのカードかが決まる`, true), { target: ABT });
@@ -4042,7 +4142,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
           fGoal, ...fSubMotives.filter((_, k) => motives[k + 1].facts.length), fBorder,
           // 魔族の魔法（優先度 1b）: 使ったときだけ（使わない戦争の記録は版 16 と同じ形）
           ...(dmA.magic.value > 0 || dmB.magic.value > 0 ? [dmA.magic, dmB.magic, dmA.rate, dmB.rate] : []),
+          ...costFacts,
         ],
+        ...(warCost && { warCost }),
       });
       // 聖戦の教義: 異教徒の国との戦争を重ねた宗教は、戦いを信仰で正当化する教えを育てうる（教義は戦争の結果であって前提ではない）
       for (const [x, y] of [[a, b], [b, a]] as const) {
@@ -4290,7 +4392,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         ];
         const secReply: DecisionReply | undefined = yield {
           type: 'decision',
-          decision: {
+          decision: card({
             id: `sec:${year}:${id}`, year, kind: 'secession', title: `${regionName(core)}が${polities[id].name}から独立するか`,
             polities: [id], province: core, p: pSec, importance: ownedShare([id]), facts: secFacts,
             views: secessionViews(id, core, far, ethnic, d, rp),
@@ -4299,7 +4401,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
                 chain: [secFactor.ripple], ripple: [`${polities[id].name}は遠い州（最大 ${far.length} 州）を失う`, '独立国の政体は、地理の条件・近隣の制度・分離元の制度の継承の重みで選ぶ', '首都は独立した州のうち、新国の政体の重みで首都の適合度が最も高い州に置く（独立の核の州と違うことがある）'] },
               { key: 'none', title: '統治が保たれる', factor: null, also: [], cause: null, p: 1 - pSec, facts: [], chain: [`${polities[id].name}は地方を引き留める`], ripple: ['50 年後にまた独立の判定がある'] },
             ],
-          },
+          }),
         };
         if (secReply ? secReply.key === 'none' : rollSec > pSec) continue;
         diag.secession++;
@@ -4436,10 +4538,14 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
 
     // ---- 魔導産業と各国の富: このターンの終わりの領土で計算する（戦争・建国で領土が変わった後）。
     // 戦争の兵力・統治の到達範囲は、前のターンの終わりの富を使う
+    // 統合（版 32）も同じく、前のターンの終わりの富の到達範囲で進める
+    stepIntegration(year);
     updateMagi();
     wealthOf.clear();
     tradeWealthOf.clear();
     magiWealthOf.clear();
+    lostWealthOf.clear();
+    warSpendOf.clear();
     for (let i = 0; i < n; i++) {
       const o = owner[i];
       if (o < 0) continue;
@@ -4448,13 +4554,23 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       tradeWealthOf.set(o, (tradeWealthOf.get(o) ?? 0) + tw);
       magiWealthOf.set(o, (magiWealthOf.get(o) ?? 0) + mw);
       wealthOf.set(o, (wealthOf.get(o) ?? 0) + tw + mw);
+      if (integ[i] < 1) lostWealthOf.set(o, (lostWealthOf.get(o) ?? 0) + (tw + mw) * (1 - integ[i]));
     }
+    // 統合の途中の土地の富は、度合いの分だけ中央に届く（版 32。残りは消える: 土地の側に残るとも、誰かに移るとも計算しない）
+    for (const [o, v] of lostWealthOf) wealthOf.set(o, Math.max(0, wealthOf.get(o)! - v));
     // 魔石の売買の対価（版 31）。残っている国だけ。ターンの中で領土を失って払いきれない国は、富が 0 になる所まで
     for (const [o, pay] of crystalPayOf) {
       const w = wealthOf.get(o);
       if (w === undefined) { crystalPayOf.delete(o); continue; }
       crystalPayOf.set(o, Math.max(-w, pay));
       wealthOf.set(o, Math.max(0, w + pay));
+    }
+    // 戦費（版 32）: 残った富から、このターンに勝った戦争の分を引く。同じターンに滅びた国の分は引く先がない
+    for (const [o, share] of warSpendShare) {
+      const w = wealthOf.get(o);
+      if (w === undefined) continue;
+      warSpendOf.set(o, w * share);
+      wealthOf.set(o, w * (1 - share));
     }
     checkMagiDecline(year);
 
@@ -4478,6 +4594,11 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       wealth: Float32Array.from(polities.map((p) => wealthOf.get(p.id) ?? 0)),
       tradeWealth: Float32Array.from(polities.map((p) => tradeWealthOf.get(p.id) ?? 0)),
       magiWealth: Float32Array.from(polities.map((p) => magiWealthOf.get(p.id) ?? 0)),
+      integrationLoss: Float32Array.from(polities.map((p) => lostWealthOf.get(p.id) ?? 0)),
+      warSpend: Float32Array.from(polities.map((p) => warSpendOf.get(p.id) ?? 0)),
+      crystalWarUse: Float32Array.from(polities.map((p) => warCrystalOf.get(p.id) ?? 0)),
+      fatigue: Float32Array.from(fatigue),
+      integration: integ.slice(),
       crystalIncome: Float32Array.from(polities.map((p) => crystalPayOf.get(p.id) ?? 0)),
       crystalOffer: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.offer ?? 0)),
       crystalDeals: deals,

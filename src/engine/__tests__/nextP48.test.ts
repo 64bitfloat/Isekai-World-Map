@@ -25,8 +25,8 @@ describe('国ごとの収支', () => {
   it('等式が合い、需要 = 配分 + 不足。不足があるのは、備蓄を使い切ったときだけ', () => {
     let short = 0, met = 0, war = 0, took = 0, fresh = 0;
     for (const b of each(isekai())) {
-      const all = b.start + b.mined + b.imported + b.captured; // 版 31（49 周目）: 輸入と輸出の項
-      expect(Math.abs(all - b.useInd - b.useMil - b.exported - b.end)).toBeLessThanOrEqual(1e-6 * all + 1e-18);
+      const all = b.start + b.mined + b.imported + b.captured; // 版 31（49 周目）: 輸入と輸出の項。版 32（50 周目）: 勝った戦争で使った量の項
+      expect(Math.abs(all - b.useInd - b.useMil - b.useWar - b.exported - b.end)).toBeLessThanOrEqual(1e-6 * all + 1e-18);
       expect(b.fresh + b.drawn).toBeCloseTo(b.mined, 12);
       if (!b.counted) { fresh++; expect([b.start, b.mined, b.needInd, b.needMil, fillOf(b)]).toEqual([0, 0, 0, 0, null]); continue; }
       expect(b.needMil / b.needInd).toBeCloseTo(b.war ? 1.5 : 0.5, 9);
@@ -40,12 +40,12 @@ describe('国ごとの収支', () => {
   });
   it('世界の合計が、歴史の計算が残した収支の記録と一致する（国が消えていない期間）', () => {
     const h = isekai(); let checked = 0;
-    for (let k = 50; k < h.snapshots.length; k += 10) {
+    for (let k = 50; k < h.snapshots.length; k += 5) { // 版 32（50 周目）: 国の消えない期間が減ったので刻みを細かくして照合件数を保つ
       const s = h.snapshots[k], q = h.snapshots[k - 1];
       if ([...q.capital].some((c, i) => c >= 0 && !(s.capital[i] >= 0))) continue;
       const bs = alive(h, s.year).map((id) => crystalBalance(h, id, s.year)!), sum = (f: (b: CrystalBalance) => number) => bs.reduce((a, b) => a + f(b), 0);
       expect(sum((b) => b.useInd) / (s.crystalLedger.usedInd - q.crystalLedger.usedInd)).toBeCloseTo(1, 5);
-      expect(sum((b) => b.useMil) / (s.crystalLedger.usedMil - q.crystalLedger.usedMil)).toBeCloseTo(1, 5);
+      expect(sum((b) => b.useMil + b.useWar) / (s.crystalLedger.usedMil - q.crystalLedger.usedMil)).toBeCloseTo(1, 5);
       checked++;
     }
     expect(checked).toBeGreaterThan(3);

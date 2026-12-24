@@ -28,7 +28,7 @@ const Diff = ({ t }: { t: string }) => <span className={tone(t)}>{t}</span>;
 /** 人口の差の表示（二つの年の差。分解の総変化と同じ丸め） */
 const popDiff = (v: number, u?: PopUnit) => splitText({ same: v, gained: 0, lost: 0, change: v }, u);
 const popIn = (v: number, u: PopUnit) => (v / u.per).toFixed(u.digits);
-const WEALTH_NOTE = '富は、交易網の通行量（世界で最も多い区画を 1 とする比）と魔導産業から計算し、魔石を売買した対価を足し引きした値。通行量は世界の最大との比なので、年をまたぐ差は、生産や財産の量の差そのものではない。交易網は 50 年ごとに引き直す';
+const WEALTH_NOTE = '富は、交易網の通行量（世界で最も多い区画を 1 とする比）と魔導産業から計算し、魔石を売買した対価を足し引きして、力で取って間もない土地から届かない分と、その年に勝った戦争の戦費を引いた値。通行量は世界の最大との比なので、年をまたぐ差は、生産や財産の量の差そのものではない。交易網は 50 年ごとに引き直す';
 
 /** 概要に出す 1 行: 既定の比べる年からの差と、比較を開くボタン */
 export function CompareSummary({ h, id, year, onOpen }: { h: History; id: number; year: number; onOpen: () => void }) {
@@ -94,6 +94,8 @@ function SideTable({ a, b }: { a: NationSide; b: NationSide }) {
         { k: 'うち交易', a: a.trade.toFixed(2), b: b.trade.toFixed(2), d: signed(b.trade - a.trade, 2) },
         { k: 'うち魔導', a: a.magi.toFixed(2), b: b.magi.toFixed(2), d: signed(b.magi - a.magi, 2) },
         ...(a.crystal || b.crystal ? [{ k: 'うち魔石の売買', a: signed(a.crystal, 2), b: signed(b.crystal, 2), d: signed(b.crystal - a.crystal, 2) }] : []),
+        ...(a.unreached || b.unreached ? [{ k: 'うち統合の途中で届かない分', a: signed(-a.unreached, 2), b: signed(-b.unreached, 2), d: signed(a.unreached - b.unreached, 2) }] : []),
+        ...(a.warSpend || b.warSpend ? [{ k: 'うち戦費', a: signed(-a.warSpend, 2), b: signed(-b.warSpend, 2), d: signed(a.warSpend - b.warSpend, 2) }] : []),
         { k: `富÷${POP_SCOPE.human}100万人`, a: perM(a.perMillion), b: perM(b.perMillion), d: perMDiff(a.perMillion, b.perMillion) },
       ]}
     />

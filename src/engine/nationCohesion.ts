@@ -8,6 +8,8 @@ import {
 import { aridWithoutWater } from './citySuitability';
 import { provinceAreas } from './mapStatus';
 import { adminReach } from './nationCompare';
+import { linkOpenAt } from './provinces';
+import { IG, integrationYears } from './warCost';
 
 /** 仮置きの値: 征服して間もないとみなす年数・遠い側として読む人口の割合 */
 export const CO = { recent: 50, tail: 0.9 } as const;
@@ -57,6 +59,56 @@ export function conquestState(h: History, year: number, visit?: (e: HistEvent, s
   return s;
 }
 
+// ------------------------------------------------------------------ 統合の途中の土地（次の作業 50 周目、版 32）
+/** 力で取られ、税と兵がまだ一部しか中央に届かない区画。度合いは記録、年数は表示する年の条件が続くとした目安 */
+export interface OpenLand {
+  province: number;
+  /** 統合の度合い 0..1（記録） */
+  level: number;
+  /** 度合いが 1 になるまでの年数の目安（10 年単位） */
+  left: number;
+  /** 速さを決める条件: 首都と民族が違う・境の障壁・首都からの日数 ÷ 到達範囲・交易の通行量 */
+  alien: boolean;
+  barrier: number;
+  far: number;
+  traffic: number;
+}
+export interface OpenLands {
+  /** 残りの年数の長い順 */
+  lands: OpenLand[];
+  /** 中央に届く割合の、人間の人口で重みをつけた平均（途中の土地だけ。人がいなければ区画の平均。土地がなければ null） */
+  mean: number | null;
+  /** 届かない富と、その、国の交易・魔導産業の富の全部に対する割合 */
+  lost: number;
+  lostShare: number;
+  /** 戦争の疲弊（記録） */
+  fatigue: number;
+}
+export function openLands(h: History, id: number, year: number): OpenLands | null {
+  const r = adminReach(h, id, year);
+  if (!r) return null;
+  const s = snapshotAt(h, year), sc = s.culture[s.capital[id]], traffic = h.trade.filter((t) => t.year <= s.year).at(-1)?.traffic, lands: OpenLand[] = [];
+  for (let i = 0; i < s.owner.length; i++) {
+    const level = s.integration?.[i] ?? 1;
+    if (s.owner[i] !== id || level >= 1) continue;
+    const barrier = h.map.provinces[i].links.reduce((m, l) => (s.owner[l.to] === id && linkOpenAt(l, s.year) ? Math.min(m, l.barrier) : m), 1);
+    const x = { sameCulture: s.culture[i] === sc, barrier, days: r.days.get(i) ?? Infinity, reach: r.reach, traffic: traffic?.[i] ?? 0 };
+    lands.push({ province: i, level, left: Math.ceil(((1 - level) * integrationYears(x)) / HISTORY_STEP - 1e-6) * HISTORY_STEP, alien: !x.sameCulture, barrier, far: x.days / x.reach, traffic: x.traffic });
+  }
+  lands.sort((a, b) => b.left - a.left || a.province - b.province);
+  const pop = lands.reduce((a, x) => a + s.population[x.province], 0), lost = s.integrationLoss?.[id] ?? 0, all = s.tradeWealth[id] + s.magiWealth[id];
+  return {
+    lands, mean: !lands.length ? null : pop > 0 ? lands.reduce((a, x) => a + x.level * s.population[x.province], 0) / pop : lands.reduce((a, x) => a + x.level, 0) / lands.length,
+    lost, lostShare: all > 0 ? lost / all : 0, fatigue: s.fatigue?.[id] ?? 0,
+  };
+}
+/** 遅くなる条件（0.5 以上の障壁・到達範囲の半分より遠い）と速くなる条件（通行量が 0.2 以上）。区切りは説明のためで、計算は連続（仮置き） */
+export function openWhy(x: OpenLand): string {
+  const slow = [...(x.alien ? ['首都と民族が違う'] : []), ...(x.barrier >= 0.5 ? ['国内の土地との境が越えにくい'] : []), ...(!Number.isFinite(x.far) ? ['領内をたどって首都に届かない'] : x.far > 0.5 ? [`首都から遠い（到達範囲の ${x.far.toFixed(1)} 倍）`] : [])];
+  return [slow.length ? `遅くする条件: ${slow.join('・')}` : '遅くする目立った条件はない', ...(x.traffic >= 0.2 ? ['交易の通行量が多く、その分は速い'] : [])].join('。');
+}
+export const OPEN_RULE = `力で取られた区画は、はじめ税と兵の ${IG.start * 100}% だけが中央に届く。首都と民族が同じ・境が越えやすい・首都に近い・交易の通行量が多いほど早く戻る（条件がよければ ${Math.ceil(((1 - IG.start) * IG.years) / HISTORY_STEP) * HISTORY_STEP} 年ほど、交易の要衝ならさらに早い）。途中で別の国に取られたら、奪い返しても初めから。独立・内戦で自ら国を立てた区画は、その国に全部届く。係数は仮置き`;
+
 // ------------------------------------------------------------------ 1〜3. 土地と人口の内訳
 /** 領土の一部: 区画の数・面積・人間の人口と、国全体に占める割合 0..1 */
 export interface Part { provinces: number; areaKm2: number; human: number; provinceShare: number; areaShare: number; humanShare: number }
@@ -87,6 +139,9 @@ export interface Cohesion {
   taken: Part;
   joined: Part;
   memory: Part;
+  /** 統合の途中の土地（版 32）: 国全体に占める割合と内訳 */
+  open: Part;
+  openLands: OpenLands;
   /** taken・joined を数え始めた年（建国がそれより後なら建国年） */
   since: number;
   bands: Band[];
@@ -118,7 +173,7 @@ export function nationCohesion(h: History, id: number, year: number): Cohesion |
     for (const i of order) { v += pop[i]; if (v >= human * q) return day(i); }
     return order.length ? day(order[order.length - 1]) : 0;
   };
-  const C = conquestState(h, y), p = h.polities[id];
+  const C = conquestState(h, y), p = h.polities[id], opened = openLands(h, id, y)!;
   // 建国がこの期間の中なら、建国の年の領土は「加わった土地」に入れない
   const since = Math.max(p.founded, y - CO.recent), before = snapshotAt(h, since).owner;
   const forced = (i: number) => C.takenBy[i] === id && C.takenAt[i] > y - CO.recent;
@@ -139,6 +194,7 @@ export function nationCohesion(h: History, id: number, year: number): Cohesion |
   return {
     year: y, provinces: n, human, reach: R, beyond: part(mine.filter((i) => day(i) > R)),
     taken: part(mine.filter(forced)), joined: part(mine.filter((i) => !forced(i) && before[i] !== id)), memory: part(mine.filter(recalled)), since,
+    open: part(opened.lands.map((x) => x.province)), openLands: opened,
     bands, medianDays: within(0.5), tailDays: within(CO.tail),
     risk: {
       crisisP: CRISIS_RATE * (1 + 1.5 * over) * (1 - 0.5 * Math.min(1, momentum)) * (1 + 2 * heir), momentum, heir, over, conq,

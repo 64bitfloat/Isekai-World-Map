@@ -26,6 +26,7 @@ import { NationCrystalBalance } from './CrystalBalance';
 import { NationFoodLand } from './NationFoodLand';
 import { CultureRemains } from './CultureRemains';
 import { landNeighbors } from '../engine/nationDeps';
+import { minusTerms } from '../engine/wealth';
 
 /** ポップアップの高さ（固定）。地図が低いときは地図に収まる高さまで縮める（上辺は動かさない） */
 const POPUP_H = 'min(620px, calc(100% - var(--bar-h, 0px) - 1.5rem))';
@@ -329,7 +330,7 @@ export function NationPopup() {
             </dd>
             <dt className="text-slate-400">富</dt>
             <dd className="font-mono text-slate-100">
-              {snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 {snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 {snap.magiWealth[polity]?.toFixed(1) ?? '0'}{snap.crystalIncome?.[polity] ? `・魔石の売買 ${snap.crystalIncome[polity] > 0 ? '+' : '−'}${Math.abs(snap.crystalIncome[polity]).toFixed(2)}` : ''}）
+              {snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 {snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 {snap.magiWealth[polity]?.toFixed(1) ?? '0'}{snap.crystalIncome?.[polity] ? `・魔石の売買 ${snap.crystalIncome[polity] > 0 ? '+' : '−'}${Math.abs(snap.crystalIncome[polity]).toFixed(2)}` : ''}{minusTerms({ unreached: snap.integrationLoss?.[polity] ?? 0, warSpend: snap.warSpend?.[polity] ?? 0 }, 2)}）
             </dd>
             {traits && (
               <>

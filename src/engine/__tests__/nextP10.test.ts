@@ -190,11 +190,13 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // charlie 1000 年 ハルハランド（3 州）に替えた（条件・検査は同じ。代表例は実画面確認の材料なので固定する）
 // 次の作業 49 周目の CI の修正: 魔石の売買（版 31）で charlie に該当がなくなった（旧: charlie 1000 年 ハルハランド）。29 シード × 地形版 2・3 × 6 表示年を探し、
 // 該当は zulu（地形モデル 2）500 年 シルダタだけだったので替えた（条件・検査は同じ）
-describe('C08 の実画面確認の材料: zulu（地形モデル 2）500 年 シルダタ商業共和国', () => {
+// 次の作業 50 周目の追補: 勝った側の戦争の費用と取った土地の統合（版 32）で zulu（地形モデル 2）に該当がなくなった（旧: zulu 500 年 シルダタ）。32 シード × 地形版 2・3 × 6 表示年を探し、
+// 該当は sierra（既定の地形）の オルトオル（2500・3000 年、1 州）だけだったので 2500 年に替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: sierra（既定の地形）2500 年 オルトオル商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = simulateHistory(generateWorld({ seed: 'zulu', terrainVersion: 2 }));
-    const year = 500;
-    const id = h.polities.findIndex((p) => p.name === 'シルダタ' && p.kind === 'merchant');
+    const h = simulateHistory(generateWorld({ seed: 'sierra' }));
+    const year = 2500;
+    const id = h.polities.findIndex((p) => p.name === 'オルトオル' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

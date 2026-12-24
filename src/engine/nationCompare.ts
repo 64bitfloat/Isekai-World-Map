@@ -39,6 +39,9 @@ export interface NationSide {
   magi: number;
   /** 魔石の売買の収支（版 31） */
   crystal: number;
+  /** 統合の途中の土地から届かない分・その年の戦費（0 以上。富から引いてある。版 32） */
+  unreached: number;
+  warSpend: number;
   /** 人間 100 万人あたりの富（人のいない年は null） */
   perMillion: number | null;
 }
@@ -49,7 +52,7 @@ export function nationSide(h: History, id: number, year: number): NationSide {
   return {
     year: s.year, phase: polityPhase(h, id, year), provinces: mine.length, areaKm2, landShare: areaKm2 / Math.max(1, A.reduce((a, b) => a + b, 0)),
     human: np.human, demon: np.demon, total: np.total, capital: s.capital[id] ?? -1,
-    wealth, trade: s.tradeWealth[id] ?? 0, magi: s.magiWealth[id] ?? 0, crystal: s.crystalIncome?.[id] ?? 0, perMillion: np.human > 0 ? wealth / (np.human / 1e6) : null,
+    wealth, trade: s.tradeWealth[id] ?? 0, magi: s.magiWealth[id] ?? 0, crystal: s.crystalIncome?.[id] ?? 0, unreached: s.integrationLoss?.[id] ?? 0, warSpend: s.warSpend?.[id] ?? 0, perMillion: np.human > 0 ? wealth / (np.human / 1e6) : null,
   };
 }
 

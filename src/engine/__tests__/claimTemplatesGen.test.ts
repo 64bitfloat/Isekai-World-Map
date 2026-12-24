@@ -2,7 +2,7 @@
 // 再生成: LOOP_GEN_TEMPLATES=1 npx vitest run claimTemplatesGen
 // 年代記の生成コードが作った計算値の段（nature = computed）の文から、構造化記録の差し込み口（国・州 ID・数量・宗教・民族・語彙の一覧）を抜いた骨組み
 // （claimAudit.ts の claimSkeleton）を、出来事の種類ごとに集める。集める歴史は選択なしの 6 世界と、選択ありの 2 世界 × 3 通りを、
-// 既定の地形の版と版 2 のそれぞれで作ったもの（TEMPLATE_TERRAIN_VERSIONS）。
+// 既定の地形の版と版 2 のそれぞれで作ったもの（TEMPLATE_TERRAIN_VERSIONS）と、まれな文のために足した歴史（TEMPLATE_EXTRA_CHOICES）。
 // 一覧にない骨組みの段は、計算済みの歴史の枠に入れない（照合できない段として理由つきで分ける）。生成コードの文を変えたら再生成する。
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -19,6 +19,11 @@ export const TEMPLATE_SEEDS = ['isekai', 'alpha', 'beta', 'gamma', 'delta', 'eps
 export const TEMPLATE_CHOICE_SEEDS = ['isekai', 'alpha'];
 /** 集める地形の版（undefined = 新しい世界の既定 DEFAULT_PARAMS.terrainVersion） */
 export const TEMPLATE_TERRAIN_VERSIONS: readonly (2 | undefined)[] = [undefined, 2];
+/**
+ * まれな文を集めるために足す、選択ありの歴史（既定の地形）。次の作業 50 周目（版 32）: 建国の段「{宗}が生まれた州（聖都）」は、宗教が生まれた州がそのまま国になった時だけ出る。
+ * 上の 24 の歴史には現れず、選択なしの 32 シード × 地形版 2・3 にもなかった。選択ありの歴史を探し、delta の last（850 年の建国）に現れたので足した
+ */
+export const TEMPLATE_EXTRA_CHOICES = [{ seed: 'delta', chooser: 'last' }] as const;
 const CHOOSERS: Record<string, (k: string[], n: number) => string[]> = {
   first: (k) => [k[0]],
   last: (k) => [k[k.length - 1]],
@@ -42,6 +47,15 @@ describe.skipIf(!RUN)('段の定型文の一覧を作る', () => {
         (out[e.kind] ??= new Set()).add(s);
       }
     };
+    const collectChoice = (spec: ReturnType<typeof newPhase1>, w: ReturnType<typeof buildPhase1>, name: string, label: string) => {
+      const s = new HistorySession(w, spec, AUDIT_POLICY);
+      for (let n = 0; n < 50_000; n++) {
+        if (s.advance({ untilYear: 3000 }) !== 'card') break;
+        s.resolve(CHOOSERS[name](s.pending!.options.map((o) => o.key), n), () => (n * 0.618) % 1);
+      }
+      collect(s.history!);
+      histories.push(`seed ${spec.params.seed}（${label}・選択あり: ${name}・全分岐点を提示・全期間）`);
+    };
     // 既定の地形（次の作業 4 周目から版 3）と、選べる版 2 の両方の世界から集める（版 2 の世界の段も照合できるように）。版 1 は集めない
     for (const tv of TEMPLATE_TERRAIN_VERSIONS) {
       const label = tv === undefined ? `既定の地形 版 ${DEFAULT_PARAMS.terrainVersion}` : `地形 版 ${tv}`;
@@ -50,16 +64,12 @@ describe.skipIf(!RUN)('段の定型文の一覧を作る', () => {
       for (const seed of TEMPLATE_CHOICE_SEEDS) {
         const spec = newPhase1(params(seed));
         const w = buildPhase1(spec);
-        for (const [name, ch] of Object.entries(CHOOSERS)) {
-          const s = new HistorySession(w, spec, AUDIT_POLICY);
-          for (let n = 0; n < 50_000; n++) {
-            if (s.advance({ untilYear: 3000 }) !== 'card') break;
-            s.resolve(ch(s.pending!.options.map((o) => o.key), n), () => (n * 0.618) % 1);
-          }
-          collect(s.history!);
-          histories.push(`seed ${seed}（${label}・選択あり: ${name}・全分岐点を提示・全期間）`);
-        }
+        for (const name of Object.keys(CHOOSERS)) collectChoice(spec, w, name, label);
       }
+    }
+    for (const x of TEMPLATE_EXTRA_CHOICES) {
+      const spec = newPhase1({ seed: x.seed });
+      collectChoice(spec, buildPhase1(spec), x.chooser, `既定の地形 版 ${DEFAULT_PARAMS.terrainVersion}`);
     }
     const kinds = Object.keys(out).sort();
     const body = kinds.map((k) => `  ${JSON.stringify(k)}: [\n${[...out[k]].sort().map((s) => `    ${JSON.stringify(s)},`).join('\n')}\n  ],`).join('\n');

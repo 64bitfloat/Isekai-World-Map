@@ -24,10 +24,10 @@ let cached30: History | undefined;
 const old30 = () => (cached30 ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 
-it('歴史の計算が変わったので版 31。乱数の引き方は変えていないので乱数版は 4 のまま', () => {
-  expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([31, 4]);
+it('歴史の計算が変わったので版 31 以上。乱数の引き方は変えていないので乱数版は 4 のまま', () => {
+  expect([HISTORY_ENGINE_VERSION >= 31, HISTORY_RNG_VERSION]).toEqual([true, 4]); // 次の作業 50 周目で 32（nextP50.test.ts で確かめる）
   expect(readFileSync('src/engine/crystalTrade.ts', 'utf8')).not.toMatch(/Rng|Math\.random|\.fork\(/);
-  expect(isekai().engineVersion).toBe(31);
+  expect(isekai().engineVersion).toBe(HISTORY_ENGINE_VERSION);
 });
 
 describe('決め方（小さな網）', () => {
@@ -91,16 +91,16 @@ describe('歴史の中の売買', () => {
         expect(net.walk(d.from, avoid).days.get(d.to)).toBeCloseTo(d.days, 9);
         expect(d.pay).toBeLessThanOrEqual(CT.budget * q.wealth[d.to] * (1 + 1e-6));
         const a = crystalBalance(h, d.from, s.year), b = crystalBalance(h, d.to, s.year);
-        if (a) { expect(lackOf(a)).toBe(0); expect(a.end - a.captured).toBeGreaterThanOrEqual(CT.keepYears * peaceNeed(a) * (1 - 1e-5)); expect(a.exported).toBeLessThanOrEqual(a.offer * (1 + 1e-6)); expect(a.imported).toBe(0); }
+        if (a) { expect(lackOf(a)).toBe(0); expect(a.end - a.captured + a.useWar).toBeGreaterThanOrEqual( /* 版 32（50 周目）: 売買の後に勝った戦争で使う分は、売る時の線には入らない */CT.keepYears * peaceNeed(a) * (1 - 1e-5)); expect(a.exported).toBeLessThanOrEqual(a.offer * (1 + 1e-6)); expect(a.imported).toBe(0); }
         if (b) { expect(b.imported).toBeLessThanOrEqual((b.needInd + b.needMil - b.start - b.mined) * (1 + 1e-4)); expect(b.end).toBeLessThanOrEqual(b.captured * (1 + 1e-6) + 1e-6 * b.needInd); expect(b.exported).toBe(0); }
       }
     });
     expect(seen).toBeGreaterThan(20);
   });
-  it('対価は富に入る。富 = 交易 + 魔導産業 + 魔石の売買の収支で、負にならない', () => {
+  it('対価は富に入る。富 = 交易 + 魔導産業 + 魔石の売買の収支 − 統合の途中で届かない分 − 戦費（版 32 の 2 項）で、負にならない', () => {
     const h = isekai(); let plus = 0, minus = 0;
     for (const s of h.snapshots) for (const id of alive(h, s.year)) {
-      expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id] + s.crystalIncome[id], 4); expect(s.wealth[id]).toBeGreaterThanOrEqual(0);
+      expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id] + s.crystalIncome[id] - s.integrationLoss[id] - s.warSpend[id], 4); expect(s.wealth[id]).toBeGreaterThanOrEqual(0);
       if (s.crystalIncome[id] > 0.01) { plus++; if (plus < 5) expect(explainWealth(h, id, s.year)!.chain.join('')).toContain('魔石を売った対価'); }
       if (s.crystalIncome[id] < -0.01) { minus++; if (minus < 5) expect(explainWealth(h, id, s.year)!.chain.join('')).toContain('魔石を買った対価'); }
     }
@@ -115,10 +115,10 @@ describe('歴史の中の売買', () => {
     const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
     s.advance({ untilYear: 600 }, { auto: true });
     const save = parseSave(JSON.parse(JSON.stringify(s.save())))!, again = HistorySession.restore(world, save);
-    expect(saveMismatch(save)).toBeNull(); expect(save.engine).toBe(31);
+    expect(saveMismatch(save)).toBeNull(); expect(save.engine).toBe(HISTORY_ENGINE_VERSION);
     expect(again.history!.snapshots.map((x) => x.crystalDeals)).toEqual(s.history!.snapshots.map((x) => x.crystalDeals));
     expect(s.history!.snapshots.some((x) => x.crystalDeals.length > 0)).toBe(true);
-    expect(saveMismatch(parseSave({ ...save, engine: 30 })!)).toContain('保存時 30 → 今 31');
+    expect(saveMismatch(parseSave({ ...save, engine: 30 })!)).toContain(`保存時 30 → 今 ${HISTORY_ENGINE_VERSION}`);
   });
 });
 

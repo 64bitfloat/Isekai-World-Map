@@ -64,24 +64,26 @@ describe('魔物・魔族との関係の分類', () => {
   });
 });
 
-// 分類（対立・警戒・共存・一部で共存・無関心）と、魔石の見通し、魔族が多い州（世界、3000 年）。500〜3000 年の 500 年ごとの国の数。次の作業 49 周目（版 31、魔石の売買・生成。CRYSTAL_SOLID = 0.005 の最終の係数）で固定し直した
+// 分類（対立・警戒・共存・一部で共存・無関心）と、魔石の見通し、魔族が多い州（世界、3000 年）。500〜3000 年の 500 年ごとの国の数。次の作業 49 周目（版 31、魔石の売買・生成。CRYSTAL_SOLID = 0.005 の最終の係数）で固定し直した。
+// 次の作業 50 周目（版 32）: 勝った側の戦争の費用と、取った土地の統合の時間で歴史が変わり（国の興亡・領土・人口・備蓄）、版 32 の実測に固定し直した。
+// 分類の条件・境目・不変条件（魔族の多い国が無関心にならない等）は変えていない
 const REL: Record<string, Record<string, number>> = {
-  isekai: { conflict: 25, wary: 19, coexist: 87, partial: 32, indifferent: 151 },
-  alpha: { conflict: 6, wary: 6, coexist: 14, partial: 42, indifferent: 231 },
-  bravo: { conflict: 65, wary: 49, coexist: 46, partial: 25, indifferent: 157 },
-  charlie: { conflict: 14, wary: 11, coexist: 26, partial: 31, indifferent: 190 },
-  delta: { conflict: 37, wary: 20, coexist: 68, partial: 39, indifferent: 156 },
-  echo: { conflict: 13, wary: 25, coexist: 48, partial: 41, indifferent: 146 },
+  isekai: { conflict: 37, wary: 24, coexist: 77, partial: 27, indifferent: 175 },
+  alpha: { conflict: 9, wary: 2, coexist: 11, partial: 37, indifferent: 197 },
+  bravo: { conflict: 79, wary: 41, coexist: 64, partial: 28, indifferent: 155 },
+  charlie: { conflict: 36, wary: 14, coexist: 31, partial: 41, indifferent: 202 },
+  delta: { conflict: 36, wary: 12, coexist: 59, partial: 57, indifferent: 151 },
+  echo: { conflict: 4, wary: 15, coexist: 44, partial: 35, indifferent: 158 },
 };
 const CRY: Record<string, Record<string, number>> = {
-  isekai: { none: 157, lasting: 73, some: 19, half: 41, depleted: 21, idle: 3 },
-  alpha: { none: 181, lasting: 55, some: 22, half: 27, depleted: 13, idle: 1 },
-  bravo: { none: 204, lasting: 63, some: 20, half: 32, depleted: 20, idle: 3 },
-  charlie: { none: 134, lasting: 69, some: 19, half: 35, depleted: 12, idle: 3 },
-  delta: { none: 182, lasting: 54, some: 17, half: 37, depleted: 29, idle: 1 },
-  echo: { none: 142, lasting: 64, some: 17, half: 33, depleted: 15, reserve: 1, idle: 1 },
+  isekai: { none: 183, lasting: 81, some: 21, half: 33, depleted: 18, idle: 4 },
+  alpha: { none: 138, lasting: 60, some: 17, half: 28, depleted: 12, idle: 1 },
+  bravo: { none: 230, lasting: 65, some: 23, half: 37, depleted: 9, reserve: 1, idle: 2 },
+  charlie: { none: 155, lasting: 91, some: 23, half: 40, depleted: 13, idle: 2 },
+  delta: { none: 187, lasting: 44, some: 20, half: 36, depleted: 27, idle: 1 },
+  echo: { none: 129, lasting: 57, some: 21, half: 33, depleted: 15, reserve: 1 },
 };
-const MAJ: Record<string, number> = { isekai: 19, alpha: 42, bravo: 40, charlie: 45, delta: 33, echo: 54 };
+const MAJ: Record<string, number> = { isekai: 19, alpha: 43, bravo: 40, charlie: 45, delta: 34, echo: 55 };
 
 const clean = (all: string) => {
   expect(all).not.toMatch(/NaN|Infinity|undefined|null/);

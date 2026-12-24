@@ -2,7 +2,7 @@
 // AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
 // 根拠には型（分野）・対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・対象の由来（地球・架空）を付け、
 // 提案の項目に関係しない根拠だけを引いた提案、解釈だけを根拠にした提案も採用しない（common.ts の checkProposals）。
-import { explainWealth } from '../engine/wealth';
+import { explainWealth, minusTerms } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
 import { familyName, languageName, lineageOf } from '../engine/language';
 import type { World } from '../types/world';
@@ -447,7 +447,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         }
         // 計算値と解釈は別の根拠にする（解釈が計算値の根拠として通らないように）
         if (w) {
-          add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}${w.crystal !== 0 ? ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(3)}` : ''}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）`);
+          add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}${w.crystal !== 0 ? ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(3)}` : ''}${minusTerms(w, 3)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）`);
           add('交易', '国の豊かさの説明（解釈）', chainText(w.chain), { nature: 'inference' });
         }
       }

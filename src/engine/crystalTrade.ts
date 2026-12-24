@@ -104,3 +104,6 @@ export function settleCrystal(sellers: readonly CrystalSeller[], buyers: readonl
   }
   return out;
 }
+
+/** 決めた対価 pay のうち、買った国の富から引けなかった分 [富。1 年あたり]（読み取り用。次の作業 50 周目）。settled = 富に入った額（買った国は負。Snapshot.crystalIncome）。単精度の記録の丸めは 0 とみなす */
+export const unpaidOf = (pay: number, settled: number): number => { const d = pay + Math.min(0, settled); return d > 1e-6 * pay ? d : 0; };

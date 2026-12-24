@@ -6,7 +6,7 @@ import { MOTIVE_INFO, RELIGION_KIND, HISTORY_YEARS, politiesAt, snapshotAt, type
 import { EVENT_GROUPS, EVENT_PAGE, NO_FILTER, filterEvents, type EventFilter } from './eventFilter';
 import { TextbookSection } from './TextbookSection';
 import { eraName, LoadSaveButton } from './Timeline';
-import { explainWealth } from '../engine/wealth';
+import { explainWealth, minusTerms } from '../engine/wealth';
 import { nationTraits, type NationTraits } from '../engine/nationTraits';
 import { eventClaims, NATURE_DESC, NATURE_LABEL, SUBJECT_DESC, SUBJECT_LABEL, type Claim, type ClaimNature, type ClaimSubject } from '../engine/claims';
 import { CONTACT_LABEL, REGISTER_LABEL, SPECIES_BASE, demonSettings, setDemonSettings, speciesName, type DemonSettings, type SpeciesId } from '../engine/demons';
@@ -997,7 +997,7 @@ export function WealthSection({ h, id, year }: { h: History; id: number; year: n
           <div className="mt-1 text-[10px] text-slate-400">原因の連鎖（注記つき）</div>
           <Chain chain={w.chain} raw />
         </InfoTip>
-        （富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}{w.crystal !== 0 && ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(2)}`}）
+        （富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}{w.crystal !== 0 && ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(2)}`}{minusTerms(w, 2)}）
       </h4>
       <div className="my-1 flex h-1.5 overflow-hidden rounded bg-slate-800" title={`魔導産業 ${Math.round(w.magiShare * 100)}%`}>
         <div className="bg-amber-500" style={{ width: `${(1 - w.magiShare) * 100}%` }} />

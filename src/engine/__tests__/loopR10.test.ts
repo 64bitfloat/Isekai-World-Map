@@ -83,7 +83,10 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
         // その帰結の不一致は、呼び名を {州} に戻せば定型文に一致することを確かめて数えない（設定整合性 優先度 1 で歴史が変わり zeta に現れた）
         if (u.reason.includes('州 ID に結べない')) {
           const c = e.claims!.find((x) => x.text === u.text)!;
-          const sk = claimSkeleton(hz, c).replace(REGION_LABEL_RE, '{州}');
+          // 次の作業 50 周目: 呼び名の位置を差し込み口にして、骨組みを監査と同じ claimSkeleton で作り直す。後から文字を置き換えると、州が 2 つ並ぶ文が
+          // 「{州}・{州}」のまま残り、一覧の形「{州列}」（並びの一般化）と合わなかった。州 ID は使わない（-1。骨組みは位置と呼び名だけを見る）
+          const regions = [...u.text.matchAll(REGION_LABEL_RE)].map((m) => ({ at: m.index!, label: m[0], province: -1 }));
+          const sk = claimSkeleton(hz, { ...c, regions });
           expect((CLAIM_TEMPLATES as Record<string, readonly string[]>)[e.kind], sk).toContain(sk);
           sameName++;
           continue;

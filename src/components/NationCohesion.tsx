@@ -3,7 +3,9 @@
 // 別々の内訳のまま並べ、一つの点数にはまとめない。条件（起こりうること）と記録（起きたこと）は欄を分ける
 import { useMemo, useState, type ReactNode } from 'react';
 import { CONQUEST_MEMORY, HISTORY_STEP, HISTORY_YEARS, REVOLT_POP, SECESSION_ALIEN, SECESSION_FAR, SECESSION_POP, STATE_POP, secessionPopThreshold, type History } from '../engine/history';
-import { CO, CO_RULE, bandNote, crisisHistory, nationCohesion, type BandKey, type Check, type Cohesion, type CrisisRecord, type Part } from '../engine/nationCohesion';
+import { CO, CO_RULE, OPEN_RULE, bandNote, crisisHistory, nationCohesion, openWhy, type BandKey, type Check, type Cohesion, type CrisisRecord, type OpenLands, type Part } from '../engine/nationCohesion';
+import { WC } from '../engine/warCost';
+import { capitalName } from './NationCompare';
 import { phaseEmpty } from '../engine/polityPhase';
 import { eventFaithText } from '../engine/faithNames';
 import { polityNameOf } from './names';
@@ -180,6 +182,35 @@ function CrisisList({ h, id, year, alive }: { h: History; id: number; year: numb
   );
 }
 
+const OPEN_PAGE = 4;
+/** 統合の途中の土地と、戦争の疲弊（次の作業 50 周目） */
+function OpenSection({ h, o, year }: { h: History; o: OpenLands; year: number }) {
+  const [all, setAll] = useState(false), shown = all ? o.lands : o.lands.slice(0, OPEN_PAGE);
+  return (
+    <div data-testid="cohesion-open" data-lands={o.lands.length}>
+      <SectionTitle info={<p>{term(OPEN_RULE)}。</p>}>統合の途中の土地（{year} 年）</SectionTitle>
+      {!o.lands.length ? <p className="text-[11px] text-slate-400">力で取られて、まだ統合の途中の区画はない。</p> : (
+        <>
+          <p className="mb-1 text-[11px] text-slate-300">
+            {o.lands.length} 区画で、税と兵が中央に届く割合は平均 <b>{pct(o.mean!)}</b>（{POP_SCOPE.human}の人口で重みをつけた平均）。届かない富は {o.lost > 0 && o.lost < 0.0005 ? '0.001 未満' : o.lost.toFixed(3)}（交易と魔導産業の富の {pct(o.lostShare)}）。
+          </p>
+          <ul className="space-y-1 text-[11px]">
+            {shown.map((x) => (
+              <li key={x.province} className="border-l border-slate-700 pl-2" data-testid="open-land" data-province={x.province}>
+                <div className="flex items-baseline gap-2 text-slate-200"><span className="min-w-0 flex-1">{capitalName(h, x.province, year)}</span><span className="shrink-0 font-mono">{pct(x.level)}・あと約 {x.left} 年</span></div>
+                <div className="text-[10px] text-slate-400">{openWhy(x)}。</div>
+              </li>
+            ))}
+          </ul>
+          {o.lands.length > shown.length && <button type="button" onClick={() => setAll(true)} className={`${BTN} mt-1 max-sm:min-h-11`}>ほか {o.lands.length - shown.length} 区画も見る</button>}
+          <p className="mt-0.5 text-[10px] text-slate-400">残りの年数は、いまの領土・首都・富・交易が続いたときの目安で、長い順。</p>
+        </>
+      )}
+      <p className="mt-1 text-[11px] text-slate-300" data-testid="war-fatigue">戦争の疲弊: {o.fatigue > 0 && o.fatigue < 0.005 ? '0.01 未満' : o.fatigue.toFixed(2)}<span className="text-[10px] text-slate-400">（戦争 1 回ごとに {WC.fatigueAdd} 増え、10 年ごとに {WC.fatigueKeep} 倍に戻る。勝った戦争の費用が、1 + 疲弊 倍になる。仮置き）</span></p>
+    </div>
+  );
+}
+
 /** 国のまとまりの内訳（歴史のタブの中） */
 export function NationCohesion({ h, id, year }: { h: History; id: number; year: number }) {
   const c = useMemo(() => nationCohesion(h, id, year), [h, id, year, h.snapshots.length]);
@@ -207,10 +238,12 @@ export function NationCohesion({ h, id, year }: { h: History; id: number; year: 
             { k: '力で取った土地', note: `${c.since} 年より後`, part: c.taken },
             { k: 'それ以外で加わった土地', note: `${c.since} 年より後`, part: c.joined },
             { k: '力で取られた土地', note: `${CONQUEST_MEMORY} 年以内・前の持ち主の分も`, part: c.memory },
+            { k: '統合の途中の土地', note: '税と兵の一部しか届かない', part: c.open },
           ]}
         />
         <p className="mt-0.5 text-[10px] text-slate-400">同じ区画が複数の行に入ることがあるので、行どうしは足せない。</p>
       </div>
+      <OpenSection key={`${id}:${c.year}`} h={h} o={c.openLands} year={c.year} />
       <div data-testid="cohesion-distance">
         <SectionTitle info={<p>首都から領内をたどって何日かかるかで、区画を分けた。日数は統治の距離（地形の障壁・川・海の渡りを含む）で、区切りは割れる条件に使う倍率（{CO_RULE.rivalReach}・1・{SECESSION_FAR} 倍）。</p>}>首都から遠い人口</SectionTitle>
         <p className="mb-1 text-[11px] text-slate-300" data-testid="cohesion-median">{POP_SCOPE.human}の半分は {days(c.medianDays)}{Number.isFinite(c.medianDays) ? '以内' : ''}、{CO.tail * 100}% は {days(c.tailDays)}{Number.isFinite(c.tailDays) ? '以内' : ''}に住む。</p>

@@ -2,12 +2,25 @@
 // 実行（リポジトリの直下で）: ./node_modules/.bin/jiti scripts/war-distribution.ts <出力の名前（拡張子なし）> [シード...]
 // 例: ./node_modules/.bin/jiti scripts/war-distribution.ts docs/audit/war-distribution-p44
 // 1 シード 20〜60 秒・約 700 MB。シードは 1 つずつ計算し、歴史は残さない
+// 次の作業 50 周目: --mode で、勝った側の戦争の費用（cost）と取った土地の統合の時間（integration）を別々に止めて比べる。
+//   none = 両方なし（版 31 と同じ歴史）・cost = 費用だけ・integration = 統合だけ・both = 両方（既定。画面と同じ歴史）
+// 例: ./node_modules/.bin/jiti scripts/war-distribution.ts docs/audit/war-distribution-p50-none --mode=none isekai alpha bravo charlie delta echo
 import { writeFileSync } from 'node:fs';
 import { generateWorld } from '../src/engine/world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, LARGE_STATE, simulateHistory } from '../src/engine/history';
 import { WS, medianLife, momentumGap, quantile, warDistribution, type Life, type Rate, type WarDistribution } from '../src/engine/warStats';
 
-const [out = 'war-distribution', ...args] = process.argv.slice(2);
+const argv = process.argv.slice(2), modeArg = argv.find((a) => a.startsWith('--mode='));
+const [out = 'war-distribution', ...args] = argv.filter((a) => a !== modeArg);
+const MODES = {
+  none: { name: '戦争の費用も統合の時間もなし（版 31 と同じ歴史）', options: { warCost: false, integration: false } },
+  cost: { name: '勝った側の戦争の費用だけ', options: { integration: false } },
+  integration: { name: '取った土地の統合の時間だけ', options: { warCost: false } },
+  both: { name: '戦争の費用と統合の時間の両方（画面と同じ歴史）', options: {} },
+};
+const modeKey = modeArg?.slice('--mode='.length) ?? 'both';
+if (!(modeKey in MODES)) throw new Error(`--mode は ${Object.keys(MODES).join('・')} のどれか`);
+const mode = MODES[modeKey as keyof typeof MODES];
 const seeds = args.length ? args : ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo', 'foxtrot', 'golf', 'hotel', 'india', 'juliet', 'kilo'];
 const YEARS = [500, 1000, 1500, 2000, 2500, 3000];
 const pct = (v: number) => (Number.isFinite(v) ? `${(v * 100).toFixed(1)}%` : '—');
@@ -16,21 +29,30 @@ const sum = (rs: Rate[]): Rate => rs.reduce((a, r) => ({ n: a.n + r.n, win: a.wi
 const med = (ls: Life[]) => { const m = medianLife(ls); return `${m ?? '出せない'}${m === null ? '' : ' 年'}（${ls.length} 件・継続中 ${ls.filter((l) => l.end === null).length}）`; };
 const range = (xs: number[], f: (v: number) => string) => `${f(Math.min(...xs))} / ${f(quantile(xs, 0.5))} / ${f(Math.max(...xs))}`;
 
-const all: { seed: string; d: WarDistribution; wars: number }[] = [];
+/** 費用と統合の合計（50 周目）: 人口は人、魔石はマナ、富は各年の記録の合計 */
+interface Load { wars: number; people: number; field: number; beaten: number; crystal: number; spend: number; unreached: number; made: number; open: number; owned: number }
+const all: { seed: string; d: WarDistribution; wars: number; load: Load }[] = [];
 for (const seed of seeds) {
-  const t = Date.now(), h = simulateHistory(generateWorld({ seed })), d = warDistribution(h, 3000), gap = momentumGap(h, 3000);
+  const t = Date.now(), h = simulateHistory(generateWorld({ seed }), mode.options), d = warDistribution(h, 3000), gap = momentumGap(h, 3000);
   // 前提の確認: 歴史の計算が自分で数えた開戦・勝利の数と一致し、作り直した勢いが記録と一致する
   if (d.attack.n !== h.diag.warStart || d.attack.win !== h.diag.warWin || gap > 1e-9) throw new Error(`${seed}: 数が合わない 戦争 ${d.attack.n}/${h.diag.warStart} 勝ち ${d.attack.win}/${h.diag.warWin} 勢いの差 ${gap}`);
-  all.push({ seed, d, wars: h.diag.warStart });
+  const load: Load = { wars: 0, people: 0, field: 0, beaten: 0, crystal: 0, spend: 0, unreached: 0, made: 0, open: 0, owned: 0 };
+  for (const e of h.events) if (e.warCost) { load.wars++; load.people += e.warCost.people; load.field += e.warCost.field; load.beaten += e.warCost.beaten; load.crystal += e.warCost.crystal; }
+  for (const s of h.snapshots) {
+    s.warSpend.forEach((v, i) => { load.spend += v; load.unreached += s.integrationLoss[i]; load.made += s.tradeWealth[i] + s.magiWealth[i]; });
+    s.owner.forEach((o, i) => { if (o >= 0) { load.owned++; if (s.integration[i] < 1) load.open++; } });
+  }
+  all.push({ seed, d, wars: h.diag.warStart, load });
   console.log(`${seed} 戦争 ${d.attack.n} 勝率 ${pct(d.attack.win / d.attack.n)} ${((Date.now() - t) / 1000).toFixed(0)}s`);
 }
 const D = all.map((x) => x.d), pool = <T,>(f: (d: WarDistribution) => T[]) => D.flatMap(f), topAt = (d: WarDistribution, y: number) => d.tops[y / 10];
 const W = sum(D.map((d) => d.attack)), names = ['連勝なし', '1 連勝の後', '2 連勝の後', '3 連勝以上の後'], moms = ['0.15 未満', '0.15〜0.5', '0.5〜1', '1 以上'];
 const grp = (f: (d: WarDistribution) => { n: number; alive: number; delta: number }) => { const g = D.map(f), n = g.reduce((a, x) => a + x.n, 0); return `${n} 件・残った国 ${pct(g.reduce((a, x) => a + x.alive, 0) / n)}・面積の割合の差の平均 ${((g.reduce((a, x) => a + x.delta * x.n, 0) / n) * 100).toFixed(2)} pt`; };
 const len = (xs: number[]) => `中央値 ${quantile(xs, 0.5)}・上位 1 割 ${quantile(xs, 0.9)} 以上・上位 1% ${quantile(xs, 0.99)} 以上・最大 ${Math.max(...xs)}（${xs.length} 列）`;
-const md = `# 戦争と大国の分布の計測（次の作業 44 周目）
+const big = (v: number) => Math.round(v).toLocaleString('en-US'), tot = (k: keyof Load) => all.reduce((a, x) => a + x.load[k], 0);
+const md = `# 戦争と大国の分布の計測（${mode.name}）
 
-- 作り方: \`./node_modules/.bin/jiti scripts/war-distribution.ts ${out}${args.length ? ` ${args.join(' ')}` : ''}\`（この表は自動で書いたもの。手で直さない）
+- 作り方: \`./node_modules/.bin/jiti scripts/war-distribution.ts ${out}${modeArg ? ` ${modeArg}` : ''}${args.length ? ` ${args.join(' ')}` : ''}\`（この表は自動で書いたもの。手で直さない）
 - 対象: ${seeds.length} シード（${seeds.join('・')}）の 0〜3000 年、すべて自動で進めた歴史。エンジン版 ${HISTORY_ENGINE_VERSION}・乱数版 ${HISTORY_RNG_VERSION}
 - 分母: 全国家・全戦争 ${W.n} 件。1 つの戦争は種類 war の出来事 1 件。出来事の ID と「同じ年・同じ攻撃側」の二つで重複がないことを確かめ、歴史の計算が自分で数えた開戦・勝利の数とシードごとに一致する
 - 戦争に入れなかった記録: 講和の後の併合 ${D.reduce((a, d) => a + d.excluded.peaceAnnex, 0)} 件・服属 ${D.reduce((a, d) => a + d.excluded.submit, 0)} 件（同じ戦争の結果の記録なので、入れると二重に数える）
@@ -79,11 +101,23 @@ ${YEARS.map((y) => `| ${y} | ${range(D.map((d) => topAt(d, y).share), pct)} |`).
 | 連戦の長さ（前の戦争から ${WS.chainGap} 年以内に次の戦争。攻守とも） | ${len(pool((d) => d.chains))} |
 | 連戦の長さ（攻めた戦争だけ） | ${len(pool((d) => d.attackChains))} |
 
+## 戦争の費用と統合の途中の土地（全シード・全期間の合計）
+| 項目 | 量 |
+|---|---|
+| 費用の記録のある戦争 | ${big(tot('wars'))} |
+| 勝った側が失った人口（争った州と取った州を除く） | ${big(tot('people'))} 人 |
+| 争った州と取られた州で失われた人口 | ${tot('wars') ? `${big(tot('field'))} 人` : '記録なし（損失はあるが、費用を止めた歴史では出来事に残らない）'} |
+| 攻めて敗れた国が失った人口 | ${tot('wars') ? `${big(tot('beaten'))} 人` : '記録なし（同上）'} |
+| 勝った側が使った魔石（100 万分の 1 マナ） | ${big(tot('crystal') * 1e6)} |
+| 戦費（交易と魔導産業の富に対する割合） | ${pct(tot('spend') / tot('made'))} |
+| 統合の途中の土地から届かない富（同） | ${pct(tot('unreached') / tot('made'))} |
+| 国のある区画のうち、統合の途中の区画（全記録年の平均） | ${pct(tot('open') / tot('owned'))} |
+
 ## シードごと
 | シード | 戦争 | 勝率 | 3000 年の最大の国 | 全期間の最大 | 大国の寿命の中央値 | 最長の連戦 |
 |---|---|---|---|---|---|---|
 ${all.map(({ seed, d }) => { const m = d.tops.reduce((a, b) => (b.share > a.share ? b : a)); return `| ${seed} | ${d.attack.n} | ${pct(d.attack.win / d.attack.n)} | ${pct(topAt(d, 3000).share)} | ${pct(m.share)}（${m.year} 年） | ${medianLife(d.largeLives) ?? '—'} 年 | ${Math.max(...d.chains)} |`; }).join('\n')}
 `;
 writeFileSync(`${out}.md`, md);
-writeFileSync(`${out}.json`, JSON.stringify({ seeds, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, bounds: WS, results: all.map(({ seed, d }) => ({ seed, attack: d.attack, expected: d.expected, excluded: d.excluded, byEra: d.byEra, byStreak: d.byStreak, byMomentum: d.byMomentum, after: d.after, topShare: d.tops.filter((t) => t.year % 100 === 0).map((t) => [t.year, t.id, Number(t.share.toFixed(5))]), topChanges: d.topChanges, medianLarge: medianLife(d.largeLives) })) }));
+writeFileSync(`${out}.json`, JSON.stringify({ seeds, engine: HISTORY_ENGINE_VERSION, rng: HISTORY_RNG_VERSION, mode: modeKey, bounds: WS, results: all.map(({ seed, d, load }) => ({ seed, load, attack: d.attack, expected: d.expected, excluded: d.excluded, byEra: d.byEra, byStreak: d.byStreak, byMomentum: d.byMomentum, after: d.after, topShare: d.tops.filter((t) => t.year % 100 === 0).map((t) => [t.year, t.id, Number(t.share.toFixed(5))]), topChanges: d.topChanges, medianLarge: medianLife(d.largeLives) })) }));
 console.log(`書き出した: ${out}.md / ${out}.json`);

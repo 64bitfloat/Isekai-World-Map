@@ -18,7 +18,7 @@ describe('魔石の産業利用', () => {
     const P = base.map.provinces;
     for (const s of base.snapshots.filter((x) => x.year % 500 === 0)) {
       for (let id = 0; id < s.wealth.length; id++) {
-        expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id] + s.crystalIncome[id], 4);
+        expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id] + s.crystalIncome[id] - s.integrationLoss[id] - s.warSpend[id], 4); // 版 32（50 周目）の 2 項
         expect(s.crystalUse[id]).toBeGreaterThanOrEqual(0);
         expect(s.crystalUse[id]).toBeLessThanOrEqual(1);
       }
@@ -90,7 +90,7 @@ describe('魔石の産業利用', () => {
     const id = [...last.magiWealth.keys()].filter((i) => last.capital[i] >= 0).sort((a, b) => last.magiWealth[b] - last.magiWealth[a])[0];
     const w = explainWealth(base, id, HISTORY_YEARS)!;
     expect(w.magi).toBeGreaterThan(0);
-    expect(w.total).toBeCloseTo(w.trade + w.magi, 4);
+    expect(w.total).toBeCloseTo(w.trade + w.magi + w.crystal - w.unreached - w.warSpend, 4); // 版 32（50 周目）: 統合の途中で届かない分と戦費を引く
     expect(w.magiPopShare).toBeGreaterThan(0);
     const text = w.chain.join('\n');
     expect(text).toContain('魔導適性');
@@ -210,7 +210,7 @@ describe('国家の特色の材料（計算値による分類）', () => {
       const top = lq.reduce((m, f) => (f.value > m.value ? f : m), lq[0]);
       if (top.value >= 1.5) expect(top.met).toBe(true);
       else expect(t.industry.kind).toBe(t.food.kind);
-      expect(t.magic.dependency).toBeCloseTo(last.magiWealth[id] / Math.max(1e-9, last.wealth[id]), 4);
+      expect(t.magic.dependency).toBeCloseTo(last.magiWealth[id] / Math.max(1e-9, last.wealth[id] + last.integrationLoss[id] + last.warSpend[id]), 4); // 版 32: 届かない分と戦費を引く前の富に対する割合
     }
   });
 

@@ -153,7 +153,7 @@ export function crystalReserveOrigin(h: History, polity: number, year: number): 
 //  - foundedThisTurn: そのターンに成立した国（ターンの初めにはまだない）。成立のターンは採掘・配分の対象外で、成立時の鉱床は次のターンから採掘の対象になる
 //  - acquiredThisTurn: ターンの初めの領土に鉱床がなく、そのターンの移転の記録（出来事の moves、無主の州の取り込みは h.expansions）で鉱床の州を得た。得た鉱床は次のターンから採掘の対象になる
 //  - lostDeposits: かつて鉱床を持っていた（または備蓄を奪った）が、鉱床の州をすべて失い、備蓄も空になった（24 周目の備蓄だけの形を通り過ぎた後）
-//  - reserveOnly: 鉱床がなく、貯めた・奪った備蓄だけで配分が続く（24 周目の crystalReserveOrigin の形）
+//  - reserveOnly: 鉱床がなく、貯めた・奪った備蓄で配分が続く（24 周目の crystalReserveOrigin の形）。足りない分を買ったターンも含む（備蓄と輸入の両方を文に書く）
 //  - imported: 鉱床も初めの備蓄もなく、このターンに国の外から買った魔石で配分する（版 31、次の作業 49 周目）
 //  - neverHad: 成立から一度も鉱床を持たず、奪った備蓄もない（今は輸入もない）
 // 「次のターンから採掘の対象になる」は規則で（採掘能力は州の人口に比例するので、人口 0 の鉱床の州は対象でも掘れない）、次のターンの記録（採掘・配分の充足率）があればそれで確かめる。最後の年など次のターンの記録がなければ
@@ -193,7 +193,7 @@ export const CRYSTAL_TIMING_LABEL: Record<CrystalTimingKind, string> = {
   foundedThisTurn: '成立のターン（成立時の鉱床は次のターンから採掘の対象）',
   acquiredThisTurn: '鉱床を得たターン（得た鉱床は次のターンから採掘の対象）',
   lostDeposits: '鉱床の州をすべて失い、備蓄も空',
-  reserveOnly: '鉱床がなく、貯めた備蓄・ほかの国から移った備蓄だけで配分',
+  reserveOnly: '鉱床がなく、前のターンからの備蓄で配分（輸入と合わせて配るターンも含む）',
   imported: '鉱床も備蓄もなく、国の外から買った魔石で配分',
   neverHad: '成立以来、鉱床も、ほかの国から移った備蓄もない',
 };
@@ -280,10 +280,17 @@ export function crystalTiming(h: History, polity: number, year: number): Crystal
     let issue: string | null = null;
     if (acquired.some((a) => a.event === -1)) issue = `鉱床の州 ${acquired.filter((a) => a.event === -1).map((a) => `#${a.p}`).join('・')} をこのターンに得た移転の記録がない${h.expansions ? '' : '（無主の州の取り込みの記録 expansions のない古い写し）'}`;
     else if (!(reserveBefore > 0) && !(importsAt(s, polity).amount > 0) && (use > 0 || milUse > 0)) issue = 'ターンの初めの備蓄が 0 で採掘も輸入もないのに配分がある';
+    // 配分の出どころ: ターンの初めの備蓄と、このターンに届いた輸入の両方を見る（次の作業 50 周目。49 周目の P2-2）
+    const bought = importsAt(s, polity), fills = `（産業 ${pctOf(use)}・軍事 ${pctOf(milUse)}）`;
+    const buy = bought.amount > 0 ? `${[...new Set(bought.from)].map((o) => h.polities[o]?.name ?? `国${o}`).join('・')}からこのターンに届いた輸入` : '';
+    const source = reserveBefore > 0 && buy ? `配分はターンの初めの備蓄と、${buy}から${fills}`
+      : reserveBefore > 0 ? `配分はターンの初めの備蓄から${fills}`
+      : buy ? `ターンの初めの備蓄も 0 で、配分は${buy}から${fills}`
+      : 'ターンの初めの備蓄も 0 で、輸入もなく、配分はない';
     const nt = nextText(depositsEnd);
     const text = issue
       ? `このターンに得た鉱床の時期を記録から確かめられない: ${issue}`
-      : `ターンの初め（前のターンの終わりの記録）の領内に鉱床はなく、鉱床 ${depositsEnd.length} 州は ${s.year} 年の移転の記録（${acqText(acquired)}）で得た。魔石の採掘と配分はターンの初め（戦争の前）にその時の領土で行うので、このターンは掘っておらず、${reserveBefore > 0 ? `配分はターンの初めの備蓄から（産業 ${pctOf(use)}・軍事 ${pctOf(milUse)}）` : 'ターンの初めの備蓄も 0 で配分はない'}。得た鉱床は次のターンから採掘の対象になる${nt.text}`;
+      : `ターンの初め（前のターンの終わりの記録）の領内に鉱床はなく、鉱床 ${depositsEnd.length} 州は ${s.year} 年の移転の記録（${acqText(acquired)}）で得た。魔石の採掘と配分はターンの初め（戦争の前）にその時の領土で行うので、このターンは掘っておらず、${source}。得た鉱床は次のターンから採掘の対象になる${nt.text}`;
     return { ...base, kind: 'acquiredThisTurn', confirmed: issue === null, issue, acquired, nextStarted: nt.started, text };
   }
 
