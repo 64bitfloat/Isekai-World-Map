@@ -15,7 +15,7 @@
 //   (7) 輸出: 日数の短い組から順に、余剰と足りない量の小さい方を渡す（塩の収支と同じ順の決め方）
 //   (8) 輸出の割合 = 輸出 / 生産。国内の割合 = 1 − 輸出の割合。国内 = 必要を満たす分 + 売れ残り（国内で余分に使う・ためる・捨てる分。分けない）
 // 塩は歴史の計算の収支（計算済み）、魔石は国の採掘量（計算済み。国の外へ出ない）をそのまま使い、推定しない。
-import { snapshotAt, tradeAt, type History } from './history';
+import { HISTORY_STEP, snapshotAt, tradeAt, type History } from './history';
 import { inhabitantsAt } from './demonPopulation';
 import { DM_MANA_FOOD_MAX } from './domestication';
 import { SPECIALTY_LQ, provinceEnv, provinceProductionIndex, provinceSuitability } from './specialties';
@@ -95,11 +95,11 @@ export function settleTrade(made: readonly number[], need: readonly number[], pa
   return { used, exported, left, imported, short, sales };
 }
 
-/** export = 国の外へ出る / none = 作っていない / home = 余りがない / alone = どの国とも交易網でつながらない / hostile = つながる相手が戦った国か、その向こうだけ / far = 運ぶ手間に見合う近さに相手がいない / filled = 届く相手に足りない国がない / sealed = 国の外へ出ない決まり（魔石） */
+/** export = 国の外へ出る / none = 作っていない / home = 余りがない / alone = どの国とも交易網でつながらない / hostile = つながる相手が戦った国か、その向こうだけ / far = 運ぶ手間に見合う近さに相手がいない / filled = 届く相手に足りない国がない / sealed = 掘った分が備蓄に入り、国の外へ売っていない（魔石） */
 export type GoodState = 'export' | 'none' | 'home' | 'alone' | 'hostile' | 'far' | 'filled' | 'sealed';
 export const GOOD_STATE_NAME: Record<GoodState, string> = {
   export: '国の外へも出る', none: '作っていない', home: '自国で使い切る', alone: '交易網でつながる国がない', hostile: 'つながる先が、最近戦った国かその向こうだけ',
-  far: '運ぶ手間に見合う近さに国がない', filled: '届く国はどこも足りている', sealed: '国の外へ出ない',
+  far: '運ぶ手間に見合う近さに国がない', filled: '届く国はどこも足りている', sealed: '備蓄に入り、国の外へ売っていない',
 };
 export interface GoodShare {
   good: string;
@@ -291,8 +291,10 @@ export function computeGoods(h: History, year: number, p: GoodsParams = GS, spec
       good, basis: 'computed', unit: 'kg', state: !(made > 0) ? 'none' : exported > 0 ? 'export' : 'home', made, used: used * 1000, left: 0, exported: exported * 1000, homeShare: 0, exportShare: 0,
       need: need * 1000, imported: imported * 1000, short: short * 1000, manaMade: 0, uncapped: cap * 1000, work: null, buyers: [...buyers.values()],
     });
-    const mined = s.crystalMined[id] ?? 0;
-    shares.get(id)!.set(CRYSTAL_GOOD, { good: CRYSTAL_GOOD, basis: 'computed', unit: 'マナ', state: mined > 0 ? 'sealed' : 'none', made: mined, used: mined, left: 0, exported: 0, homeShare: 0, exportShare: 0, need: 0, imported: 0, short: 0, manaMade: 0, uncapped: mined, work: null, buyers: [] });
+    // 魔石（版 31）: 売った量のうち、その期間に掘った分までを輸出に数える（それを超える分は、前からの備蓄を出したもの）
+    const mined = s.crystalMined[id] ?? 0, deals = s.crystalDeals ?? [], sold = deals.filter((d) => d.from === id), sent = sold.reduce((a, d) => a + d.sent, 0) / HISTORY_STEP, out = Math.min(mined, sent);
+    const got = deals.reduce((a, d) => a + (d.to === id ? (d.sent - d.lost) / HISTORY_STEP : 0), 0);
+    shares.get(id)!.set(CRYSTAL_GOOD, { good: CRYSTAL_GOOD, basis: 'computed', unit: 'マナ', state: !(mined > 0) ? 'none' : out > 0 ? 'export' : 'sealed', made: mined, used: mined - out, left: 0, exported: out, homeShare: 0, exportShare: 0, need: 0, imported: got, short: 0, manaMade: 0, uncapped: mined, work: null, buyers: out > 0 ? sold.map((d) => ({ id: d.to, days: d.days, amount: d.sent / HISTORY_STEP * out / sent })) : [] });
     for (const x of shares.get(id)!.values()) { seal(x); x.buyers.sort((u, v) => v.amount - u.amount || u.id - v.id); }
   });
   return { year: s.year, nations, shares, reach, pools: settled };
@@ -316,7 +318,7 @@ export const GS_NOTE = '生産・国内・輸出の量と割合は、仮置き�
 /** 買い手のない余りの読み方（次の作業 36 周目） */
 export const GS_LEFT_NOTE = '生産は、世界の必要な量を割り振った推定上の量。買い手のない余りを、実際に作ったとも、作らずに済ませたとも決めていない';
 export const GS_SALT_NOTE = '塩は歴史の計算の収支（計算済み）。岩塩と海塩は分けずに合計で示す。採れる量のうち使わない分は作らないとみなし、生産に数えない。塩の運び方は交易網の相手や戦いの有無を見ない';
-export const GS_CRYSTAL_NOTE = '魔石は歴史の計算の採掘量（計算済み）。国ごとの備蓄に入り、国の外へは出ない決まりなので、輸出は 0% になる';
+export const GS_CRYSTAL_NOTE = '魔石は歴史の計算の採掘量（計算済み）。国ごとの備蓄に入り、余る国は足りない国へ売る。輸出は、送り出した量のうちその 10 年に掘った分までで、前からの備蓄を出した分は含めない（全部の出入りは「魔石の収支」）';
 export const GS_FOOD_NOTE = `マナの多い州（魔性生物量が陸の中央値の ${DM_MANA_FOOD_MAX} 倍を超える）の陸の食べ物は、人は食べられないので、魔族だけが食べる分として分けて数える。穀物は、マナをためない種類を育てるとみなして分けない。魔族が普通の食べ物も食べる分は数えない`;
 export const GS_ASSUMPTIONS = `農村の住民が使う量は都市の住民の、日用品 ${GS.basic} 倍・ゆとりの品 ${GS.comfort} 倍・ぜいたく品 ${GS.luxury} 倍。使える土地は州の面積の、畑 ${GS.field * 100}%・草地や森 ${GS.range * 100}%（適性を掛ける）。`
   + `働き手は年 ${GS.workDays} 日働き、1 人が 1 日に ${GS.carry} kg を 1 日の道のりだけ運べる。運ぶ手間が作る手間を超える先と、${GS.maxDays} 日より遠い先へは売らない。水運の区間は日数を ${TS.water} で割る。${TS.hostileYears} 年以内に戦った国へは売らず、その領内も通らない`;

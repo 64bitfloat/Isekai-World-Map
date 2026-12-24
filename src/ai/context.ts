@@ -447,7 +447,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
         }
         // 計算値と解釈は別の根拠にする（解釈が計算値の根拠として通らないように）
         if (w) {
-          add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）`);
+          add('交易', '国の豊かさ', `富 ${w.total.toFixed(2)} = 交易 ${w.trade.toFixed(2)} + 魔導産業 ${w.magi.toFixed(2)}${w.crystal !== 0 ? ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(3)}` : ''}（魔導産業の割合 ${pct(w.magiShare)}、魔導産業で養われている人口 約 ${pct(w.magiPopShare)}）`);
           add('交易', '国の豊かさの説明（解釈）', chainText(w.chain), { nature: 'inference' });
         }
       }

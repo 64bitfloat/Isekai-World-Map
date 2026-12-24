@@ -119,7 +119,7 @@ describe('1b 魔法の二系統（人は魔石、魔族は体内のマナ）', (
         expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - O[i].share) * P[i].arcane * s.crystalUse[o] + O[i].magic : 0, 5);
       }
       for (const r of politiesAt(h, year)) {
-        expect(s.wealth[r.id]).toBeCloseTo(s.tradeWealth[r.id] + s.magiWealth[r.id], 3);
+        expect(s.wealth[r.id]).toBeCloseTo(s.tradeWealth[r.id] + s.magiWealth[r.id] + s.crystalIncome[r.id], 3);
         const w = explainWealth(h, r.id, year)!;
         expect(w.magiDemon).toBeLessThanOrEqual(w.magi + 1e-9);
         expect(w.demonMagic).toBeCloseTo(nationPopulation(h, r.id, year).demonMagic, 6);

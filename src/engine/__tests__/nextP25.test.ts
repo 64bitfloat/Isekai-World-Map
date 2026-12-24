@@ -20,6 +20,12 @@ const hist = (seed: string) => {
   if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
   return histories.get(seed)!;
 };
+/** 実例を固定した試験の歴史: 次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史になる。版 31 では歴史が変わり、同じ年・国の例がない） */
+const fixed = (seed: string) => {
+  const key = `${seed}:v30`;
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
+  return histories.get(key)!;
+};
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 /** その年に存続している同名の国（同名の滅んだ国と区別する） */
 const idAt = (h: History, name: string, year: number) => {
@@ -30,7 +36,7 @@ const isDep = (h: History, i: number) => h.map.provinces[i].resources.includes('
 
 describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   it('版 30・乱数版 4 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 
@@ -110,7 +116,7 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   });
 
   it('実形: alpha 2000 年ギムダ（戦争で鉱床を得たターン。2010 年に採掘開始、それでも配分は需要の 5% 未満）', () => {
-    const h = hist('alpha');
+    const h = fixed('alpha');
     const id = idAt(h, 'ギムダ', 2000);
     const t = crystalTiming(h, id, 2000)!;
     expect(t.kind).toBe('acquiredThisTurn');
@@ -129,7 +135,7 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   });
 
   it('実形: charlie 2000 年スレイヴィク（成立のターン。2010 年に採掘開始）・3000 年ドヘド（成立のターン。次のターンの記録なし）', () => {
-    const h = hist('charlie');
+    const h = fixed('charlie');
     const a = idAt(h, 'スレイヴィク', 2000);
     const ta = crystalTiming(h, a, 2000)!;
     expect(ta.kind).toBe('foundedThisTurn');
@@ -151,7 +157,7 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   });
 
   it('実形: isekai 2000 年ウン（1500 年に鉱床をすべて失い備蓄も空）・1670 年マライン（州の人口 0 で次のターンも掘れない）', () => {
-    const h = hist('isekai');
+    const h = fixed('isekai');
     const u = idAt(h, 'ウン', 2000);
     const tu = crystalTiming(h, u, 2000)!;
     expect(tu.kind).toBe('lostDeposits');
@@ -175,7 +181,7 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   });
 
   it('実形: alpha 1000 年クァンミョングナラ（成立以来、鉱床も奪った備蓄もない）', () => {
-    const h = hist('alpha');
+    const h = fixed('alpha');
     const id = idAt(h, 'クァンミョングナラ', 1000);
     const t = crystalTiming(h, id, 1000)!;
     expect(t.kind).toBe('neverHad');
@@ -184,7 +190,7 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
   });
 
   it('24 周目の備蓄だけの形（isekai 2000 年エイソルケ）は reserveOnly で、文は crystalReserveOrigin のまま', () => {
-    const h = hist('isekai');
+    const h = fixed('isekai');
     const id = idAt(h, 'エイソルケ', 2000);
     const t = crystalTiming(h, id, 2000)!;
     expect(t.kind).toBe('reserveOnly');

@@ -435,7 +435,7 @@ describe('§7 マナは流れ出る水の分だけ下流へ運ばれ、魔石は
     const rich = recalibrateWorld(base, { manaOutput: 4 });
     const hb = simulateHistory(base), hr = simulateHistory(rich);
     expect(hb.events.filter((e) => e.kind === 'deplete').length).toBeGreaterThan(0);
-    // 年間供給 = 州の結晶化量（history.ts crystalSupply、初期在庫はその CRYSTAL_ACCUM_YEARS 年分）。結晶化量はセルごとに比べる
+    // 年間供給 = 州の結晶化量（history.ts crystalSupply、× CRYSTAL_SOLID。初期在庫はその CRYSTAL_ACCUM_YEARS 年分）。結晶化量はセルごとに比べる
     const cb = base.mana.crystal, cr = rich.mana.crystal;
     const sum = (a: Float32Array) => a.reduce((x, y) => x + y, 0);
     expect(sum(cr)).toBeGreaterThan(sum(cb) * 1.5);

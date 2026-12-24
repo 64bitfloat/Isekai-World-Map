@@ -1,21 +1,24 @@
-// 次の作業 48 周目（docs/fix-report.md 次の作業 48 周目）: 国ごとの魔石の収支と、世界の余り・不足の分布（読み取り関数）。画面・試験・監査が同じ関数を使う。
-// 歴史の計算・乱数・保存には使わない。国どうしの魔石の売買は歴史の計算になく、ここでも起きたことにしない。
+// 次の作業 48・49 周目（docs/fix-report.md）: 国ごとの魔石の収支と、世界の売買・余り・不足の分布（読み取り関数）。画面・試験・監査が同じ関数を使う。
+// 歴史の計算・乱数・保存には使わない。売買は歴史の計算の記録（Snapshot.crystalDeals、決め方は crystalTrade.ts）をそのまま読む。
 //
 // 期間 = 記録 1 回分（前の記録の年 y − HISTORY_STEP から、表示年の記録 y まで）。量はすべてこの期間の合計 [マナ]。
-// 歴史の計算（history.ts の crystalStep）は、期間の初めの領土で 採掘 → 配分 → 備蓄 の順に行い、その後に戦争・建国がある。
+// 歴史の計算（history.ts の crystalStep）は、期間の初めの領土で 採掘 → 売買 → 配分 → 備蓄 の順に行い、その後に戦争・建国がある。
 //
-// 記録にある値: 期首と期末の備蓄 R0・R1、年間の採掘 M、産業と軍事の充足率 u・m、軍事へ回す比、奪った備蓄 K（滅亡の出来事）、鉱床の在庫
+// 記録にある値: 期首と期末の備蓄 R0・R1、年間の採掘 M、産業と軍事の充足率 u・m、軍事へ回す比、移った備蓄 K（滅亡・併合・服属の出来事）、売買（届いた量 I・送り出した量 X）、鉱床の在庫
 // 記録にない値: 消費の量と需要の量（計算の途中の人口が要る）。次の式で、記録から逆算する:
-//   (1) 消費の合計 E = R0 + M × 10 + K − R1
+//   (1) 消費の合計 E = R0 + M × 10 + K + I − X − R1
 //   (2) 需要は人口 p に比例する: 産業 = CRYSTAL_DEMAND × p × 10、軍事 = MIL_DEMAND × p × 10 × w（w = 期首の年に戦争をした国は WAR_MULT、ほかは 1）
 //       E = u × 産業の需要 + m × 軍事の需要 なので p が決まり、需要・消費・不足が決まる
-//   (3) E = 0（備蓄も採掘もない）なら、p は期首の領土に表示年の記録で住む人間の数（概算。期間中の戦争で減った後の値）
+//   (3) E = 0（備蓄も採掘も輸入もない）なら、p は期首の領土に表示年の記録で住む人間の数（概算。期間中の戦争で減った後の値）
 // (1) があるので、国ごとの等式は消費の決め方から成り立つ。独立の確かめは監査で行う（(2) の消費の世界の合計 = 収支の記録 crystalLedger、p = 記録の人口、不足時の配分 = 配分の式）
-import { CRYSTAL_DEMAND, HISTORY_STEP, MIL_DEMAND, RESERVE_YEARS, WAR_MULT, snapshotAt, type History } from './history';
+import { CRYSTAL_ACCUM_YEARS, CRYSTAL_DEMAND, HISTORY_STEP, MIL_DEMAND, RESERVE_YEARS, WAR_MULT, snapshotAt, type History } from './history';
 import { spareMining } from './crystalDepletion';
+import { CT, crystalPairs } from './crystalTrade';
 import { people, share } from './nationDeps';
 import { RT, netOf } from './tradeRoutes';
 
+/** 売買の相手 1 国分。sent = 送り出した量、got = 届いた量 [マナ / 期間]、pay = 対価 [富。1 年あたり] */
+export interface CrystalPartner { id: number; days: number; sent: number; got: number; pay: number }
 export interface CrystalBalance {
   id: number;
   /** 期間の終わり（表示年の記録）と初め */
@@ -23,10 +26,13 @@ export interface CrystalBalance {
   from: number;
   /** 期首に国があり、採掘と配分の対象だった。false = この期間に成立した国 */
   counted: boolean;
-  /** 等式の項 [マナ / 期間]。start + mined + captured = useInd + useMil + end */
+  /** 等式の項 [マナ / 期間]。start + mined + imported + captured = useInd + useMil + exported + end */
   start: number;
   mined: number;
   captured: number;
+  /** 国の外から届いた量（運ぶ間に失われた分を引いた後）と、国の外へ送り出した量（失われる分を含む） */
+  imported: number;
+  exported: number;
   useInd: number;
   useMil: number;
   end: number;
@@ -50,6 +56,10 @@ export interface CrystalBalance {
   /** 期首の領土の鉱床と、期間中に得た鉱床 */
   deposits: number[];
   gained: number[];
+  /** 買った相手・売った相手（量の多い順）と、売りに出した量 */
+  sellers: CrystalPartner[];
+  buyers: CrystalPartner[];
+  offer: number;
 }
 export const lackOf = (b: CrystalBalance): number => b.needInd * (1 - b.fillInd) + b.needMil * (1 - b.fillMil);
 /** 産業と軍事を合わせた充足率。需要が 0 なら null */
@@ -62,17 +72,20 @@ export function crystalBalance(h: History, id: number, year: number): CrystalBal
   const s = snapshotAt(h, year), k = h.snapshots.indexOf(s), q = k > 0 ? h.snapshots[k - 1] : null;
   if (!((s.capital[id] ?? -1) >= 0)) return null;
   const counted = !!q && (q.capital[id] ?? -1) >= 0, P = h.map.provinces;
-  const caps = h.events.filter((e) => e.year === s.year && e.outcome?.winner === id && (e.outcome.how === 'fall' || e.outcome.how === 'peaceAnnex'));
+  const caps = h.events.filter((e) => e.year === s.year && e.outcome?.winner === id && (e.outcome.how === 'fall' || e.outcome.how === 'peaceAnnex' || (e.outcome.how === 'submit' && e.capturedReserve !== undefined)));
   const captured = caps.reduce((a, e) => a + (e.capturedReserve ?? 0), 0), end = s.crystalReserve[id] ?? 0;
   const mine = (i: number, t: typeof s) => t.owner[i] === id && P[i].resources.includes('manaCrystal');
   const deposits = counted ? P.flatMap((_, i) => (mine(i, q!) ? [i] : [])) : [], gained = P.flatMap((_, i) => (mine(i, s) && !(counted && mine(i, q!)) ? [i] : []));
-  const base = { id, year: s.year, from: s.year - HISTORY_STEP, counted, captured, end, unknownCapture: caps.some((e) => e.capturedReserve === undefined), deposits, gained };
+  const deals = (mineIs: 'from' | 'to', other: 'from' | 'to'): CrystalPartner[] => (s.crystalDeals ?? []).filter((x) => x[mineIs] === id)
+    .map((x) => ({ id: x[other], days: x.days, sent: x.sent, got: x.sent - x.lost, pay: x.pay })).sort((a, b) => b.sent - a.sent || a.id - b.id);
+  const sellers = deals('to', 'from'), buyers = deals('from', 'to'), imported = sellers.reduce((a, x) => a + x.got, 0), exported = buyers.reduce((a, x) => a + x.sent, 0);
+  const base = { imported, exported, sellers, buyers, offer: s.crystalOffer?.[id] ?? 0, id, year: s.year, from: s.year - HISTORY_STEP, counted, captured, end, unknownCapture: caps.some((e) => e.capturedReserve === undefined), deposits, gained };
   if (!counted) return { ...base, start: 0, mined: 0, useInd: 0, useMil: 0, fresh: 0, drawn: 0, needInd: 0, needMil: 0, fillInd: 0, fillMil: 0, people: 0, peopleFrom: 'record', war: false, milShare: 0 };
   const start = q!.crystalReserve[id] ?? 0, mined = (s.crystalMined[id] ?? 0) * HISTORY_STEP, u = s.crystalUse[id] ?? 0, m = s.crystalMilUse[id] ?? 0;
   const war = h.events.some((e) => e.kind === 'war' && e.year === q!.year && !!e.roles && (e.roles.attacker === id || e.roles.defender === id));
   // (1)〜(3)
   const perInd = CRYSTAL_DEMAND * HISTORY_STEP, perMil = MIL_DEMAND * HISTORY_STEP * (war ? WAR_MULT : 1), used = u * perInd + m * perMil;
-  const n = used > 0 ? Math.max(0, start + mined + captured - end) / used : P.reduce((a, _, i) => a + (q!.owner[i] === id ? s.population[i] : 0), 0);
+  const n = used > 0 ? Math.max(0, start + mined + imported + captured - exported - end) / used : P.reduce((a, _, i) => a + (q!.owner[i] === id ? s.population[i] : 0), 0);
   // 採掘の内訳: 鉱床ごとに、期間の採掘 = 前の在庫 + 結晶化 − 今の在庫。結晶化を超えた分が在庫の取り崩し（在庫は単精度の記録なので、合計は採掘の記録に合わせる）
   const drawn = Math.min(mined, deposits.reduce((a, i) => a + Math.max(0, q!.crystalStock[i] - s.crystalStock[i]), 0));
   return {
@@ -100,13 +113,15 @@ export function balanceTable(b: CrystalBalance): BalanceTable {
   const row = (key: string, name: string, need: number, fill: number) => ({ key, name, need, use: need * fill, lack: need * (1 - fill), fill: need > 0 ? fill : null });
   const need = [row('ind', '産業', b.needInd, b.fillInd), row('mil', '軍事', b.needMil, b.fillMil)];
   return {
-    digits: digitsFor([b.start, b.mined, b.captured, b.end, b.needInd + b.needMil]),
+    digits: digitsFor([b.start, b.mined, b.imported, b.captured, b.exported, b.end, b.needInd + b.needMil]),
     flow: [
       { key: 'start', sign: '', name: `${b.from} 年の備蓄`, value: b.start },
       { key: 'mined', sign: '＋', name: '採掘', value: b.mined },
-      { key: 'captured', sign: '＋', name: '滅ぼした国から奪った備蓄', value: b.captured },
+      { key: 'imported', sign: '＋', name: '輸入（届いた量）', value: b.imported },
+      { key: 'captured', sign: '＋', name: '滅ぼした国・服属した国の備蓄', value: b.captured },
       { key: 'ind', sign: '−', name: '産業の消費', value: b.useInd },
       { key: 'mil', sign: '−', name: '軍事の消費', value: b.useMil },
+      { key: 'exported', sign: '−', name: '輸出（送り出した量）', value: b.exported },
       { key: 'end', sign: '＝', name: `${b.year} 年の備蓄`, value: b.end },
     ],
     need: b.counted ? [...need, { key: 'all', name: '合計', need: b.needInd + b.needMil, use: b.useInd + b.useMil, lack: lackOf(b), fill: fillOf(b) }] : [],
@@ -119,11 +134,12 @@ export function balanceText(b: CrystalBalance): BalanceText {
   const lead = `${b.from} 年の記録から ${b.year} 年の記録までの ${HISTORY_STEP} 年分の合計。1 年あたりは ${HISTORY_STEP} で割った値`;
   const gained = b.gained.length ? `この期間に得た鉱床 ${b.gained.length} 州は、次の期間から採掘の対象になる` : null;
   if (!b.counted) return { lead, state: `この期間に成立した国なので、採掘と配分の対象になっていない（期間の初めの領土で行うため）。0 は不足を意味しない`, stock: null, mined: null, need: null, gained };
-  const pool = b.start + b.mined, lack = lackOf(b), py = peaceNeed(b), d = digitsFor([b.start, b.mined, b.captured, b.end, b.needInd + b.needMil]), diff = b.end - b.start;
+  const pool = b.start + b.mined + b.imported, lack = lackOf(b), py = peaceNeed(b), d = digitsFor([b.start, b.mined, b.imported, b.captured, b.exported, b.end, b.needInd + b.needMil]), diff = b.end - b.start;
   const state = b.people <= 0 ? '需要の基になる人間がいないので、需要も消費も 0'
-    : pool <= 0 ? '備蓄も採掘もなく、配る魔石がなかった。需要の全量が不足'
-    : lack > 0 ? `需要に足りず、備蓄と採掘をすべて配った。軍事へ回す比は ${share(b.milShare)}`
-    : '需要をすべて満たし、残りを備蓄に回した';
+    : pool <= 0 ? '備蓄も採掘も輸入もなく、配る魔石がなかった。需要の全量が不足'
+    : lack > 0 ? `需要に足りず、備蓄と採掘${b.imported > 0 ? 'と輸入' : ''}をすべて配った。軍事へ回す比は ${share(b.milShare)}`
+    : b.imported > 0 ? '自国の備蓄と採掘では需要に足りず、輸入で需要をすべて満たした'
+    : `需要をすべて満たし、${b.exported > 0 ? '一部を国の外へ売って、' : ''}残りを備蓄に回した`;
   const cap = RESERVE_YEARS * py;
   const why = b.mined > 0 ? `採掘のうち、同じ期間に結晶化した量までの分は ${amount(b.fresh, d)}、溜まっていた在庫を減らした分は ${amount(b.drawn, d)}`
     : !b.deposits.length ? '採掘が 0 なのは、期間の初めの領土に鉱床がないため'
@@ -131,8 +147,24 @@ export function balanceText(b: CrystalBalance): BalanceText {
     : `期間の初めの領土に鉱床が ${b.deposits.length} 州あるが、採掘は 0`;
   return {
     lead, state, gained, mined: why,
-    stock: `備蓄の ${HISTORY_STEP} 年間${diff === 0 ? 'の増減はない' : `の${diff > 0 ? '増加' : '減少'}は ${amount(Math.abs(diff), d)}`}。${b.year} 年の残高は${py > 0 ? `平時の需要の ${b.end > 0 ? years(b.end / py) : '0 年分'}` : ` ${amount(b.end, d)}`}${lack > 0 && b.captured > 0 ? '。残高は、配分の後の戦争で奪った備蓄' : ''}`,
+    stock: `備蓄の ${HISTORY_STEP} 年間${diff === 0 ? 'の増減はない' : `の${diff > 0 ? '増加' : '減少'}は ${amount(Math.abs(diff), d)}`}。${b.year} 年の残高は${py > 0 ? `平時の需要の ${b.end > 0 ? years(b.end / py) : '0 年分'}` : ` ${amount(b.end, d)}`}${lack > 0 && b.captured > 0 ? '。残高は、配分の後に、滅ぼした国・服属した国から移った備蓄' : ''}`,
     need: `需要は人間 ${people(b.people)}分${b.peopleFrom === 'record' ? '（記録の人口からの概算）' : ''}。魔族は体内のマナで魔法を使うので数えない。${b.war ? `${b.from} 年に戦争をしたので、軍事の需要は平時の ${WAR_MULT} 倍` : `${b.from} 年に戦争の記録はなく、軍事の需要は平時の量`}`,
+  };
+}
+
+const wealthNum = (v: number) => (v > 0 && v < 0.0005 ? '0.001 未満' : v.toFixed(3));
+/** 売買の相手の表の行と、対価の文。売買がなければ文だけ */
+export function tradeText(b: CrystalBalance): { rows: { key: string; way: string; other: number; days: string; sent: number; got: number; pay: string }[]; note: string | null } {
+  const row = (way: string) => (x: CrystalPartner) => ({ key: `${way}${x.id}`, way, other: x.id, days: `${Math.round(x.days)}`, sent: x.sent, got: x.got, pay: wealthNum(x.pay) });
+  const rows = [...b.sellers.map(row('買')), ...b.buyers.map(row('売'))];
+  if (!b.counted) return { rows, note: null };
+  const sum = (xs: CrystalPartner[]) => wealthNum(xs.reduce((a, x) => a + x.pay, 0));
+  return {
+    rows,
+    note: b.sellers.length ? `買った対価は 1 年あたり富 ${sum(b.sellers)}。運ぶ間に失われた分にも払う`
+      : b.buyers.length ? `売った対価は 1 年あたり富 ${sum(b.buyers)}`
+      : b.offer > 0 ? `売りに出せる量は ${amount(b.offer, digitsFor([b.offer]))} あったが、売買の記録はない`
+      : lackOf(b) > 0 ? '足りなかったが、輸入の記録はない' : null,
   };
 }
 
@@ -140,21 +172,88 @@ export const CB_ROLE = 'この欄は過ぎた 10 年の出入り。「魔石の�
 /** 配分の決まり（歴史の計算 crystalStep にあるもの。係数は仮置き） */
 export const CB_RULES: readonly string[] = [
   `需要: 人口 1 人・1 年あたり、産業は ${CRYSTAL_DEMAND.toExponential(1)} マナ、軍事はその ${MIL_DEMAND / CRYSTAL_DEMAND} 倍。前の記録の年に戦争をした国は、軍事が平時の ${WAR_MULT} 倍になる`,
-  `足りるとき: 産業と軍事の需要をすべて満たし、残りを備蓄に回す。積むのは平時の需要の ${RESERVE_YEARS} 年分まで。上限を超える分は掘らずに鉱床へ残す。奪った備蓄は上限を超えても残る`,
-  '足りないとき: 備蓄を残さず、備蓄と採掘の全部を配る。先に軍事へ「軍事へ回す比」の分を配り、残りを産業へ配る。片方の需要が満ちたら、余りをもう片方へ回す',
+  `足りるとき: 産業と軍事の需要をすべて満たし、残りを備蓄に回す。積むのは平時の需要の ${RESERVE_YEARS} 年分まで。上限を超える分は掘らずに鉱床へ残す。滅ぼした国・服属した国から移った備蓄は、上限を超えても残る`,
+  `売買: 採掘の後、配分の前に行う。売るのは、需要を満たせる国が、掘っていない採掘の余力と、平時の需要の ${CT.keepYears} 年分を超える備蓄から。買うのは、自国の備蓄と採掘で足りない国が、不足の分まで`,
+  `売買の相手: 交易網の道で ${CT.maxDays} 日以内に届く国。売る国か買う国と ${CT.hostileYears} 年以内に戦った国とは売買せず、その領内も通らない。日数の短い組から順に決める`,
+  `運ぶ間の損耗: 1 日に ${CT.lossPerDay * 100}% ずつ失われる。負担は買う国で、送り出した量に払い、届いた量を使う`,
+  `対価: 平時の 100 万人分の需要を 1 年まかなう量で、富 ${CT.pricePerMillion}。値段は動かない。買う国が 1 年に払うのは、前の記録の年の富の ${CT.budget * 100}% まで`,
+  '足りないとき: 備蓄を残さず、備蓄と採掘と輸入の全部を配る。先に軍事へ「軍事へ回す比」の分を配り、残りを産業へ配る。片方の需要が満ちたら、余りをもう片方へ回す',
   '軍事へ回す比 = 軍事の重み ÷（軍事の重み + 産業の重み）。軍事の重みは 0.2 + 尚武の度合いで、前の記録の年に戦争をした国は 2 倍。産業の重みは 0.2 + 魔導適性 + 交易の通行量。どれも人口で重みをつけた平均',
 ];
 export const CB_NOTES: readonly string[] = [
   '係数はすべて仮置き',
-  '備蓄・採掘・充足率・軍事へ回す比・奪った備蓄は、歴史の記録にある値。消費と需要の量は記録にないので、備蓄の増減と充足率から逆算した。そのため、上の等式は消費の決め方から必ず成り立つ',
-  '丸めた値で足し引きすると、最後の桁が最大で 3 ずれる',
-  '備蓄に入るのは、自国の採掘と、滅ぼした国から奪った分だけ。国どうしの魔石の売買は歴史の計算にない',
-  '魔石の結晶化を年々の量として数えるのは、今の歴史の計算の扱い',
+  '備蓄・採掘・充足率・軍事へ回す比・ほかの国から移った備蓄・売買は、歴史の記録にある値。消費と需要の量は記録にないので、備蓄の増減と充足率から逆算した。そのため、上の等式は消費の決め方から必ず成り立つ',
+  '丸めた値で足し引きすると、最後の桁が最大で 4 ずれる',
+  '輸入・輸出・相手・日数・対価は、歴史の記録にある値。輸入は不足の分までなので、その期間のうちに使い切り、備蓄には残らない',
+  `魔石は年々少しずつできるが、1 年にできるのは、初めに地中にあった量の ${CRYSTAL_ACCUM_YEARS / 1e4} 万分の 1（仮置き）。使う量に比べてわずかで、掘れば減っていく`,
 ];
 
-// ---- 世界の余りと不足（国際売買を考えるための材料。売買の計算ではない）
-/** 手元に残すとみなす備蓄 [平時の需要の年数]。これを超えた分を「余る備蓄」とする。仮置き */
-export const CB_KEEP_YEARS = 10;
+// ---- 世界の売買（次の作業 49 周目）
+/** 売れ残りの理由: poor = 届く国に不足はあるが、払える分を使い切った / hostile = 不足のある国へは、最近の敵か敵の領内を通る道しかない / filled = 届く国に、不足の残る国がない / alone = 買う側の国に道が届かない */
+export type UnsoldWhy = 'poor' | 'hostile' | 'filled' | 'alone';
+export const UNSOLD_NAME: Record<UnsoldWhy, string> = { alone: '買う国に道が届かない', hostile: '最近戦った国が相手か、道の途中にある', poor: '買う国の払える分が尽きた', filled: '届く国の不足がなくなった' };
+export interface CrystalMarket {
+  year: number;
+  deals: number;
+  sellers: number;
+  buyers: number;
+  /** 売りに出した量・送り出した量・失われた量・届いた量 [マナ / 期間] */
+  offer: number;
+  sent: number;
+  lost: number;
+  got: number;
+  /** 売買の前の不足（届いた量を足し戻した値）と、買う側の国の数 */
+  lackBefore: number;
+  short: number;
+  /** 対価の合計 [富。1 年あたり] */
+  pay: number;
+  days: number | null;
+  /** 売れ残りの量を、理由ごとに */
+  unsold: Record<UnsoldWhy, number>;
+  /** 理由ごとの、売れ残りのある国の数 */
+  unsoldNations: Record<UnsoldWhy, number>;
+}
+/** 中央値。偶数件なら中央の 2 つの平均。0 件なら null */
+export function medianOf(xs: readonly number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), k = s.length >> 1;
+  return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2;
+}
+/** 年 y の記録までの 1 期間の売買のまとめ。売れ残りの理由は、期首の記録の交易網と戦争の記録から道を引き直して分ける */
+export function crystalMarket(h: History, year: number): CrystalMarket {
+  const s = snapshotAt(h, year), q = h.snapshots[h.snapshots.indexOf(s) - 1], ds = s.crystalDeals ?? [], sum = (f: (d: (typeof ds)[number]) => number) => ds.reduce((a, d) => a + f(d), 0);
+  const zero = (): Record<UnsoldWhy, number> => ({ alone: 0, hostile: 0, poor: 0, filled: 0 });
+  const out: CrystalMarket = {
+    year: s.year, deals: ds.length, sellers: new Set(ds.map((d) => d.from)).size, buyers: new Set(ds.map((d) => d.to)).size, offer: 0, sent: sum((d) => d.sent), lost: sum((d) => d.lost), got: sum((d) => d.sent - d.lost),
+    lackBefore: 0, short: 0, pay: sum((d) => d.pay), days: medianOf(ds.map((d) => d.days)), unsold: zero(), unsoldNations: zero(),
+  };
+  if (!q) return out;
+  // 期首にあった国。期間中に消えた国の不足は記録から分からないので、不足の合計は残った国だけ
+  const ids = [...q.capital].flatMap((c, i) => (c >= 0 ? [i] : [])), lack = new Map<number, number>(), buying: number[] = [];
+  for (const id of ids) {
+    const b = crystalBalance(h, id, s.year), rest = b ? lackOf(b) : (s.crystalUse[id] ?? 0) < 1 || (s.crystalMilUse[id] ?? 0) < 1 ? Infinity : 0, got = b ? b.imported : ds.some((d) => d.to === id) ? 1 : 0;
+    if (b) out.lackBefore += rest + b.imported;
+    if (rest > 0) lack.set(id, rest);
+    if (rest > 0 || got > 0) { buying.push(id); if (b) out.short++; }
+  }
+  const sold = new Map<number, number>(), offers = ids.filter((id) => (s.crystalOffer?.[id] ?? 0) > 0);
+  for (const d of ds) sold.set(d.from, (sold.get(d.from) ?? 0) + d.sent);
+  const left = offers.map((id) => ({ id, v: s.crystalOffer[id] - (sold.get(id) ?? 0) })).filter((x) => x.v > 1e-6 * s.crystalOffer[x.id]);
+  out.offer = offers.reduce((a, id) => a + s.crystalOffer[id], 0);
+  if (!left.length) return out;
+  const net = netOf(h, q, { ...RT, hostileYears: CT.hostileYears, water: 1 }), roads = { owner: q.owner, next: net.next, foes: net.foes }, from = left.map((x) => x.id);
+  const open = crystalPairs(roads, from, buying), any = crystalPairs(roads, from, buying, CT, false);
+  for (const x of left) {
+    const to = (xs: typeof open) => xs.filter((p) => p.from === x.id), needy = (xs: typeof open) => to(xs).some((p) => lack.has(p.to));
+    const why: UnsoldWhy = needy(open) ? 'poor' : needy(any) ? 'hostile' : to(any).length ? 'filled' : 'alone';
+    out.unsold[why] += x.v; out.unsoldNations[why]++;
+  }
+  return out;
+}
+
+// ---- 世界の余りと不足（売買の後に残ったもの）
+/** 手元に残すとみなす備蓄 [平時の需要の年数]。これを超えた分を「余る備蓄」とする。売買の計算で売る国が手元に残す分と同じ値。仮置き */
+export const CB_KEEP_YEARS: number = CT.keepYears;
 export type SpreadKind = 'short' | 'spare' | 'even' | 'out';
 export interface SpreadRow {
   id: number;
@@ -188,7 +287,7 @@ export interface CrystalSpread {
   /** 足りない国と余る国の組の数と、そこに出る余る国の数（同じ余りを何度も数える度合い） */
   pairs: number;
   sources: number;
-  /** 消えた国に残り、どの国にも移っていない備蓄 [マナ] */
+  /** 消えた国に残り、どの国にも移っていない備蓄 [マナ]。版 31 から服属した国の備蓄も移るので 0（監査で確かめる。画面には出さない） */
   orphan: number;
 }
 export function crystalSpread(h: History, year: number, keep = CB_KEEP_YEARS): CrystalSpread {
@@ -221,9 +320,14 @@ export function crystalSpread(h: History, year: number, keep = CB_KEEP_YEARS): C
 }
 
 export const CB_SPREAD_DEFS: readonly string[] = [
-  `足りない国: 表示年の記録までの ${HISTORY_STEP} 年間に、産業と軍事の需要を満たせなかった国`,
+  `足りない国: 表示年の記録までの ${HISTORY_STEP} 年間に、産業と軍事の需要を（輸入を足しても）満たせなかった国`,
   `余る国: 不足がなく、平時の需要の ${CB_KEEP_YEARS} 年分（仮置き）を超える備蓄があるか、掘っていない採掘の余力がある国`,
   '採掘の余力: 枯渇していない鉱床で掘れる量から、平時の需要を引いたもの。「魔石の見通し」の輸入の余地と同じ数え方',
   `届く: 交易網の道をたどって行けること。最近 ${RT.hostileYears} 年以内に戦った国と、その領内を通る道は除く`,
 ];
-export const CB_SPREAD_NOTE = '魔石の売買は歴史の計算になく、売買が起きたという意味ではない。複数の足りない国が、同じ余る国を数えている。余る備蓄は一度きりの量、採掘の余力は毎年の量なので、足し合わせていない';
+export const CB_SPREAD_NOTE = '余りと不足は、売買と戦争が済んだ後に残ったもの。複数の足りない国が、同じ余る国を数えている。余る備蓄は一度きりの量、採掘の余力は毎年の量なので、足し合わせていない';
+export const CB_MARKET_DEFS: readonly string[] = [
+  `売買は、表示年の記録までの ${HISTORY_STEP} 年間の合計。売りに出した量は、掘っていない採掘の余力 ${HISTORY_STEP} 年分と、需要を引いた後の備蓄のうち平時の需要の ${CT.keepYears} 年分を超える分`,
+  '届いた割合は、売買の前の不足（表示年まで残った国の合計）に対する、届いた量の割合',
+  '売れ残りの理由は、期間の初めの交易網と戦争の記録から道を引き直して、売る国ごとに 1 つに分けたもの',
+];

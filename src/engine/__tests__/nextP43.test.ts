@@ -15,7 +15,8 @@ import { NARROW_QUERY } from '../../components/ui';
 import { useWorldStore } from '../../store/useWorldStore';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+// 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
 const idOf = (name: string) => isekai().polities.find((p) => p.name === name)!.id;
 const html = (el: ReactElement, st: Record<string, unknown> = {}, width = 1300) => {
   vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === NARROW_QUERY && width < 640 }) });
@@ -29,7 +30,7 @@ const start = { ...useWorldStore.getState() };
 afterEach(() => useWorldStore.setState(start, true));
 
 it('表示だけの変更なので、版 30・乱数版 4 のまま。読み取りは記録を書き換えない', () => {
-  expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([30, 4]);
+  expect([HISTORY_ENGINE_VERSION >= 30, HISTORY_RNG_VERSION]).toEqual([true, 4]);
   const h = isekai(), id = idOf('リパッタンナードゥ'), sum = () => JSON.stringify([h.snapshots.map((s) => [...s.owner].reduce((a, b, i) => a + b * i, 0) + [...s.population].reduce((a, b) => a + b, 0)), h.events.length]);
   const was = sum();
   lossRecords(h, id, 3000); capitalChanges(h, id, 3000); popSplit(h, id, 2900, 3000); comparePresets(h, id, 3000);

@@ -14,8 +14,9 @@ import {
 import { nationTraits } from '../nationTraits';
 
 const histories = new Map<string, History>();
+// 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
   return histories.get(seed)!;
 };
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
@@ -30,7 +31,7 @@ const MEDIAN_RANGE: Record<number, [number, number]> = { 1000: [0.06, 0.075], 20
 
 describe('次の作業 26 周目: 都市化率（推定）', () => {
   it('版 30・乱数版 4 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 

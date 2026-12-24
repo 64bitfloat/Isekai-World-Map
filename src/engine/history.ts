@@ -19,6 +19,7 @@ import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticCityScore, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { capitalConvertLead } from './capitalConvertChain';
+import { CT, crystalPairs, settleCrystal, type CrystalDeal } from './crystalTrade';
 import { attractionOf, migrationStep, type MigrationCause, type MigrationRecord, type MigrationTurn } from './migration';
 import { LANGUAGE_MODELS, assignModel, familyOrder, modelById, modelPolityName, modelWord, type ModelLanguage } from './languageModels';
 import { COLONY, CONTACT_SHOCK, INDEPENDENT_CRADLE_AREA, NAV, SAIL, coastIndex, coastSeaCells, contactIsolation, linkComponents, navigation, oneWayAt, portFields, roundTripAt, type ContactStage, type OneWay, type PortFields, type RoundTrip } from './voyage';
@@ -468,7 +469,7 @@ export interface HistEvent {
    */
   lostCapital?: number;
   /**
-   * 滅亡・講和の後の併合（outcome.how = fall / peaceAnnex）: 勝った国が奪った、滅びた国の魔石の備蓄 [マナ]（次の作業 24 周目）。
+   * 滅亡・講和の後の併合・服属（outcome.how = fall / peaceAnnex / submit）: 勝った国に移った、消えた国の魔石の備蓄 [マナ]（次の作業 24 周目。服属は 49 周目、版 31 から）。
    * 奪った時点（そのターンの魔石の配分の後）の滅びた国の備蓄で、奪わなかった（備蓄がなかった）ときは 0。判定・乱数には使わない。
    * 鉱床も採掘もない国の魔石の配分の出どころ（crystalOrigin.ts）を記録から辿るために使う。24 周目より前の記録にはない（量は照合できない）
    */
@@ -652,8 +653,11 @@ export interface CrystalLedger {
   returned: number;
   usedInd: number;
   usedMil: number;
-  /** 滅んだ国から、首都を落とした国に移った備蓄 */
+  /** 滅んだ国・服属した国から、勝った国に移った備蓄 */
   captured: number;
+  /** 国どうしの売買で送り出した量と、そのうち運ぶ間に失われた量（次の作業 49 周目、版 31） */
+  traded: number;
+  lost: number;
   /** 現在の在庫の合計（全州） */
   stock: number;
   /** 現在の備蓄の合計（全国） */
@@ -666,12 +670,18 @@ export interface Snapshot {
   owner: Int16Array;
   /** 国 → 首都の州（-1 = 滅亡） */
   capital: Int32Array;
-  /** 国 → 富（= 交易の富 + 魔導産業の富） */
+  /** 国 → 富（= 交易の富 + 魔導産業の富 + 魔石の売買の収支） */
   wealth: Float32Array;
   /** 国 → 交易の富（通行税・関税） */
   tradeWealth: Float32Array;
   /** 国 → 魔導産業の富（魔道具の生産と輸出） */
   magiWealth: Float32Array;
+  /** 国 → 魔石の売買の収支（売った対価 − 買った対価）[富。1 年あたり]。このターンに富が減って払いきれない国は、富が 0 になる所まで（次の作業 49 周目、版 31） */
+  crystalIncome: Float32Array;
+  /** 国 → 売りに出した魔石の量 [マナ / ターン]（売れた量は crystalDeals） */
+  crystalOffer: Float32Array;
+  /** このターンの魔石の売買（決めた順 = 日数の短い順） */
+  crystalDeals: readonly CrystalDeal[];
   /** 国 → 産業への魔石の配分の充足率 0..1（配分量 / 産業の需要） */
   crystalUse: Float32Array;
   /** 国 → 軍事への魔石の配分の充足率 0..1 */
@@ -682,7 +692,7 @@ export interface Snapshot {
   crystalReserve: Float32Array;
   /** 国 → このターンの年間採掘量 [マナ/年] */
   crystalMined: Float32Array;
-  /** 魔石の収支（世界全体、累計）。初期在庫 + 結晶化 = 在庫 + 備蓄 + 産業で使った量 + 軍事で使った量 */
+  /** 魔石の収支（世界全体、累計）。初期在庫 + 結晶化 = 在庫 + 備蓄 + 産業で使った量 + 軍事で使った量 + 運ぶ間に失われた量 */
   crystalLedger: CrystalLedger;
   /** 州 → 魔導産業の稼働度 0..1（魔導適性 × 国の魔石の充足率） */
   magi: Float32Array;
@@ -732,6 +742,10 @@ export interface HistoryOptions {
    * 計算した歴史には History.migration = true と記録（migrations・migrationTurns）が付く
    */
   migration?: boolean;
+  /** 国どうしの魔石の売買（次の作業 49 周目、crystalTrade.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
+  crystalTrade?: boolean;
+  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
+  crystalV30?: boolean;
 }
 
 /** 実際に使う歴史用シード: 指定がなければ（空文字も）世界のシード */
@@ -1174,8 +1188,14 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  * 次の作業 24 周目: 滅亡・講和の後の併合の出来事に、勝った国が奪った魔石の備蓄の量（HistEvent.capturedReserve）を記録として足したが、
  *   版は上げない（30 のまま。19 周目の起点の記録と同じ扱い）。奪う処理（ledger.captured・reserveOf の移し替え）の値を控えるだけで、
  *   乱数を引かず判定・確率・候補の集合に使わないので歴史は変わらない。記録のない出来事は表示・監査が「量は照合できない」と扱う
+ * 31（次の作業 49 周目）: 国どうしの魔石の売買（crystalTrade.ts）を、採掘の後・配分の前に入れた。余る国の備蓄と採掘の余力が、交易網の道で足りない国へ移る
+ *   （最近戦った国には売らず、その領内も通らない）。運ぶ間の損耗を収支（CrystalLedger.lost）に、対価を富（Snapshot.crystalIncome）に入れた。
+ *   充足率・備蓄・在庫・富を通じて、人口・兵力・統治の到達範囲・戦争の動機が変わり、歴史の結果が変わる。
+ *   売買は乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方も変わらないので、乱数版は 4 のまま（版 29 と同じ扱い）。
+ *   同じ版で、服属した国の備蓄を勝者へ移し（版 30 までは帳簿に残っていた）、魔石の生成を版 30 の 1/200 にした（CRYSTAL_SOLID。初期在庫・需要・採掘の係数は同じ）。
+ *   どちらも乱数を引かない。HistoryOptions.crystalTrade が明示的に false のときは売買だけを止め、crystalV30 が true のときは 3 つとも版 30 に戻す（歴史の結果は版 30 と同じ）
  */
-export const HISTORY_ENGINE_VERSION = 30;
+export const HISTORY_ENGINE_VERSION = 31;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1225,12 +1245,19 @@ export const MOMENTUM_MOTIVE = 0.3;
 export const LARGE_STATE = 8;
 /** 征服地とみなす期間 [年]（この間は反乱・分立の火種になる） */
 export const CONQUEST_MEMORY = 200;
-/** 魔石の在庫: 農耕以前に蓄積した年数、枯渇とみなす残量（初期在庫に対する比） */
-export const CRYSTAL_ACCUM_YEARS = 3000;
+/**
+ * 魔石の生成（次の作業 49 周目、版 31。ユーザーの決定 2026-12-24: 化石燃料のようにゆっくり作られ、消費が生成を大きく上回るので枯渇していく）。
+ * CRYSTAL_SOLID = 地表で結晶になるマナ（mana.crystal）のうち、掘れる鉱床に固まる割合。残りは固まらない（行き先は計算していない）。
+ * CRYSTAL_ACCUM_YEARS = 農耕以前に蓄積した年数。初期在庫 = 結晶になる量 × 割合 × 年数。
+ * 版 30 までは割合 1・3000 年で、3000 年の歴史の間に初期在庫と同じ量がもう一度できていた。積は 3000 のまま変えていないので、初期在庫は版 30 と同じ。どちらも仮置き
+ */
+export const CRYSTAL_SOLID = 0.005;
+export const CRYSTAL_ACCUM_YEARS = 600000;
+/** 枯渇とみなす残量（初期在庫に対する比） */
 export const DEPLETED = 0.05;
 /**
  * 魔石の 1 人あたり年間需要 [マナ / 人 / 年]。標準のマナ噴出量（×1）で、
- * 鉱床のある州の年間供給の中央値（約 1×10⁻⁶）を国家形成規模の人口 2 つ分（30 万人）で使い切る量。
+ * 鉱床のある州で 1 年に結晶になるマナ（mana.crystal。鉱床に固まる前の量）の中央値（約 1×10⁻⁶）を、国家形成規模の人口 2 つ分（30 万人）で使い切る量。
  */
 export const CRYSTAL_DEMAND = 3.5e-12;
 /**
@@ -1241,11 +1268,12 @@ export const CRYSTAL_DEMAND = 3.5e-12;
  *   産業の需要 = CRYSTAL_DEMAND × 人口、軍事の需要 = MIL_DEMAND × 人口（戦時は WAR_MULT 倍）。
  *   備蓄 + 採掘量で足りなければ、国の性格（人口加重の尚武 / 魔導適性 + 交易の通行量）の比で配分する。
  *   余りは備蓄に回す（需要の RESERVE_YEARS 年分まで）。
+ * - 売買（版 31、crystalTrade.ts）: 配分の前に、余る国から足りない国へ、交易網の道で不足分までを売る。
  * - 産業: 魔導産業の稼働度（州）= 魔導適性 × 産業への配分の充足率。
  *   生産性: 農耕で実現できる人口が最大 MAGI_YIELD 倍だけ増える（魔道具による揚水・土壌の賦活・治癒）。
  *   交易収入: 魔道具を交易路で売る。富 = MAGI_TRADE × 稼働度 × 市場への近さ（0.3 + 0.7 × 交易の通行量）。
  * - 軍事: 総合軍事力 × (1 + MIL_BONUS × 軍事への配分の充足率)。戦時は需要が増え、備蓄を使う。
- * 鉱山が枯渇すると掘れる量が年間の結晶化量まで落ち、配分の充足率が下がる。
+ * 鉱山が枯渇すると、掘れる量は残りの在庫、掘り切った後は年間の結晶化量（ごくわずか）まで落ち、配分の充足率が下がる。
  */
 export const MINE_CAPACITY = 3 * CRYSTAL_DEMAND;
 export const MIL_DEMAND = 0.5 * CRYSTAL_DEMAND;
@@ -1388,7 +1416,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1469,12 +1497,12 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 遊牧の州と越えやすい陸の境で接する定住の州（遊牧民との境） */
   const nomadFrontier = P.map((p) => !p.nomadic && p.links.some((l) => l.kind !== 'sea' && l.barrier < NOMAD_FRONTIER_BARRIER && P[l.to].nomadic));
   const strategic = P.map((p) => p.resources.filter((r) => STRATEGIC.includes(r)));
-  // ---- 魔石の年間供給と在庫: 川が運んだマナが結晶化する量（マナ / 年）が年間供給。
+  // ---- 魔石の年間供給と在庫: 川が運んだマナが結晶になり、そのうち鉱床に固まる量（マナ / 年）が年間供給。
   // 農耕以前の CRYSTAL_ACCUM_YEARS 年分が在庫として地中にあり、人口に比例して採掘される。
   // 採掘が供給を上回れば在庫が減り、やがて枯渇する（相対評価の鉱床フラグとは別の絶対量）。
   const gArea = getGrid().area;
-  const crystalSupply = P.map((p) => [...p.cells, ...p.lakeCells].reduce((acc, c) => acc + world.mana.crystal[c] * gArea[c], 0));
-  const crystalStock = Float32Array.from(crystalSupply, (v) => v * CRYSTAL_ACCUM_YEARS);
+  const crystalSupply = P.map((p) => [...p.cells, ...p.lakeCells].reduce((acc, c) => acc + world.mana.crystal[c] * gArea[c], 0) * (options.crystalV30 ? 1 : CRYSTAL_SOLID));
+  const crystalStock = Float32Array.from(crystalSupply, (v) => v * (options.crystalV30 ? CRYSTAL_ACCUM_YEARS * CRYSTAL_SOLID : CRYSTAL_ACCUM_YEARS));
   const crystalInitial = Float32Array.from(crystalStock);
   // 1 人あたりの年間需要は世界によらない定数（マナ噴出量を変えると供給だけが変わり、枯渇の起きやすさが変わる）
   const demandPerPerson = CRYSTAL_DEMAND;
@@ -2527,11 +2555,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const wealthOf = new Map<number, number>();
   const tradeWealthOf = new Map<number, number>();
   const magiWealthOf = new Map<number, number>();
+  /** 国 → このターンの魔石の売買の対価（売った分 − 買った分）[富。1 年あたり] */
+  const crystalPayOf = new Map<number, number>();
   /** 国 → このターンの魔石の収支 */
   interface CrystalBook {
     /** 採掘能力どおりに掘れる量の合計 [マナ/年]（在庫で頭打ち） */
     potentialYr: number;
-    /** 必要量（需要 + 備蓄の不足分）[マナ/年] */
+    /** 必要量（需要 + 備蓄の不足分 + 国の外へ売るために掘る分）[マナ/年] */
     needYr: number;
     /** 掘る量の絞り込み 0..1 */
     factor: number;
@@ -2545,6 +2575,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     reserveBefore: number;
     reserve: number;
     atWar: boolean;
+    /** 売買 [マナ / ターン]: 売りに出した量・送り出した量・届いた量 */
+    offer: number;
+    sold: number;
+    bought: number;
   }
   const crystalBook = new Map<number, CrystalBook>();
   const reserveOf = new Map<number, number>();
@@ -2561,7 +2595,59 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const capacityYr = new Float64Array(n);
   const potentialYr = new Float64Array(n);
   const minedTurn = new Float64Array(n);
-  const ledger: CrystalLedger = { initial: crystalInitial.reduce((x, y) => x + y, 0), supplied: 0, mined: 0, returned: 0, usedInd: 0, usedMil: 0, captured: 0, stock: 0, reserve: 0 };
+  const ledger: CrystalLedger = { initial: crystalInitial.reduce((x, y) => x + y, 0), supplied: 0, mined: 0, returned: 0, usedInd: 0, usedMil: 0, captured: 0, traded: 0, lost: 0, stock: 0, reserve: 0 };
+  let deals: CrystalDeal[] = [];
+  /** 平時の 100 万人分の需要を 1 年まかなう魔石の値段から、1 年に 1 マナを買うときの富 */
+  const crystalPrice = CT.pricePerMillion / ((CRYSTAL_DEMAND + MIL_DEMAND) * 1e6);
+  /** 交易網の区間（最後の更新）の、州 → 隣の州と日数。日数は computeTrade と同じ式 */
+  const tradeRoads = () => {
+    const next: { to: number; days: number }[][] = P.map(() => []);
+    for (const e of trade.length ? trade[trade.length - 1].edges : []) for (const [a, b] of [[e.a, e.b], [e.b, e.a]] as const) {
+      let days = Infinity;
+      for (const l of allLinks[a]) if (l.to === b && l.ocean === e.ocean) days = Math.min(days, l.kind === 'sea' ? l.cost * 0.5 : l.cost * (1 + 2 * l.barrier));
+      if (days < Infinity) next[a].push({ to: b, days });
+    }
+    return next;
+  };
+  /** 魔石の国際売買（crystalTrade.ts）。採掘の前に、このターンに掘る量・需要・備蓄から決め、売るために掘る分を必要量に足す */
+  const crystalMarket = (year: number) => {
+    deals = [];
+    crystalPayOf.clear();
+    if (options.crystalTrade === false || options.crystalV30) return;
+    const sellers: { id: number; offer: number }[] = [], buyers: { id: number; lack: number; purse: number }[] = [], idle = new Map<number, number>();
+    for (const [id, b] of crystalBook) {
+      const need = b.dInd + b.dMil, rest = b.reserveBefore + b.potentialYr * b.factor * HISTORY_STEP - need;
+      // 割り算の誤差で需要ちょうどに届かないだけの国は、買う側にしない
+      if (rest < -1e-9 * need) { buyers.push({ id, lack: -rest, purse: CT.budget * (wealthOf.get(id) ?? 0) }); continue; }
+      const spare = b.potentialYr * (1 - b.factor) * HISTORY_STEP, keep = CT.keepYears * (b.dInd + b.dMil / (b.atWar ? WAR_MULT : 1)) / HISTORY_STEP;
+      b.offer = spare + Math.max(0, rest - keep);
+      idle.set(id, spare);
+      if (b.offer > 0) sellers.push({ id, offer: b.offer });
+    }
+    if (!sellers.length || !buyers.length) return;
+    // 最近戦った国: 前のターンの記録の年から数えて hostileYears 年以内（戦争の記録は年の順）
+    const foes = new Map<number, Set<number>>(), foe = (a: number, b: number) => { (foes.get(a) ?? foes.set(a, new Set()).get(a)!).add(b); };
+    for (let k = events.length - 1; k >= 0 && events[k].year > year - HISTORY_STEP - CT.hostileYears; k--) {
+      const r = events[k].kind === 'war' ? events[k].roles : undefined;
+      if (r) { foe(r.attacker, r.defender); foe(r.defender, r.attacker); }
+    }
+    deals = settleCrystal(sellers, buyers, crystalPairs({ owner, next: tradeRoads(), foes }, sellers.map((x) => x.id), buyers.map((x) => x.id)), crystalPrice, HISTORY_STEP);
+    for (const x of deals) {
+      crystalBook.get(x.from)!.sold += x.sent;
+      crystalBook.get(x.to)!.bought += x.sent - x.lost;
+      crystalPayOf.set(x.from, (crystalPayOf.get(x.from) ?? 0) + x.pay);
+      crystalPayOf.set(x.to, (crystalPayOf.get(x.to) ?? 0) - x.pay);
+      ledger.traded += x.sent;
+      ledger.lost += x.lost;
+    }
+    // 売った分は、まず掘っていない採掘能力で掘り、足りない分を備蓄から出す
+    for (const [id, spare] of idle) {
+      const b = crystalBook.get(id)!;
+      if (!(b.sold > 0) || !(spare > 0)) continue;
+      b.needYr += Math.min(spare, b.sold) / HISTORY_STEP;
+      b.factor = Math.min(1, b.needYr / b.potentialYr);
+    }
+  };
   /** 魔石の採掘・備蓄・配分（ターンの初め、戦争の前）。枯渇の出来事もここで記録する */
   const crystalStep = (year: number) => {
     const agg = new Map<number, { pop: number; martial: number; arcane: number; traffic: number; pot: number }>();
@@ -2596,8 +2682,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const pw = (v: number) => (e.pop > 0 ? v / e.pop : 0);
       const wMil = (0.2 + pw(e.martial)) * (atWar ? 2 : 1);
       const wInd = 0.2 + pw(e.arcane) + pw(e.traffic);
-      crystalBook.set(o, { potentialYr: e.pot, needYr, factor, minedYr: 0, dInd: dIndYr * HISTORY_STEP, dMil: dMilYr * HISTORY_STEP, ind: 0, mil: 0, shareMil: wMil / (wMil + wInd), reserveBefore: reserve, reserve, atWar });
+      crystalBook.set(o, { potentialYr: e.pot, needYr, factor, minedYr: 0, dInd: dIndYr * HISTORY_STEP, dMil: dMilYr * HISTORY_STEP, ind: 0, mil: 0, shareMil: wMil / (wMil + wInd), reserveBefore: reserve, reserve, atWar, offer: 0, sold: 0, bought: 0 });
     }
+    crystalMarket(year);
     const minedBy = new Map<number, number[]>();
     for (let i = 0; i < n; i++) {
       minedYr[i] = 0;
@@ -2615,14 +2702,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     for (const [o, b] of crystalBook) {
       const minedTot = b.minedYr * HISTORY_STEP;
-      const pool = b.reserveBefore + minedTot;
+      const pool = Math.max(0, b.reserveBefore + minedTot + b.bought - b.sold);
       const { ind, mil } = allocate(pool, b.dInd, b.dMil, b.shareMil);
       const cap = RESERVE_YEARS * (b.dInd + b.dMil / (b.atWar ? WAR_MULT : 1)) / HISTORY_STEP;
       b.ind = ind;
       b.mil = mil;
       // 備蓄の上限を超えた分は消さない。このターンに掘った分の範囲で、掘らずに鉱床へ残す（採掘量から差し引く）。
       // それでも超える分（領土を失って上限が下がった、滅んだ国の備蓄を奪った）は、備蓄にそのまま残る
-      const rest = pool - ind - mil;
+      // 使い切った後に引き算の誤差（±1e-16 の比。負にもなる）だけが残るときは 0 にする。輸入した国で「備蓄がある」と読まれるため
+      const left = pool - ind - mil;
+      const rest = !options.crystalV30 && left < 1e-12 * pool ? 0 : left;
       const back = Math.min(minedTot, Math.max(0, rest - cap));
       if (back > 0 && minedTot > 0) {
         for (const i of minedBy.get(o) ?? []) {
@@ -2643,7 +2732,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   };
   /**
    * 枯渇した鉱床が採掘能力どおりに掘れていた場合の、国の魔導産業の富（反実仮想）。富の尺度で比べるために使う。
-   * このターンの採掘前の在庫で計算した「掘れる上限」と採掘能力の差だけを足し、領土・人口・需要・備蓄・配分の比は
+   * このターンの採掘前の在庫で計算した「掘れる上限」と採掘能力の差だけを足し、領土・人口・需要・備蓄・売買・配分の比は
    * このターンの値に固定する。つまり「現在の条件を固定した、枯渇の直接効果」で、その後の戦争・人口・交易への波及は含まない
    */
   const magiWealthIfNotDepleted = (o: number, dep: number[]) => {
@@ -2652,7 +2741,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const extra = dep.reduce((s, i) => s + Math.max(0, capacityYr[i] - potentialYr[i]), 0);
     const potIf = b.potentialYr + extra;
     const minedIf = potIf * (potIf > 0 ? Math.min(1, b.needYr / potIf) : 0);
-    const { ind } = allocate(b.reserveBefore + minedIf * HISTORY_STEP, b.dInd, b.dMil, b.shareMil);
+    const { ind } = allocate(Math.max(0, b.reserveBefore + minedIf * HISTORY_STEP + b.bought - b.sold), b.dInd, b.dMil, b.shareMil);
     const useIf = b.dInd > 0 ? ind / b.dInd : 0;
     let w = 0;
     for (let i = 0; i < n; i++) if (owner[i] === o) w += MAGI_TRADE * effectOf(o).magi * magiOf(i, useIf) * (0.3 + 0.7 * traffic[i]);
@@ -2669,7 +2758,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (polities[o].fell !== null) continue;
       const total = wealthOf.get(o) ?? 0;
       const pk = magiPeak.get(o) ?? { w: 0, year, use: 0, share: 0, declined: false };
-      if (w > pk.w) Object.assign(pk, { w, year, use: indUseOf(o), share: total > 0 ? w / total : 0 });
+      if (w > pk.w) Object.assign(pk, { w, year, use: indUseOf(o), share: total > 0 ? Math.min(1, w / total) : 0 });
       if (pk.declined && w > pk.w * 0.8) pk.declined = false;
       magiPeak.set(o, pk);
       if (pk.declined || pk.w < MAGI_DECLINE_MIN || w > pk.w * MAGI_DECLINE) continue;
@@ -2690,7 +2779,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       // 最盛期の値は最盛期の年に観測した値: 観測年（year）を最盛期の年にし、記録の年（出来事の年）と分ける（ループ 6 の P0-3）
       const O = polityRef(o);
       const fPeak = withMeta(fact(`最盛期（${pk.year} 年）の魔導産業の富`, pk.w), { target: O, year: pk.year });
-      const fIf = fact('枯渇した鉱山が採掘能力どおりに掘れた場合の魔導産業の富（反実仮想: このターンの領土・人口・需要・備蓄を固定、採掘前の在庫で計算）', wIf);
+      const fIf = fact('枯渇した鉱山が採掘能力どおりに掘れた場合の魔導産業の富（反実仮想: このターンの領土・人口・需要・備蓄・売買を固定、採掘前の在庫で計算）', wIf);
       const fLoss = fact('枯渇の直接効果 / 最盛期からの減少', drop > 0 ? loss / drop : 0, '≥ 0.5', true);
       const fShare = withMeta(fact('依存度（最盛期の富に占める魔導産業の割合）', pk.share), { target: O, year: pk.year });
       const fUse = fact('産業への魔石の配分の充足率', use, `< 最盛期 ${pct(pk.use)}`, use < pk.use);
@@ -2703,9 +2792,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       record({
         year, kind: 'decline', title: `${polities[o].name}の魔導産業が衰退`, polities: [o], province: dep[0], subject: 'fictional',
         chain: [
-          cF(dep.length > 2 ? qt`${shown}など計 ${q(fDep, 'int')} 州の魔石鉱山が掘り尽くされ、掘れる量は年々の結晶化量だけになった` : qt`${shown}の魔石鉱山が掘り尽くされ、掘れる量は年々の結晶化量だけになった`, fDep),
+          cF(dep.length > 2 ? qt`${shown}など計 ${q(fDep, 'int')} 州の魔石鉱山が枯渇し、掘れる量の上限は残りの在庫と年々の結晶化量になった` : qt`${shown}の魔石鉱山が枯渇し、掘れる量の上限は残りの在庫と年々の結晶化量になった`, fDep),
           cF(qt`→ 産業への魔石の配分の充足率が ${q(fPeakUse, 'pct', 0)}（${q(fPeakYear, 'int')} 年）から ${q(fUse, 'pct', 0)} に下がった`),
-          cF(qt`→ 魔導産業の富は ${q(fPeak)} から ${q(fW)} に減った。今の領土・人口・需要・備蓄のまま枯渇した鉱山だけが掘れたとすると ${q(fIf)} で、その差 ${q(fLossAbs)} を枯渇の直接効果とみなす（減少分 ${q(fDrop)} のうち）`, fLoss),
+          cF(qt`→ 魔導産業の富は ${q(fPeak)} から ${q(fW)} に減った。今の領土・人口・需要・備蓄・売買のまま枯渇した鉱山だけが掘れたとすると ${q(fIf)} で、その差 ${q(fLossAbs)} を枯渇の直接効果とみなす（減少分 ${q(fDrop)} のうち）`, fLoss),
           mF('→ この比較は現在の条件を固定した直接効果だけで、枯渇がなかった場合に戦争・人口・交易がどう変わったかは含まない'),
           cF(qt`→ 最盛期には富の ${q(fShare, 'pct', 0)} を魔導産業に頼っていた（依存度）`),
           iF('→ 依存度が高い国ほど、同じ枯渇で富全体が大きく落ちる（解釈）', fShare),
@@ -2987,7 +3076,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       migrationTurns.push({ year, moved, byCause, first, count: recs.length, famineDecline, faminePlaces, popBefore, popAfter, minAfter });
     }
 
-    // ---- 魔石: 採掘（採掘能力 × 絞り込み）→ 備蓄 → 産業・軍事への配分。在庫は年間供給で回復する
+    // ---- 魔石: 採掘（採掘能力 × 絞り込み）→ 備蓄 → 産業・軍事への配分。在庫は年間供給の分だけ増えるが、採掘に比べてごくわずか
     const stockBefore = crystalStock.slice();
     crystalStep(year);
     for (let i = 0; i < n; i++) {
@@ -3003,10 +3092,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       record({
         year, kind: 'deplete', title: `${regionName(i)}の魔石鉱山が枯渇`, polities: owner[i] >= 0 ? [owner[i]] : [], province: i, subject: 'fictional',
         chain: [
-          cF(qt`川が運ぶマナの結晶化は年 ${q(fSup, 'mana', 3)}、採掘は年 ${q(fMined, 'mana', 3)}（人口 ${q(fPopM, 'pop')} の採掘能力の範囲で、国の需要と備蓄に応じて掘る）`),
-          '→ 掘る量が結晶化する量を上回り、何千年もかけて溜まった鉱床が減り続ける',
-          cF(qt`→ 在庫が初期在庫の ${q(fStock, 'pct', 1)}（枯渇の基準 ${q(fStock, 'pct', 0, { role: 'threshold' })} 以下）になり、掘れる量は年々の結晶化量だけになる`),
-          '→ 国の備蓄に入る魔石が減る。ほかの鉱山と備蓄で補えなければ、産業（魔導産業）と軍事（魔石による戦力）への配分が足りなくなる',
+          cF(qt`川が運ぶマナのうち鉱床に固まるのは年 ${q(fSup, 'mana', 3)}、採掘は年 ${q(fMined, 'mana', 3)}（人口 ${q(fPopM, 'pop')} の採掘能力の範囲で、国の需要・備蓄・国の外へ売る量に応じて掘る）`),
+          '→ 掘る量が結晶化する量を上回り、長い年月をかけて溜まった鉱床が減り続ける',
+          cF(qt`→ 在庫が初期在庫の ${q(fStock, 'pct', 1)}（枯渇の基準 ${q(fStock, 'pct', 0, { role: 'threshold' })} 以下）になる。残りを掘り切ると、掘れる量は年々の結晶化量だけになる`),
+          '→ 国の備蓄に入る魔石が減る。ほかの鉱山・備蓄・輸入で補えなければ、産業（魔導産業）と軍事（魔石による戦力）への配分が足りなくなる',
         ],
         facts: [
           fSup, fMined, fStock, fPopM,
@@ -3817,6 +3906,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
             polities[c].fell = year;
             capital[c] = -1;
             submitted.push(c);
+            // 服属した国の魔石の備蓄は、領土とともに勝者の国へ移る（次の作業 49 周目、版 31。版 30 までは誰のものにもならず帳簿に残っていた）
+            const handedReserve = options.crystalV30 ? undefined : reserveOf.get(c) ?? 0;
+            if (handedReserve !== undefined) {
+              ledger.captured += handedReserve;
+              reserveOf.set(a, (reserveOf.get(a) ?? 0) + handedReserve);
+              reserveOf.set(c, 0);
+            }
             diag.submit++;
             // 対象: 勝者（宗主になる国）・服属した小国とその州
             const W = polityRef(a), S = polityRef(c);
@@ -3831,7 +3927,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
               mE(`→ モデルの規則: 勝者の勢いが 0.5 以上のとき、${ANNEX_MAX_PROVINCES} 州以下で兵力が勝者の 0.12 × (1 + 勢い) 倍未満の隣の小国は、確率 0.3 × 勢い で服属する（仮置き）`),
               cE(qt`→ 服属の確率 ${q(fPSub)} の判定で服属した`, fRollSub),
               '→ 攻め滅ぼされる前に臣従し、領土ごと従う（解釈。旧王家の処遇は計算していない: 推測）',
-            ], facts: [fMom, fCp, fPc, fPSub, fRollSub], outcome: { winner: a, loser: c, gained: [...cp], how: 'submit' }, moves: subMoves });
+            ], facts: [fMom, fCp, fPc, fPSub, fRollSub], outcome: { winner: a, loser: c, gained: [...cp], how: 'submit' }, moves: subMoves, ...(handedReserve !== undefined && { capturedReserve: handedReserve }) });
           }
         }
       } else {
@@ -4350,6 +4446,13 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       magiWealthOf.set(o, (magiWealthOf.get(o) ?? 0) + mw);
       wealthOf.set(o, (wealthOf.get(o) ?? 0) + tw + mw);
     }
+    // 魔石の売買の対価（版 31）。残っている国だけ。ターンの中で領土を失って払いきれない国は、富が 0 になる所まで
+    for (const [o, pay] of crystalPayOf) {
+      const w = wealthOf.get(o);
+      if (w === undefined) { crystalPayOf.delete(o); continue; }
+      crystalPayOf.set(o, Math.max(-w, pay));
+      wealthOf.set(o, Math.max(0, w + pay));
+    }
     checkMagiDecline(year);
 
     // 保有年数・首都の年数（ターンの終わりの記録と同じ状態で更新する。表示は記録から同じ値を作り直す）
@@ -4372,6 +4475,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       wealth: Float32Array.from(polities.map((p) => wealthOf.get(p.id) ?? 0)),
       tradeWealth: Float32Array.from(polities.map((p) => tradeWealthOf.get(p.id) ?? 0)),
       magiWealth: Float32Array.from(polities.map((p) => magiWealthOf.get(p.id) ?? 0)),
+      crystalIncome: Float32Array.from(polities.map((p) => crystalPayOf.get(p.id) ?? 0)),
+      crystalOffer: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.offer ?? 0)),
+      crystalDeals: deals,
       crystalUse: Float32Array.from(polities.map((p) => indUseOf(p.id))),
       crystalMilUse: Float32Array.from(polities.map((p) => milUseOf(p.id))),
       crystalMilShare: Float32Array.from(polities.map((p) => crystalBook.get(p.id)?.shareMil ?? 0)),

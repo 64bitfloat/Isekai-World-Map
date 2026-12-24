@@ -997,7 +997,7 @@ export function WealthSection({ h, id, year }: { h: History; id: number; year: n
           <div className="mt-1 text-[10px] text-slate-400">原因の連鎖（注記つき）</div>
           <Chain chain={w.chain} raw />
         </InfoTip>
-        （富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}）
+        （富 {w.total.toFixed(2)} = 交易 {w.trade.toFixed(2)} + 魔導産業 {w.magi.toFixed(2)}{w.crystal !== 0 && ` ${w.crystal > 0 ? '+' : '−'} 魔石の売買 ${Math.abs(w.crystal).toFixed(2)}`}）
       </h4>
       <div className="my-1 flex h-1.5 overflow-hidden rounded bg-slate-800" title={`魔導産業 ${Math.round(w.magiShare * 100)}%`}>
         <div className="bg-amber-500" style={{ width: `${(1 - w.magiShare) * 100}%` }} />

@@ -75,14 +75,14 @@ describe('2. 衰退の反実仮想', () => {
 });
 
 describe('3. 魔石の収支を全量追跡する', () => {
-  it('初期在庫 + 結晶化 = 在庫 + 備蓄 + 産業で使った量 + 軍事で使った量（すべてのターンで）', () => {
+  it('初期在庫 + 結晶化 = 在庫 + 備蓄 + 産業で使った量 + 軍事で使った量 + 売買で運ぶ間に失われた量（すべてのターンで）', () => {
     for (const s of h.snapshots) {
       const L = s.crystalLedger;
       const lhs = L.initial + L.supplied;
-      const rhs = L.stock + L.reserve + L.usedInd + L.usedMil;
+      const rhs = L.stock + L.reserve + L.usedInd + L.usedMil + L.lost;
       expect(Math.abs(lhs - rhs) / lhs).toBeLessThan(1e-4);
-      // 備蓄 = 掘った量 − 使った量（滅んだ国の備蓄は奪った国に移るだけ）
-      expect(Math.abs(L.reserve - (L.mined - L.usedInd - L.usedMil)) / Math.max(1, L.mined)).toBeLessThan(1e-6);
+      // 備蓄 = 掘った量 − 使った量 − 運ぶ間に失われた量（滅んだ国の備蓄は奪った国に移るだけ）
+      expect(Math.abs(L.reserve - (L.mined - L.usedInd - L.usedMil - L.lost)) / Math.max(1, L.mined)).toBeLessThan(1e-6);
     }
     const last = h.snapshots[h.snapshots.length - 1].crystalLedger;
     expect(last.mined).toBeGreaterThan(0);

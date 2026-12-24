@@ -16,8 +16,9 @@ import { personsOf } from '../persons';
 import { UNMODELED_RECORD_TERMS } from '../claimAudit';
 
 const histories = new Map<string, History>();
+// 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
   return histories.get(seed)!;
 };
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
@@ -60,7 +61,7 @@ const P = { stateShare: LIT_STATE_SHARE, years: LIT_YEARS, traffic: LIT_TRAFFIC,
 
 describe('次の作業 27 周目: 識字と記録（文字記録の始まり、表示だけ）', () => {
   it('版 30・乱数版 4 のまま、係数は仮置きの値', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
     expect([LIT_STATE_SHARE, LIT_YEARS, LIT_TRAFFIC, LIT_CAPITAL_POP, LIT_CONTACT_FLOW]).toEqual([0.5, 200, 0.9, 1_500_000, 0.07]);
   });

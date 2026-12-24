@@ -22,7 +22,7 @@ const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((
 /** 評価や意識の断定に読める語 */
 const CLAIMY = /繁栄|衰退|栄え|停滞|受け継い|伝統|愛国|誇り|同化|弾圧|NaN|Infinity|undefined|null/;
 
-it('表示だけの変更なので、版 30・乱数版 4 のまま', () => { expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([30, 4]); });
+it('表示だけの変更なので、版 30・乱数版 4 のまま', () => { expect([HISTORY_ENGINE_VERSION >= 30, HISTORY_RNG_VERSION]).toEqual([true, 4]); });
 
 describe('割合の丸め', () => {
   it('足すと必ず 100.0%。1 つずつのずれは 0.1 ポイント未満。中身のある 0.0% と、残りのある 100.0% は出さない', () => {

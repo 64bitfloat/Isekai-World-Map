@@ -18,7 +18,7 @@ describe('魔石の産業利用', () => {
     const P = base.map.provinces;
     for (const s of base.snapshots.filter((x) => x.year % 500 === 0)) {
       for (let id = 0; id < s.wealth.length; id++) {
-        expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id], 4);
+        expect(s.wealth[id]).toBeCloseTo(s.tradeWealth[id] + s.magiWealth[id] + s.crystalIncome[id], 4);
         expect(s.crystalUse[id]).toBeGreaterThanOrEqual(0);
         expect(s.crystalUse[id]).toBeLessThanOrEqual(1);
       }
@@ -64,7 +64,7 @@ describe('魔石の産業利用', () => {
       // 衰退の州（枯渇した鉱床）は、その年にこの国の領内にあり、在庫が 5% 以下
       expect(now.owner[e.province]).toBe(id);
       expect(now.crystalStock[e.province]).toBeLessThanOrEqual(base.snapshots[0].crystalStock[e.province] * 0.05 * 1.01);
-      expect(e.chain.join('')).toContain('魔石鉱山が掘り尽くされ');
+      expect(e.chain.join('')).toContain('魔石鉱山が枯渇し');
       // 富の尺度の反実仮想: 枯渇がなかった場合の魔導産業の富との差が、最盛期からの減少の半分以上
       const f = (l: string) => e.facts!.find((x) => x.label.startsWith(l))!.value;
       expect(f('枯渇の直接効果 / 最盛期からの減少')).toBeGreaterThanOrEqual(0.5);

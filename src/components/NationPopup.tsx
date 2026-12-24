@@ -329,7 +329,7 @@ export function NationPopup() {
             </dd>
             <dt className="text-slate-400">富</dt>
             <dd className="font-mono text-slate-100">
-              {snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 {snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 {snap.magiWealth[polity]?.toFixed(1) ?? '0'}）
+              {snap.wealth[polity]?.toFixed(1) ?? '0'}（交易 {snap.tradeWealth[polity]?.toFixed(1) ?? '0'}・魔導 {snap.magiWealth[polity]?.toFixed(1) ?? '0'}{snap.crystalIncome?.[polity] ? `・魔石の売買 ${snap.crystalIncome[polity] > 0 ? '+' : '−'}${Math.abs(snap.crystalIncome[polity]).toFixed(2)}` : ''}）
             </dd>
             {traits && (
               <>

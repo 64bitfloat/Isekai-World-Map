@@ -73,7 +73,7 @@ function mini(n: number, opts: { rise?: (k: number, d: number) => number; flux?:
 
 describe('28 周目: 版と係数', () => {
   it('版 30・乱数版 4 のまま、係数は仮置きの値', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
     expect([NAV_SLOPE_MAX, NAV_FLUX_MIN, NAV_DRY_SUMMER, NAV_DRY_WINTER, PORT_SHELF_DEPTH, PORT_SHELF_WIDE, PORT_BAY_ENCLOSED]).toEqual([0.5, 300, 0.35, 0.75, 200, 0.75, 0.55]);
   });

@@ -10,7 +10,7 @@
 //   (5) 倍率 = 値段の目安 / 作る手間。作る手間の仮置きが約分されるので、国の間・産物の間で比べるのはこちら
 //   (6) 国の物価の水準 = Σ 必要な量 × 値段 / Σ 必要な量 × 作る手間     人が使う組のうち手に入る物だけ。1 = 全部を国内でちょうど作る国
 //   手に入る量が 0 で必要がある組は、値段を付けず「手に入らない」とする
-// 塩は作る手間の見積もりがなく、魔石は国の外へ出ない有限の蓄えで掘る手間の計算もないので、値段を付けない。
+// 塩は作る手間の見積もりがなく、魔石は有限の蓄えで掘る手間の計算もないので、値段を付けない（売買の対価は歴史の計算の仮置きの値で、crystalBalance.ts が出す）。
 import { snapshotAt, type History } from './history';
 import { TECH_STATE_NAME, nationTech, type NationTechItem } from './techSpread';
 import { specialtyName } from './specialties';
@@ -134,7 +134,7 @@ export const PR_LEFT_NOTE = '買い手のない余りを、推定上の生産の
 export const PR_ASSUMPTIONS = `過不足の倍率は（必要な量 ÷ 手に入る量）の ${PR.elastic} 乗を ${PR.floor}〜${PR.ceil} 倍に収めた値。高めは ${PRICE_HIGH} 倍以上、安めは ${PRICE_LOW} 倍以下。運ぶ手間は 1 人 1 日に ${GS.carry} kg を 1 日の道のりだけ。国の中で運ぶ手間は数えない`;
 export const PR_UNPRICED: Record<'salt' | 'crystal', string> = {
   salt: '塩は、量と運ぶ日数は計算済みだが、作る手間の見積もりがないので値段の目安を出さない',
-  crystal: '魔石は、使えば減る有限の蓄えで、国の外へ出ず、掘る手間の計算もないので値段の目安を出さない',
+  crystal: '魔石は、使えば減る有限の蓄えで、掘る手間の計算もないので値段の目安を出さない。国どうしの売買の対価は「魔石の収支」に出す',
 };
 
 /** 貨幣で測れるかの文（貨幣鋳造の到達は 34 周目の推定） */

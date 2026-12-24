@@ -17,6 +17,12 @@ const hist = (seed: string) => {
   if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
   return histories.get(seed)!;
 };
+/** 実例を固定した試験の歴史: 次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史になる。版 31 では歴史が変わり、同じ年・国の例がない） */
+const fixed = (seed: string) => {
+  const key = `${seed}:v30`;
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
+  return histories.get(key)!;
+};
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const idOf = (h: History, name: string) => h.polities.find((p) => p.name === name)!.id;
 
@@ -39,7 +45,7 @@ function c19Shapes(h: History) {
 
 describe('次の作業 24 周目: C19 の魔石の配分の出どころ', () => {
   it('版 30・乱数版 4 のまま', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
   });
 
@@ -54,27 +60,31 @@ describe('次の作業 24 周目: C19 の魔石の配分の出どころ', () => 
       kinds.add(og.kind);
       expect(og.issue, `${seed} ${year} ${h.polities[id].name}`).toBeNull();
       expect(og.confirmed).toBe(true);
-      expect(og.reserveBefore).toBeGreaterThan(0);
+      // 次の作業 49 周目: 初めの備蓄が 0 で配分があるのは、そのターンに買った国だけ
+      if (og.kind === 'imported') expect([og.reserveBefore, og.importedNow > 0]).toEqual([0, true]);
+      else expect(og.reserveBefore).toBeGreaterThan(0);
       expect(og.reserveEnd).toBeLessThanOrEqual((og.reserveBefore + og.capturedNow) * (1 + 1e-4));
       expect(explainWealth(h, id, year)!.chain.some((c) => c.includes(og.text))).toBe(true);
     }
-    const capEv = h.events.filter((e) => e.outcome && (e.outcome.how === 'fall' || e.outcome.how === 'peaceAnnex'));
+    const how = ['fall', 'peaceAnnex', 'submit'], capEv = h.events.filter((e) => e.outcome && how.includes(e.outcome.how));
     expect(capEv.every((e) => typeof e.capturedReserve === 'number' && e.capturedReserve >= 0)).toBe(true);
     const sum = capEv.reduce((a, e) => a + e.capturedReserve!, 0);
     const led = h.snapshots.at(-1)!.crystalLedger.captured;
     expect(Math.abs(sum - led)).toBeLessThanOrEqual(1e-6 * Math.abs(led) + 1e-15);
-    // 戦争・服属の出来事には記録しない（奪取は滅亡・講和の後の併合だけ）
-    expect(h.events.filter((e) => e.capturedReserve !== undefined).every((e) => e.outcome?.how === 'fall' || e.outcome?.how === 'peaceAnnex')).toBe(true);
+    // 戦争の出来事には記録しない（移るのは滅亡・講和の後の併合と、次の作業 49 周目からは服属）
+    expect(h.events.filter((e) => e.capturedReserve !== undefined).every((e) => how.includes(e.outcome!.how))).toBe(true);
   });
 
-  it('6 シードで採掘と奪取の両方の形がある（24 周目の測定: 71 件 = 採掘 69・奪取 2。件数は固定しない）', () => {
+  it('6 シードで採掘と奪取の両方の形がある（24 周目の測定: 71 件 = 採掘 69・奪取 2。件数は固定しない。49 周目から輸入の形も。版 31 の 6 シードでは奪取の形が出ないので、奪取は版 30 と同じ歴史で確かめる）', () => {
     expect(shapes).toBeGreaterThan(0);
     expect(kinds.has('ownMining')).toBe(true);
-    expect(kinds.has('captured')).toBe(true);
+    expect(kinds.has('imported')).toBe(true);
+    const old = fixed('alpha');
+    expect(c19Shapes(old).some(({ year, id }) => crystalReserveOrigin(old, id, year)!.kind === 'captured')).toBe(true);
   });
 
   it('実形: isekai 2000 年エイソルケは、自国の採掘で貯めた備蓄を、1990 年の内戦で鉱床を失った後に使い切る', () => {
-    const h = hist('isekai');
+    const h = fixed('isekai');
     const id = idOf(h, 'エイソルケ');
     const og = crystalReserveOrigin(h, id, 2000)!;
     expect(og.kind).toBe('ownMining');
@@ -99,7 +109,7 @@ describe('次の作業 24 周目: C19 の魔石の配分の出どころ', () => 
 
   it('実形: 採掘のない国が、前のターンに滅ぼした国の備蓄を使う（alpha 710 マペ・charlie 510 エイティルランド）', () => {
     for (const [seed, name, year, capYear] of [['alpha', 'マペ', 710, 700], ['charlie', 'エイティルランド', 510, 500]] as const) {
-      const h = hist(seed);
+      const h = fixed(seed);
       const id = idOf(h, name);
       const og = crystalReserveOrigin(h, id, year)!;
       expect(og.kind, `${seed} ${name}`).toBe('captured');
@@ -115,16 +125,16 @@ describe('次の作業 24 周目: C19 の魔石の配分の出どころ', () => 
 
   it('記録のない写し: 奪った量を落とすと奪取の形は照合できない扱い、採掘だけの形は変わらない。備蓄を書き換えると照合に落ちる', () => {
     const strip = (h: History): History => ({ ...h, events: h.events.map((e) => { const { capturedReserve: _drop, ...rest } = e; return rest; }) });
-    const a = strip(hist('alpha'));
+    const a = strip(fixed('alpha'));
     const og = crystalReserveOrigin(a, idOf(a, 'マペ'), 710)!;
     expect(og.confirmed).toBe(false);
     expect(og.issue).toContain('記録にない');
     expect(og.text).toContain('確かめられない');
     expect(() => explainWealth(a, idOf(a, 'マペ'), 710)).not.toThrow();
-    const i = strip(hist('isekai'));
+    const i = strip(fixed('isekai'));
     expect(crystalReserveOrigin(i, idOf(i, 'エイソルケ'), 2000)!.confirmed).toBe(true);
     // 前のターンの終わりの備蓄を入りより大きく書き換えた写しは照合に落ちる
-    const h = hist('isekai');
+    const h = fixed('isekai');
     const id = idOf(h, 'エイソルケ');
     const k = h.snapshots.findIndex((s) => s.year === 1990);
     const bad = h.snapshots[k].crystalReserve.slice();

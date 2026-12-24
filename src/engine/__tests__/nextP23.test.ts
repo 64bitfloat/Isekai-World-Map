@@ -19,6 +19,8 @@ const hist = (seed: string, migration = true) => {
   if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), migration ? {} : { migration: false }));
   return histories.get(key)!;
 };
+/** 実例を固定した試験の歴史: 次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史になる。版 31 では歴史が変わり、同じ年・州の例がない） */
+const fixed = (seed: string) => { const key = `${seed}:v30`; if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), { crystalV30: true })); return histories.get(key)!; };
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const recIndex = (h: History, year: number, province: number, kind: string) =>
   h.faithOrigins!.findIndex((r) => r.year === year && r.province === province && r.kind === kind);
@@ -69,9 +71,9 @@ function convertCoverage(h: History) {
 
 describe('1. 版 30・乱数版 4', () => {
   it('歴史エンジン版 30（出来事が比べる前のターンの首都・宗教をターンの終わりで控える）・乱数版 4', () => {
-    expect(HISTORY_ENGINE_VERSION).toBe(30);
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(30); // 次の作業 49 周目で 31（nextP49.test.ts で確かめる）
     expect(HISTORY_RNG_VERSION).toBe(4);
-    expect(hist('isekai').engineVersion).toBe(30);
+    expect(hist('isekai').engineVersion).toBe(HISTORY_ENGINE_VERSION);
   });
 });
 
@@ -89,7 +91,7 @@ describe('2. 監査と同じ 6 シードで C63（adopt）・C58（国教の影�
 describe('3. 実形の固定（22 周目の監査の例）', () => {
   it('restore 3 件: 出来事はなく、adopt の文は「先の書き換えで変わっていた首都を…戻した」で照合を通る', () => {
     for (const [seed, year, prov, via] of [['bravo', 1210, 140, '交易路の伝播'], ['bravo', 2070, 131, '交易路の伝播'], ['charlie', 1380, 58, '交易路の伝播']] as const) {
-      const h = hist(seed);
+      const h = fixed(seed);
       const k = recIndex(h, year, prov, 'adopt');
       expect(k).toBeGreaterThanOrEqual(0);
       const st = faithSameTurn(h.faithOrigins!, k);
@@ -108,7 +110,7 @@ describe('3. 実形の固定（22 周目の監査の例）', () => {
   }, 300_000);
 
   it('bravo 2070 国教の影響 州131→193: 広めたのは書き換えの時点の首都の宗教で、その後の国家の選択で首都が戻ったことを文に書く', () => {
-    const h = hist('bravo');
+    const h = fixed('bravo');
     const k = h.faithOrigins!.findIndex((r) => r.year === 2070 && r.province === 193 && r.kind === 'state' && r.from === 131);
     expect(k).toBeGreaterThanOrEqual(0);
     const r = h.faithOrigins![k];
@@ -123,7 +125,7 @@ describe('3. 実形の固定（22 周目の監査の例）', () => {
   }, 300_000);
 
   it('echo 2240 州138（前ターンの中央崩壊で首都が移った国の国家の選択）に国教化の出来事が出る', () => {
-    const h = hist('echo');
+    const h = fixed('echo');
     const k = recIndex(h, 2240, 138, 'adopt');
     expect(k).toBeGreaterThanOrEqual(0);
     const r = h.faithOrigins![k];

@@ -2,7 +2,7 @@
 // 歴史の計算・乱数・保存には使わない（在庫・採掘量・備蓄・人口・交易網・魔族の魔法の記録から読むだけ）。
 //
 // 切り分け: 歴史で計算済みなのは、州ごとの在庫（結晶化で増え、採掘で減る）、国の採掘・備蓄・配分、枯渇の出来事（在庫が初期の DEPLETED 以下になった年）。
-// 計算していないのは、これから何年もつか・枯渇したら何で補うか・魔石の交易（国どうしの魔石の移動は、滅ぼした国の備蓄を奪うことだけ）。
+// 計算していないのは、これから何年もつか・枯渇したら何で補うか・これからの輸入。国どうしの売買は歴史の計算にあり（版 31、crystalTrade.ts）、過ぎた分は魔石の収支（crystalBalance.ts）が出す。
 //
 // 式（i = 領内の鉱床の州、k = 年 y のターン、W = CD_WINDOW 年）:
 //   (1) 年間の採掘 M_i = 直近 W 年の平均。1 ターンの採掘 = 前の在庫 + 結晶化 × 10 年 − 今の在庫
@@ -13,7 +13,7 @@
 //   (5) 需要 D = (CRYSTAL_DEMAND + MIL_DEMAND) × 人口。鉱床がすべて枯渇したとき、D を次の順に埋める:
 //       結晶化 = Σ min(採掘能力, c_i) / D → 魔族の魔法 = 住民 1 人あたりの魔族の魔法 / 人の割合 → 輸入の余地 = 交易でつながる国の採掘の余力 / D → 残りが節約
 //       どれも残りの不足を上限に切るので、4 つの和は 1。節約を除く 3 つの最大を「主な代替」とし、CD_SUB_MIN に届くものがなければ節約とする
-import { CRYSTAL_ACCUM_YEARS, CRYSTAL_DEMAND, DEPLETED, HISTORY_STEP, MIL_DEMAND, MINE_CAPACITY, regionLabelOf, snapshotAt, tradeAt, type History } from './history';
+import { CRYSTAL_ACCUM_YEARS, CRYSTAL_DEMAND, CRYSTAL_SOLID, DEPLETED, HISTORY_STEP, MIL_DEMAND, MINE_CAPACITY, regionLabelOf, snapshotAt, tradeAt, type History } from './history';
 import { nationPopulation } from './demonPopulation';
 import { getGrid } from './sphere';
 
@@ -32,7 +32,7 @@ export function crystalSupplyOf(h: History): Float64Array {
   let out = supplyCache.get(h);
   if (!out) {
     const area = getGrid().area, crystal = h.world.mana.crystal;
-    out = Float64Array.from(h.map.provinces, (p) => [...p.cells, ...p.lakeCells].reduce((a, c) => a + crystal[c] * area[c], 0));
+    out = Float64Array.from(h.map.provinces, (p) => [...p.cells, ...p.lakeCells].reduce((a, c) => a + crystal[c] * area[c], 0) * CRYSTAL_SOLID);
     supplyCache.set(h, out);
   }
   return out;
@@ -68,11 +68,12 @@ export function depositOutlook(h: History, i: number, year: number, window = CD_
   const initial = supply * CRYSTAL_ACCUM_YEARS;
   const span = (k - k0) * HISTORY_STEP;
   const raw = span > 0 ? (h.snapshots[k0].crystalStock[i] - stock) / span + supply : 0;
-  // 在庫は単精度の記録なので、結晶化の 1/1000 未満の採掘は丸めの差とみなして 0 にする
-  const mined = raw > supply * 1e-3 ? raw : 0;
+  // 在庫は単精度の記録なので、1 ターンの丸め（在庫の 2^-23）と結晶化の 1/1000 のどちらかより小さい差は、丸めとみなして 0 にする（版 31 で結晶化が在庫の 60 万分の 1 になり、丸めの方が大きい）
+  const noise = Math.max(supply * 1e-3, (Math.max(stock, h.snapshots[k0].crystalStock[i]) * 2 ** -23) / HISTORY_STEP);
+  const mined = raw > noise ? raw : 0;
   const left = Math.max(0, stock - initial * DEPLETED);
   const net = mined - supply;
-  const state: DepositState = left <= 0 ? 'depleted' : mined === 0 ? 'idle' : net > supply * 1e-3 ? 'finite' : 'lasting';
+  const state: DepositState = left <= 0 ? 'depleted' : mined === 0 ? 'idle' : net > noise ? 'finite' : 'lasting';
   return { province: i, state, stock, initial, supply, mined, left, years: state === 'depleted' ? 0 : state === 'finite' ? left / net : Infinity };
 }
 
@@ -206,7 +207,7 @@ export function nationCrystal(h: History, id: number, year: number): NationCryst
 
 export const CD_ASSUMPTIONS = `採掘の速さをならす年数 ${CD_WINDOW} 年、年を出す範囲 ${CD_HORIZON} 年以内、枯渇とみなす採掘の割合 ${CD_HALF * 100}%、主な代替の下限 需要の ${CD_SUB_MIN * 100}%、代替を埋める順（結晶化 → 魔族の魔法 → 輸入の余地 → 節約）`;
 export const CD_NOTE = '残存年数・枯渇の時期・代替は、記録から仮置きの規則で推定した表示専用の値で、歴史の計算には使っていない。これから起きることの記録ではない';
-export const CD_TRADE_NOTE = '魔石の交易は歴史の計算にない。輸入の余地は、交易網でつながる国に採掘の余力があるかだけを見た値で、複数の国が同じ余力を数えることがある';
+export const CD_TRADE_NOTE = '過ぎた 10 年の売買は「魔石の収支」に出す。輸入の余地は売買の記録ではなく、交易網でつながる国に採掘の余力があるかだけを見た値で、複数の国が同じ余力を数えることがある';
 
 const pct = (v: number) => `${(v * 100).toFixed(0)}%`;
 const mana = (v: number) => (v > 0 ? v.toExponential(2) : '0');
@@ -224,7 +225,7 @@ export function crystalText(h: History, c: NationCrystal): { label: string; text
     : c.state === 'some' ? `直近 ${CD_WINDOW} 年の掘り方が続けば、${CD_HORIZON} 年以内に枯渇する鉱床が担うのは今の採掘の ${pct(c.minedLost)}（推定）`
     : c.state === 'lasting' ? `直近 ${CD_WINDOW} 年の掘り方が続くかぎり、${CD_HORIZON} 年以内に枯渇する鉱床はない（推定）`
     : c.state === 'idle' ? `直近 ${CD_WINDOW} 年に、枯渇していない鉱床を掘った記録がなく、枯渇の時期は出せない（推定の対象外）`
-    : c.state === 'depleted' ? '領内の鉱床はどれも枯渇していて、掘れるのは年々の結晶化の分だけ（代替は推定）'
+    : c.state === 'depleted' ? '領内の鉱床はどれも枯渇していて、掘れるのは残りわずかな在庫と年々の結晶化の分だけ（代替は推定）'
     : c.state === 'reserve' ? `領内に鉱床がなく、残った備蓄は平時の需要なら${roughYears(c.years)}でなくなる（推定）`
     : '領内に魔石の鉱床も備蓄もない（代替は推定）';
   return {

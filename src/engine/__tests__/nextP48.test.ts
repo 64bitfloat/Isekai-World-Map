@@ -16,21 +16,21 @@ const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' 
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const YEARS = [10, 500, 1000, 1570, 2000, 2500, 3000];
 const each = (h: History) => YEARS.flatMap((y) => alive(h, y).map((id) => crystalBalance(h, id, y)!));
-const CLAIMY = /繁栄|衰退|栄え|停滞|輸入に頼|依存|禁輸|価格|NaN|Infinity|undefined|null/;
+const CLAIMY = /繁栄|衰退|栄え|停滞|輸入に頼|依存|禁輸|NaN|Infinity|undefined|null/;
 const clean = (q: string) => { expect(q).not.toMatch(CLAIMY); expect(q).not.toMatch(UNMODELED_RECORD_TERMS); };
 
-it('表示だけの変更なので、版 30・乱数版 4 のまま', () => { expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([30, 4]); });
+it('表示だけの変更なので、版 30・乱数版 4 のまま', () => { expect([HISTORY_ENGINE_VERSION >= 30, HISTORY_RNG_VERSION]).toEqual([true, 4]); });
 
 describe('国ごとの収支', () => {
   it('等式が合い、需要 = 配分 + 不足。不足があるのは、備蓄を使い切ったときだけ', () => {
     let short = 0, met = 0, war = 0, took = 0, fresh = 0;
     for (const b of each(isekai())) {
-      const all = b.start + b.mined + b.captured;
-      expect(Math.abs(all - b.useInd - b.useMil - b.end)).toBeLessThanOrEqual(1e-6 * all + 1e-18);
+      const all = b.start + b.mined + b.imported + b.captured; // 版 31（49 周目）: 輸入と輸出の項
+      expect(Math.abs(all - b.useInd - b.useMil - b.exported - b.end)).toBeLessThanOrEqual(1e-6 * all + 1e-18);
       expect(b.fresh + b.drawn).toBeCloseTo(b.mined, 12);
       if (!b.counted) { fresh++; expect([b.start, b.mined, b.needInd, b.needMil, fillOf(b)]).toEqual([0, 0, 0, 0, null]); continue; }
       expect(b.needMil / b.needInd).toBeCloseTo(b.war ? 1.5 : 0.5, 9);
-      const r = allocateCrystal(b.start + b.mined, b.needInd, b.needMil, b.milShare), tol = 1e-4 * (b.needInd + b.needMil) + 1e-18;
+      const r = allocateCrystal(b.start + b.mined + b.imported - b.exported, b.needInd, b.needMil, b.milShare), tol = 1e-4 * (b.needInd + b.needMil) + 1e-18;
       expect(Math.abs(r.ind - b.useInd)).toBeLessThanOrEqual(tol); expect(Math.abs(r.mil - b.useMil)).toBeLessThanOrEqual(tol);
       if (lackOf(b) > 0) { short++; expect(b.end).toBeLessThanOrEqual(b.captured * (1 + 1e-6) + tol); } else met++;
       if (b.war) war++;
@@ -63,11 +63,11 @@ describe('国ごとの収支', () => {
       for (const q of Object.values(t)) if (q) clean(q);
       if (!b.counted) { seen.add('new'); expect(t.state).toContain('0 は不足を意味しない'); expect(balanceTable(b).need).toEqual([]); continue; }
       if (b.mined === 0 && !b.deposits.length) { seen.add('none'); expect(t.mined).toContain('領土に鉱床がない'); }
-      if (b.start + b.mined === 0 && b.people > 0) { seen.add('empty'); expect(t.state).toContain('需要の全量が不足'); expect(b.peopleFrom).toBe('record'); expect(t.need).toContain('概算'); }
-      if (lackOf(b) > 0 && b.captured > 0) expect(t.stock).toContain('戦争で奪った備蓄');
+      if (b.start + b.mined + b.imported === 0 && b.people > 0) { seen.add('empty'); expect(t.state).toContain('需要の全量が不足'); expect(b.peopleFrom).toBe('record'); expect(t.need).toContain('概算'); }
+      if (lackOf(b) > 0 && b.captured > 0) expect(t.stock).toContain('滅ぼした国・服属した国から移った備蓄');
     }
     expect([...seen].sort()).toEqual(['empty', 'new', 'none']);
-    const b = each(h).find((x) => x.counted)!, zero = { ...b, start: 0, mined: 0, captured: 0, end: 0, useInd: 0, useMil: 0, needInd: 0, needMil: 0, fillInd: 0, fillMil: 0, people: 0 };
+    const b = each(h).find((x) => x.counted)!, zero = { ...b, start: 0, mined: 0, imported: 0, exported: 0, captured: 0, end: 0, useInd: 0, useMil: 0, needInd: 0, needMil: 0, fillInd: 0, fillMil: 0, people: 0 };
     expect(balanceText(zero).state).toContain('需要も消費も 0'); expect(balanceTable(zero).need.map((r) => r.fill)).toEqual([null, null, null]); clean(Object.values(balanceText(zero)).join(''));
   });
   it('量の丸め: 桁は表で 1 つ。0 でない量を 0 と書かない', () => {
@@ -104,13 +104,13 @@ describe('余りと不足の分布', () => {
         for (const o of r.next) expect(r.reach).toContain(o);
       }
       expect(crystalSpread(h, y, 5).stock).toBeGreaterThanOrEqual(d.stock); expect(crystalSpread(h, y, 20).stock).toBeLessThanOrEqual(d.stock);
-      expect(d.orphan).toBeGreaterThanOrEqual(0);
+      expect(d.orphan).toBeLessThanOrEqual(1e-6 * snapshotAt(h, y).crystalLedger.reserve); // 次の作業 49 周目から、服属した国の備蓄も勝者へ移る
     }
   });
-  it('売買が起きたとは書かず、同じ余りを何度も数えることと仮置きを書く', () => {
+  it('売買の後に残った余りであること、同じ余りを何度も数えること、仮置きを書く', () => {
     const html = renderToStaticMarkup(createElement(CrystalSpreadBody, { h: isekai(), year: 3000 }));
     for (const q of [...CB_SPREAD_DEFS, CB_SPREAD_NOTE]) { expect(html).toContain(q.replaceAll('州', '区画')); clean(q); }
-    expect(CB_SPREAD_NOTE).toContain('売買が起きたという意味ではない'); expect(CB_SPREAD_NOTE).toContain('同じ余る国を数えている'); expect(CB_SPREAD_DEFS.join('')).toContain('仮置き');
+    expect(CB_SPREAD_NOTE).toContain('売買と戦争が済んだ後に残ったもの'); expect(CB_SPREAD_NOTE).toContain('同じ余る国を数えている'); expect(CB_SPREAD_DEFS.join('')).toContain('仮置き');
     expect(html).not.toMatch(/NaN|Infinity|undefined/);
   });
 });

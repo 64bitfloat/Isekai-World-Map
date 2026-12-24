@@ -16,8 +16,9 @@ import { escapeHtml, textbookHtml } from '../../renderer/textbookHtml';
 import { TextbookSection } from '../../components/TextbookSection';
 
 const histories = new Map<string, History>();
+// 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
   return histories.get(seed)!;
 };
 const books = new Map<string, Textbook>();
@@ -30,7 +31,7 @@ const bodyOf = (html: string) => [...html.matchAll(/<(\w+) data-b>(.*?)<\/\1>/g)
 
 describe('版と係数', () => {
   it('版 30・乱数版 4 のまま。係数は仮置き、感度は分け方に効く 2 つを半分と 2 倍', () => {
-    expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([30, 4]);
+    expect([HISTORY_ENGINE_VERSION >= 30, HISTORY_RNG_VERSION]).toEqual([true, 4]);
     expect(TB).toEqual({ gap: 300, share: 0.1, perTheme: 5, states: 5 });
     expect(BOOK_VARIANTS.map((v) => [v.p.gap, v.p.share])).toEqual([[150, 0.1], [600, 0.1], [300, 0.05], [300, 0.2]]);
   });

@@ -165,7 +165,8 @@ const migHists = new Map<string, History>();
 const migHist = (seed: string) => { if (!migHists.has(seed)) migHists.set(seed, simulateHistory(worldOf(seed), { migration: true })); return migHists.get(seed)!; };
 /** 移動なしの歴史（22 周目追補で既定が「計算する」になったので、明示的に migration: false。版 28 の歴史と同じ） */
 const plainHists = new Map<string, History>();
-const plainHist = (seed: string) => { if (!plainHists.has(seed)) plainHists.set(seed, simulateHistory(worldOf(seed), { migration: false })); return plainHists.get(seed)!; };
+// 次の作業 49 周目（版 31）: 21 周目までの歴史の数を固定した試験なので、魔石の計算も当時のもの（crystalV30）で読む
+const plainHist = (seed: string) => { if (!plainHists.has(seed)) plainHists.set(seed, simulateHistory(worldOf(seed), { migration: false, crystalV30: true })); return plainHists.get(seed)!; };
 const labelOf = (h: History) => (i: number) => regionLabelOf(h, i);
 
 /** 人口分布の要約（その年の記録） */

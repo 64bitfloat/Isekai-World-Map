@@ -164,8 +164,8 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
   // 次の作業 22 周目追補2: 移動の既定オン（版 29）で zulu（版 2）1000 年に該当がなくなった。27 シード × 地形版 2・3 × 1000・2000・3000 年を探し、
   // 同じ条件（地形モデル 2・1000 年）の該当は charlie のグルドランドだけだった（ほかは既定の地形の foxtrot・uniform・whiskey 1000 年など）。
   // 検査は表示の関数で移動と無関係だが、例は移動ありの歴史から取る: 固定の順の候補（地形モデル 2 の 1000 年を先に）から最初に該当のある歴史を使う（loopR8 の遺跡と同じ形）
-  const HOLY_CANDIDATES: { seed: string; tv?: 2 }[] = [{ seed: 'charlie', tv: 2 }, { seed: 'zulu', tv: 2 }, { seed: 'foxtrot' }, { seed: 'uniform' }, { seed: 'whiskey' }];
-  it('聖都から生まれ、今もその宗教（天空神など）を奉じる教国（1000 年、候補の最初の該当: charlie 版 2 グルドランド）は「ずれ」ではなく奉じる宗教の説明になる', () => {
+  const HOLY_CANDIDATES: { seed: string; tv?: 2 }[] = [{ seed: 'charlie', tv: 2 }, { seed: 'zulu', tv: 2 }, { seed: 'foxtrot' }, { seed: 'uniform' }, { seed: 'whiskey' }, { seed: 'yankee' }, { seed: 'juliet' }]; // yankee・juliet は次の作業 49 周目（版 31）で追加（前の候補に該当がなくなった。yankee ダフェン・juliet チュクス）
+  it('聖都から生まれ、今もその宗教（天空神など）を奉じる教国（1000 年、候補の最初の該当）は「ずれ」ではなく奉じる宗教の説明になる', () => {
     const holyCases = (h: History) => {
       const s = snapshotAt(h, 1000);
       return politiesAt(h, 1000).filter((x) => {
