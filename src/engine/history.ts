@@ -15,7 +15,8 @@ import { MinHeap } from './hydrology';
 import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, leadMotive, logistic, motiveSubject, otherMotives, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
-import { DEMON_MAGIC_CAP, demonOrigin } from './demons';
+import { DEMON_MAGIC_CAP, demonMagicWith, demonOrigin } from './demons';
+import { ER, drawEruption, eruptionCold, eruptionSites, manaRise, manaSurge, type Eruption, type EruptionCold } from './eruption';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticCityScore, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
 import { capitalConvertLead } from './capitalConvertChain';
@@ -405,7 +406,7 @@ export const kindText = (c: KindCandidate) => `${KIND_NAME[c.kind === 'irrigatio
 /** 遊牧民との境の辺境伯領が、境の州で砦と常備の騎兵を防衛に使える強さ（魔物の辺境伯領の尚武に相当。仮置き） */
 export const FRONTIER_FORT = 0.5;
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate' | 'voyage';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate' | 'voyage' | 'eruption';
 
 export interface HistEvent {
   /**
@@ -435,6 +436,8 @@ export interface HistEvent {
    * drift = 漂着（航路ではないので route = -1。drift は History.drifts の番号、from は港の州、to は流れ着いた州）
    */
   voyage?: { stage: VoyageStage; route: number; from: number; to: number; drift?: number };
+  /** 大噴火（次の作業 52 周目、版 34 以降）: 噴火の記録の番号（History.eruptions） */
+  eruption?: number;
   year: number;
   kind: EventKind;
   title: string;
@@ -762,11 +765,13 @@ export interface HistoryOptions {
   crystalTrade?: boolean;
   /** 勝った側の戦争の費用と連戦の疲弊（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
   warCost?: boolean;
-  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost・salinity も false なら版 31 と同じ歴史） */
+  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost・salinity・eruption も false なら版 31 と同じ歴史） */
   integration?: boolean;
-  /** 灌漑地の塩分（次の作業 51 周目、salinity.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。版 32 と同じ歴史） */
+  /** 灌漑地の塩分（次の作業 51 周目、salinity.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。eruption も false なら版 32 と同じ歴史） */
   salinity?: boolean;
-  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）・灌漑地の塩分（版 33）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
+  /** 大噴火（次の作業 52 周目、eruption.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。版 33 と同じ歴史） */
+  eruption?: boolean;
+  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）・灌漑地の塩分（版 33）・大噴火（版 34）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
   crystalV30?: boolean;
 }
 
@@ -785,6 +790,8 @@ export interface History {
    * 表示の規則文（首都の選び方など）を、実際の計算の版に合わせて書き分けるのに使う
    */
   engineVersion?: number;
+  /** 大噴火の記録（年の順。次の作業 52 周目、版 34 以降。計算しない歴史では空、版 33 以前の写しにはない）。州ごとの冷え込みとマナの増し分は eruption.ts で作り直す */
+  eruptions?: Eruption[];
   /** 実際に使った歴史用シード（指定がなければ世界のシード。effectiveHistorySeed） */
   historySeed: string;
   trade: TradeEpoch[];
@@ -1226,8 +1233,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   休ませる土地・川の氾濫（流量で代用）・雨で抜ける。牧畜・漁労の分は減らさず、水の上限の掛かるマスには効かない。人口を通じて歴史の結果が変わるので版を上げた。
  *   乱数を引かず、年ごとの fork と各判定の引く順・候補の集合の決め方は変わらないので、乱数版は 4 のまま（版 29・31・32 と同じ扱い）。
  *   HistoryOptions.salinity を false にすると版 32 と同じ歴史になる（版 31 と同じにするには、warCost・integration も false にする）
+ * 34（次の作業 52 周目）: まれな大噴火を入れた（eruption.ts）。沈み込み帯の活火山の前線と現役のホットスポット火山の陸でだけ起き、数年の冷え込みで農耕と牧畜の収容力
+ *   （その 10 年の人口の目標）が下がり、噴火した場所の近くではマナが数十年増して魔族の補充率が上がる。人口・稼働度・凶作を通じて歴史の結果が変わるので版を上げた。
+ *   噴火の有無・場所・規模は、噴火だけの乱数の列（年ごとの fork('eruption-y' + 年)）で引く。ほかの判定の列（fork('y' + 年)）は、引く順・候補の集合の決め方とも変わらないので、
+ *   乱数版は 4 のまま。HistoryOptions.eruption を false にすると版 33 と同じ歴史になる（版 32 より前と同じにするには、上の各項目と合わせて false にする）
  */
-export const HISTORY_ENGINE_VERSION = 33;
+export const HISTORY_ENGINE_VERSION = 34;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1369,7 +1380,7 @@ export function droughtField(P: readonly Pick<Province, 'center'>[], arid: Array
 }
 /** 人口が目標へ近づく 1 ターンの割合（目標より少ないとき / 多いとき） */
 export const POP_FOLLOW = { rise: 0.18, fall: 0.5 } as const;
-/** 凶作の条件: 干ばつの強さ > drought、人口 > 目標 × over */
+/** 凶作の条件: 干ばつの強さか、大噴火の後の最も冷えた年の収容力の低下（版 34）> drought、人口 > 目標 × over */
 export const FAMINE_RULE = { drought: 0.25, over: 1.08 } as const;
 
 // ------------------------------------------------------------------ 名前
@@ -1448,7 +1459,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && options.salinity !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && options.salinity !== false && options.eruption !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1485,8 +1496,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   const arcaneMin = ARCANE_MARGIN + arcaneBase;
   // 魔族の発生（州ごと、世界だけで決まる）: 魔法の二系統のうち魔族の側（体内エネルギー、マナのフローを使う）
   const demonO = P.map((_, i) => demonOrigin(world, P, i));
+  /** 州 → 住民 1 人あたりの魔族の魔法。大噴火の後の数十年だけ、近くの州で補充率が上がる（版 34。eruption.ts）。政体の成立の判定には、噴火で動かない demonO の値を使う */
+  const demonMagic = demonO.map((o) => o.magic);
   /** 州の魔導産業の稼働度 = 人の側（人の割合 × 魔導適性 × 産業への魔石の充足率）+ 魔族の側（魔族の割合 × 補充率 × 上限） */
-  const magiOf = (i: number, use: number) => (1 - demonO[i].share) * P[i].arcane * use + demonO[i].magic;
+  const magiOf = (i: number, use: number) => (1 - demonO[i].share) * P[i].arcane * use + demonMagic[i];
   /** 国の住民 1 人あたりの魔族の魔法（住民 = 人 × (1 + 人 1 に対する魔族の数) で加重） */
   const demonMilOf = (id: number) => {
     let inh = 0, m = 0;
@@ -1494,7 +1507,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       if (owner[i] !== id) continue;
       const w = pop[i] * (1 + demonO[i].perHuman);
       inh += w;
-      m += w * demonO[i].magic;
+      m += w * demonMagic[i];
     }
     return inh > 0 ? m / inh : 0;
   };
@@ -1580,6 +1593,9 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 州 → 塩が効く畑（世界だけで決まる）と、灌漑地の塩分 0..1（次の作業 51 周目、版 33。salinity.ts）。止めた歴史では 0 のまま */
   const saltField = options.salinity !== false && !options.crystalV30 ? saltFields(world, P, arid) : [];
   const soilSalt = new Float32Array(n);
+  /** 大噴火の起きうる場所（世界だけで決まる）と、起きた噴火の記録（次の作業 52 周目、版 34。eruption.ts） */
+  const vents = options.eruption !== false && !options.crystalV30 ? eruptionSites(world, P) : [];
+  const eruptions: Eruption[] = [];
   /** 国 → このターンの戦費（ターンの終わりの富から引く割合と、備蓄から使った魔石 [マナ]） */
   const warSpendShare = new Map<number, number>(), warCrystalOf = new Map<number, number>();
   /** 州 → 戦争の講和で奪われ人口が減った年（陸の人の移動の避難・入植の主因。判定には使わない。なければ −∞） */
@@ -2176,7 +2192,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins, eruptions };
   // 陸の人の移動（次の作業 22 周目）: 計算するときだけ項目を付ける（計算しない歴史の形は 21 周目と同じ）。
   // 版 29（22 周目追補）から既定で計算する。明示的に false のときだけ計算しない
   const useMigration = options.migration !== false;
@@ -3043,6 +3059,36 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 統治の到達範囲: 富があれば道路・駅伝・官僚制を維持でき、遠くまで支配できる */
   const reachOf = (id: number, year: number) => reachAt(year) * (1 + 0.6 * smoothstep(0, 3, wealthOf.get(id) ?? 0));
 
+  /** 大噴火の出来事（版 34）。人口の更新の後に、凶作になった州の数まで分かってから記録する */
+  const recordEruption = (e: Eruption, cold: EruptionCold, before: ArrayLike<number>) => {
+    const farms = Array.from({ length: n }, (_, i) => i).filter((i) => !Number.isNaN(agri[i]) && agri[i] <= e.year);
+    const hard = farms.filter((i) => cold.worst[i] > FAMINE_RULE.drought), sum = (xs: readonly number[], f: (i: number) => number) => xs.reduce((a, i) => a + f(i), 0);
+    const at = { target: provinceRef(e.province) }, world1 = { target: 'world' };
+    const fSite = withMeta(fact(e.source === 'arc' ? '活火山の前線の強さ（沈み込み帯の上盤側、収束境界から 350 km で 0・150 km で 1）' : '現役のホットスポットの噴出の強さ', e.strength, '> 0', true), { ...at, threshold: 0 });
+    const fSize = withMeta(fact('噴火の規模', e.size, '≥ 1', true), { ...at, threshold: 1 });
+    const fCool = withMeta(fact('噴火の年の、陸の生育期の気温の低下', cold.years[0], undefined, undefined, '℃'), { ...at, formula: `${ER.cool} × 規模^(2/3)` });
+    const fYears = withMeta(fact('冷え込みの続く年数', cold.years.length, undefined, undefined, '年'), { ...at, formula: `1 年ごとに exp(−1 / ${ER.decayYears}) 倍になり、${ER.coolCut}℃ を下回るまで` });
+    const fWorld = withMeta(fact('農耕の始まっている州の収容力の低下（最も冷えた年）', sum(farms, (i) => P[i].capacity * cold.worst[i]) / Math.max(1, sum(farms, (i) => P[i].capacity))), world1);
+    const fHard = withMeta(fact('最も冷えた年の低下が凶作の強さを超えた州', hard.length, undefined, undefined, '州'), { ...world1, members: hard.map(provinceRef) });
+    const fFam = withMeta(fact('そのうち凶作になった州', hard.filter((i) => famineUntil[i] > e.year).length, undefined, undefined, '州'), world1);
+    const fPeople = withMeta(fact('凶作の強さを超えた州に住む人 / 世界の人口', sum(hard, (i) => before[i]) / Math.max(1, sum(Array.from({ length: n }, (_, i) => i), (i) => before[i]))), world1);
+    const fMana = withMeta(ffact('噴火した場所のマナ指数の増し分（元のマナ指数に対する割合）', manaRise(e.size)), { ...at, formula: `min(${ER.manaMax}, ${ER.mana} × 規模)` });
+    record({
+      year: e.year, kind: 'eruption', eruption: eruptions.length - 1, title: `${regionName(e.province)}で大噴火`, polities: owner[e.province] >= 0 ? [owner[e.province]] : [], province: e.province,
+      chain: [
+        cE(e.source === 'arc' ? qt`沈み込み帯の活火山の前線にある（前線の強さ ${q(fSite, 'fixed', 2)}）` : qt`現役のホットスポット火山がある（噴出の強さ ${q(fSite, 'fixed', 2)}）`),
+        cE(qt`→ 噴火の規模 ${q(fSize, 'fixed', 1)}（大噴火として数える基準 ${q(fSize, 'int', 0, { role: 'threshold' })} 以上）`),
+        cE(qt`→ 陸の生育期の気温が、噴火の年に ${q(fCool, 'fixed', 1)}℃ 下がる。冷え込みは ${q(fYears, 'int')} 年続く`),
+        cE(qt`→ 最も冷えた年に、農耕の始まっている州の収容力は合わせて ${q(fWorld, 'pct', 1)} 下がる。凶作の強さを超えたのは ${q(fHard, 'int')} 州（世界の人口の ${q(fPeople, 'pct', 1)} が住む）、そのうち凶作になったのは ${q(fFam, 'int')} 州`),
+        cF(qt`→ 噴火した場所のマナ指数が ${q(fMana, 'pct', 0)} 増す`),
+        mE(`→ モデルの規則: 冷え込みは人口の目標をこの ${HISTORY_STEP} 年だけ下げる（州の低下は最大 ${ER.lossMax * 100}%）。噴火の緯度が高いほど反対の半球には届きにくい。冷えて下がるのは農耕と牧畜の収容力で、漁労と降水は動かさない（仮置き）`),
+        mF(`→ モデルの規則: マナの増し分は、噴火した場所から離れるほど小さく（約 ${ER.manaKm} km で 1/e）、約 ${ER.manaYears} 年ごとに 1/e になる。魔族の体内エネルギーの補充だけを早め、魔石の結晶化・魔物・魔族の人口は動かさない（仮置き）`),
+        mE('→ モデルの仮定: 成層圏に届いた噴出物が日射を弱め、数年だけ冷える（地球では 1257 年のサマラス、1815 年のタンボラの後の冷え込みに当たる）。近くの降灰の被害は計算していない'),
+      ],
+      facts: [fSite, fSize, fCool, fYears, fWorld, fHard, fPeople, fFam, fMana],
+    });
+  };
+
   for (let year = 0; year <= HISTORY_YEARS; year += HISTORY_STEP) {
     const trng = rng.fork(`y${year}`);
     const farmFrac = farmFracAt(year);
@@ -3092,8 +3138,14 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       }
     }
 
-    // ---- 2. 人口: 収容力 × 農法の水準 に向かって増える。干ばつの年は目標が下がり飢饉になる
+    // ---- 2. 人口: 収容力 × 農法の水準 に向かって増える。干ばつの年と大噴火の後の冷え込みの年は目標が下がり、飢饉になる
     const drought = droughtAt(trng);
+    // 大噴火（版 34）: 噴火だけの乱数の列で引く（trng には触れない）。冷え込みは、このターンの人口の目標にだけ効く
+    const eruption = year > 0 && vents.length ? drawEruption(rng.fork(`eruption-y${year}`), vents, year, HISTORY_STEP) : null;
+    const cold = eruption ? eruptionCold(world, P, eruption) : null;
+    if (eruption) eruptions.push(eruption);
+    if (eruptions.length) for (let i = 0; i < n; i++) demonMagic[i] = demonMagicWith(demonO[i], manaSurge(eruptions, P[i].center, year));
+    const popStart = eruption ? pop.slice() : pop;
     let famineDecline = 0;
     for (let i = 0; i < n; i++) {
       const farming = !Number.isNaN(agri[i]) && agri[i] <= year;
@@ -3102,15 +3154,16 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const field = saltField[i];
       if (field && year > 0) soilSalt[i] = saltStep(soilSalt[i], saltRates(field, tilledShare(pop[i], field.capacity, farming), drought[i]), HISTORY_STEP);
       const capacity = field ? P[i].capacity - saltLoss(field.cells, soilSalt[i]) : P[i].capacity;
-      const target = capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]);
+      const target = capacity * (farming ? farmFrac * (1 + MAGI_YIELD * magi[i]) : FORAGER_FRAC) * (1 - drought[i]) * (cold && farming ? 1 - cold.mean[i] : 1);
       targetYr[i] = target;
-      if (pop[i] > target * FAMINE_RULE.over && farming && drought[i] > FAMINE_RULE.drought) famineUntil[i] = year + HISTORY_STEP;
+      if (pop[i] > target * FAMINE_RULE.over && farming && (drought[i] > FAMINE_RULE.drought || (cold && cold.worst[i] > FAMINE_RULE.drought))) famineUntil[i] = year + HISTORY_STEP;
       const before = pop[i];
       pop[i] += (target - pop[i]) * (pop[i] < target ? POP_FOLLOW.rise : POP_FOLLOW.fall);
       pop[i] = Math.max(pop[i], 0);
       // 飢饉の死亡（別勘定）: このターンに凶作になった州の人口の更新での減少
       if (famineUntil[i] === year + HISTORY_STEP && pop[i] < before) famineDecline += before - pop[i];
     }
+    if (eruption && cold) recordEruption(eruption, cold, popStart);
     // ---- 2b. 陸の人の移動（次の作業 22 周目。HistoryOptions.migration のときだけ。乱数は引かない）
     if (useMigration) {
       const first = migrations.length;
@@ -4544,14 +4597,20 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       const mine = ownedBy(id);
       const f = mine.filter((i) => famineUntil[i] > year);
       if (mine.length >= 4 && f.length / mine.length > 0.6 && trng.next() < 0.3) {
+        // 凶作の理由の内訳（版 34）: 冷え込みの強さが条件を超えた州があるときだけ書く
+        const over = (test: (i: number) => boolean) => f.filter(test).length / mine.length;
+        const byCold = cold ? over((i) => cold.worst[i] > FAMINE_RULE.drought) : 0;
+        const fCold = withMeta(fact('冷え込みの強さが凶作の条件を超えた凶作の州 / 領土の州', byCold), { target: polityRef(id) });
+        const fDry = withMeta(fact('干ばつの強さが凶作の条件を超えた凶作の州 / 領土の州', over((i) => drought[i] > FAMINE_RULE.drought)), { target: polityRef(id) });
         const fFam = withMeta(fact('凶作の州 / 領土の州', f.length / mine.length, '> 0.6', true), { target: polityRef(id), members: f.map(provinceRef) });
         record({ year, kind: 'famine', title: `${polities[id].name}の大飢饉`, chain: [
-          mE('大規模な干ばつ（毎ターン 1〜3 か所、半径 ~1500 km の干ばつ域を乱数で置くモデル）'),
+          ...(byCold > 0 ? [mE('大噴火の後の数年の冷え込みと、干ばつ（毎ターン 1〜3 か所、半径 ~1500 km の干ばつ域を乱数で置くモデル）')] : [mE('大規模な干ばつ（毎ターン 1〜3 か所、半径 ~1500 km の干ばつ域を乱数で置くモデル）')]),
           cE(qt`→ 領土の ${q(fFam, 'pct', 0)} で凶作`),
-          mE('→ モデルの規則: 凶作の州 = 干ばつの強さ > 0.25 で、人口が目標の 1.08 倍を上回った州。大飢饉として記録するのは凶作の州が領土の 6 割を超えた国（仮置き）'),
+          ...(byCold > 0 ? [cE(qt`冷え込みの強さが凶作の条件を超えたのは領土の ${q(fCold, 'pct', 0)}、干ばつの強さが超えたのは ${q(fDry, 'pct', 0)}（両方の州は両方に数える）`)] : []),
+          mE(`→ モデルの規則: 凶作の州 = 干ばつの強さ${byCold > 0 ? '（大噴火の年は、最も冷えた年の収容力の低下も）' : ''} > 0.25 で、人口が目標の 1.08 倍を上回った州。大飢饉として記録するのは凶作の州が領土の 6 割を超えた国（仮置き）`),
           mE('→ 凶作の州は人口が減り、徴兵が ×0.7 になる'),
           '→ 周辺国にとっては侵攻の好機（解釈）',
-        ], facts: [fFam], polities: [id], province: f[0] });
+        ], facts: byCold > 0 ? [fFam, fCold, fDry] : [fFam], polities: [id], province: f[0] });
       }
     }
 

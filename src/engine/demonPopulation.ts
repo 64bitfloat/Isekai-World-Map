@@ -3,7 +3,8 @@
 // 仮置き: 魔族は長命・低繁殖で増えすぎない（設定）が寿命・繁殖の速さは計算しないので、州の魔族の数 = 人の人口 × 人 1 に対する魔族の数（定常の比）。
 // 人の住まない土地の魔族は数えない。歴史の州の人口（snapshot.population）は人間の人口のまま。
 import { snapshotAt, type History } from './history';
-import { demonContactAt, demonOrigin } from './demons';
+import { demonContactAt, demonMagicWith, demonOrigin } from './demons';
+import { manaSurge } from './eruption';
 import type { DemonLanguage } from './demonLanguage';
 
 /** 魔族の人口の注記（メタ情報。表示は小窓側に置く） */
@@ -18,7 +19,7 @@ export interface NationPopulation {
   mutate: number;
   /** 住民のうち魔族の割合 */
   demonShare: number;
-  /** 国の住民 1 人あたりの魔族の魔法（魔石を需要どおり使う人 = 1）。人口加重 */
+  /** 国の住民 1 人あたりの魔族の魔法（魔石を需要どおり使う人 = 1）。人口加重。大噴火の後のマナの増し分を含む（次の作業 52 周目） */
   demonMagic: number;
 }
 
@@ -40,7 +41,7 @@ export function nationPopulation(h: History, polity: number, year: number): Nati
     demon += d;
     uplift += d * o.upliftFrac;
     mutate += d * (1 - o.upliftFrac);
-    magic += (hp + d) * o.magic;
+    magic += (hp + d) * demonMagicWith(o, manaSurge(h.eruptions, h.map.provinces[i].center, s.year));
   }
   const total = human + demon;
   return { human, demon, total, uplift, mutate, demonShare: total > 0 ? demon / total : 0, demonMagic: total > 0 ? magic / total : 0 };

@@ -6,8 +6,9 @@ import { generateWorld } from '../world';
 import { ARCANE_DEMON_MIN, ARCANE_MARGIN, HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_YEARS, MIL_BONUS, politiesAt, simulateHistory, snapshotAt } from '../history';
 import {
   DEMON_MAGIC_CAP, EMERGE_MANA, MUTATE_COEF, SUSTAIN_PER_MANA, UPLIFT_COEF, HOSTILE_AGGRESSION, REPLENISH_FULL,
-  demonContactAt, demonOrigin, setDemonSettings,
+  demonContactAt, demonMagicWith, demonOrigin, setDemonSettings,
 } from '../demons';
+import { manaSurge } from '../eruption';
 import { inhabitantsAt, nationPopulation, demonLanguageSpeakers } from '../demonPopulation';
 import { demonLanguages } from '../demonLanguage';
 import { languageRows } from '../overview';
@@ -116,7 +117,7 @@ describe('1b 魔法の二系統（人は魔石、魔族は体内のマナ）', (
       const s = snapshotAt(h, year);
       for (let i = 0; i < P.length; i++) {
         const o = s.owner[i];
-        expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - O[i].share) * P[i].arcane * s.crystalUse[o] + O[i].magic : 0, 5);
+        expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - O[i].share) * P[i].arcane * s.crystalUse[o] + demonMagicWith(O[i], manaSurge(h.eruptions, P[i].center, s.year)) : 0, 5); // 版 34（52 周目）: 大噴火の後のマナの増し分
       }
       for (const r of politiesAt(h, year)) {
         expect(s.wealth[r.id]).toBeCloseTo(s.tradeWealth[r.id] + s.magiWealth[r.id] + s.crystalIncome[r.id] - s.integrationLoss[r.id] - s.warSpend[r.id], 3); // 版 32（50 周目）の 2 項

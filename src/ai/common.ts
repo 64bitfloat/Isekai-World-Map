@@ -1,7 +1,7 @@
 // プロバイダ（Gemini / Anthropic）に共通の部分: 応答の形式・システムプロンプト・提案の根拠検査・エラー。
 // どのプロバイダの応答も parseTurn で同じ内部形式に正規化し、同じ checkProposals で検査する。
 import { RECORD_FIELDS, RECORD_FIELD_LABEL, type RecordField } from './records';
-import { CONTACT_DISEASE_TERMS, UNMODELED_TERMS } from '../engine/claimAudit';
+import { CONTACT_DISEASE_TERMS, ERUPTION_TERMS, UNMODELED_TERMS } from '../engine/claimAudit';
 import { contextToText, meaningBefore, parseQuantities, quantitiesOf, SCOPE_LABEL, THRESHOLD_MARK, type Evidence, type EvidenceGroup, type PointContext, type Quantity, type QuantityRole, type EventRecord } from './context';
 
 /**
@@ -81,8 +81,8 @@ export interface ReplyCheck {
 }
 export const REPLY_NOTE = 'AI の返答（未検証・創作扱い）: 根拠の照合をしていない文。歴史・数値の事実は「計算済みの歴史」と根拠の一覧で確かめること。';
 export function checkReply(text: string): ReplyCheck {
-  // 次の作業 17 周目: 返答は根拠を照合しないので、「病気」「流行」も（初接触の人口減少の出来事を引いたかを確かめられず）警告の語に含める
-  const re = new RegExp(`${UNMODELED_TERMS.source}|${CONTACT_DISEASE_TERMS.source}`, 'g');
+  // 次の作業 17 周目: 返答は根拠を照合しないので、「病気」「流行」も（初接触の人口減少の出来事を引いたかを確かめられず）警告の語に含める。「噴火」（次の作業 52 周目）も同じ
+  const re = new RegExp(`${UNMODELED_TERMS.source}|${CONTACT_DISEASE_TERMS.source}|${ERUPTION_TERMS.source}`, 'g');
   const unmodeled = [...new Set([...text.matchAll(re)].map((m) => m[0]))];
   return {
     status: 'unverified', unmodeled,
@@ -194,7 +194,7 @@ export function systemPrompt(ctx: PointContext): string {
     `- 提案の項目（field）は ${fields} のいずれか。利用者が求めていない項目まで一度に全部提案しなくてよい。`,
     '- 都市名は、その土地の民族・言語の響き（データの民族名・国名の音）に合わせる。',
     '- reply は簡潔な日本語で。提案の中身は proposals に入れ、reply で繰り返さない。',
-    '- 「この国の歴史を物語として語って」のように物語を求められたら、narrative に 1 文ずつ入れる（reply には前置きだけ）。物語でも、年・数値・出来事を書く文は根拠 ID（【この国の年代記】の計算値・出来事など）を evidence に入れる。数値の根拠には計算値を引き、解釈（因果の連鎖）だけを数値の根拠にしない。根拠のない文は数値・年を含まない語りだけにする。疫病・病名・地震・噴火などの災害はこの世界で計算していないので書かない。計算しているのは外洋の初接触の後の人口の一度の減少（年代記の「外洋の初接触の後に減る」出来事）だけで、「病気」「流行」の語はその出来事かその計算値の根拠 ID を evidence に入れた文でだけ使う（病気の種類・症状・広がり方は書かない）。出来事・因果は引用した記録にあるものだけを語る（記録にない出来事や目的を足さない）。',
+    '- 「この国の歴史を物語として語って」のように物語を求められたら、narrative に 1 文ずつ入れる（reply には前置きだけ）。物語でも、年・数値・出来事を書く文は根拠 ID（【この国の年代記】の計算値・出来事など）を evidence に入れる。数値の根拠には計算値を引き、解釈（因果の連鎖）だけを数値の根拠にしない。根拠のない文は数値・年を含まない語りだけにする。疫病・病名・地震・津波などの災害はこの世界で計算していないので書かない。「噴火」の語は、年代記の大噴火の出来事かその計算値の根拠 ID を evidence に入れた文でだけ使い、国の滅亡・分裂・戦争の原因が噴火だとは書かない（計算から切り分けられない）。計算しているのは外洋の初接触の後の人口の一度の減少（年代記の「外洋の初接触の後に減る」出来事）だけで、「病気」「流行」の語はその出来事かその計算値の根拠 ID を evidence に入れた文でだけ使う（病気の種類・症状・広がり方は書かない）。出来事・因果は引用した記録にあるものだけを語る（記録にない出来事や目的を足さない）。',
     '',
     '# この地点の環境データ',
     contextToText(ctx),
@@ -419,12 +419,14 @@ export function checkProposals(ctx: PointContext, proposals: Proposal[]): Checke
 }
 
 /**
- * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術。
+ * この世界のシミュレーションで計算していない種類の出来事（疫病・地震など）と、中世の上限を超える技術。
  * 物語にこれらを書いた文は、引用が正しくても計算値の出来事の捏造になるので採用しない
  */
 export const UNMODELED_IN_TEXT = UNMODELED_TERMS;
+/** 噴火の文に一緒に書けない語（次の作業 52 周目） */
+export const ERUPTION_NOT_CAUSE = /滅亡|滅び|滅ん|滅ぼ|崩壊|内戦|分裂|独立|戦争|遷都|衰退/;
 /** 計算していない範囲の短い説明（検査の理由・返答の警告に使う。次の作業 17 周目に初接触の人口減少をモデルにした範囲と合わせた） */
-export const UNMODELED_SCOPE = '病気そのもの（種類・症状・広がり方）と災害は未実装。外洋の初接触の後の人口の一度の減少だけを計算している。技術は中世まで';
+export const UNMODELED_SCOPE = '病気そのもの（種類・症状・広がり方）と、大噴火のほかの災害は未実装。大噴火は、起きた年と場所・数年の冷え込みと凶作・近くのマナだけを計算している。外洋の初接触の後の人口の一度の減少だけを計算している。技術は中世まで';
 /** 物語の検査が確かめないこと（通った文にも付ける） */
 export const NARRATIVE_UNVERIFIED = '文の出来事・因果・目的・人物・所属が、引用した根拠のとおりかは検査していない（検査したのは引用 ID の実在・対象範囲と時点・認識できた単位つきの数値だけ）';
 /**
@@ -461,7 +463,7 @@ export function narrativeHistory(ctx: PointContext, items: readonly CheckedSente
 
 /** 物語の検査が確かめること・確かめないこと（画面の見出しに出す） */
 export const NARRATIVE_SCOPE_NOTE =
-  '物語の検査は、引用した根拠 ID の実在・対象範囲と時点・文中の単位つきの数値（年を含む）と引用した計算値・モデルの値の一致・計算していない種類の出来事（疫病・病名・地震・噴火など）の語の有無・「病気」「流行」の語が初接触の人口減少の出来事を根拠に引いているかだけを機械的に確かめる。' +
+  '物語の検査は、引用した根拠 ID の実在・対象範囲と時点・文中の単位つきの数値（年を含む）と引用した計算値・モデルの値の一致・計算していない種類の出来事（疫病・病名・地震など）の語の有無・「噴火」の語が大噴火の出来事を根拠に引き、国の興亡や戦争と結びつけていないか・「病気」「流行」の語が初接触の人口減少の出来事を根拠に引いているかだけを機械的に確かめる。' +
   '文の出来事・因果・目的・所属が根拠どおりかは検査していない（同じ年の別の出来事を語っても、正しい年の根拠を引けば通りうる）。そのため物語の文はすべて「AI の創作」として表示し、計算済みの歴史は年代記の構造化した記録（照合した計算値の段だけ）から別の欄に組み立てる。返答（reply）の文は根拠の照合をしないので「未検証・創作扱い」の枠で表示し、計算していない種類の出来事の語があれば警告する。';
 
 /**
@@ -489,6 +491,12 @@ export function checkNarrative(ctx: PointContext, items: NarrativeSentence[]): C
     const disease = it.text.match(CONTACT_DISEASE_TERMS);
     if (disease && !it.evidence.some((id) => byId.get(id)?.contactShock)) {
       return rej(`「${disease[0]}」は、初接触の人口減少の出来事（外洋の初接触の後の人口の一度の減少。年代記の計算値）を根拠に引いた文でだけ語れる。病気の種類・症状・広がり方はこの世界で計算していない`);
+    }
+    // 次の作業 52 周目: 「噴火」は、大噴火の出来事（かその計算値）を根拠に引いた文だけ許す。国の興亡・戦争との因果は計算から切り分けられないので、同じ文で結びつけたものは通さない
+    if (ERUPTION_TERMS.test(it.text)) {
+      if (!it.evidence.some((id) => byId.get(id)?.eruption)) return rej('「噴火」は、年代記の大噴火の出来事か、その計算値を根拠に引いた文でだけ語れる');
+      const tied = it.text.match(ERUPTION_NOT_CAUSE);
+      if (tied) return rej(`噴火と「${tied[0]}」を結びつけた文は通さない（国の興亡・戦争が噴火によるかは、計算から切り分けられない）`);
     }
     if (!it.evidence.length) {
       return nums

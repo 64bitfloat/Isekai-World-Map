@@ -235,6 +235,9 @@ export function farmClimateFactors(o: { t: number; amp: number; p: number; eleva
   return { temp, water, health };
 }
 
+/** 遊牧の暖かさの係数（最も暖かい月の気温 tWarm から）。大噴火の冷え込み（eruption.ts）も同じ式を使う（次の作業 52 周目に切り出し。式・値は同じ） */
+export const herdWarmth = (tWarm: number): number => smoothstep(5, 12, tWarm);
+
 export function computeEcology(world: World): EcologyField {
   const g = getGrid();
   const N = g.N;
@@ -320,7 +323,7 @@ export function computeEcology(world: World): EcologyField {
     const agri = MAX_AGRI_DENSITY * temp * water * soilF * slopeF * health;
     agriculture[i] = agri;
     // 遊牧: 草原・ステップ（NPP が中程度、寒すぎない）
-    pastoral[i] = MAX_PASTORAL_DENSITY * smoothstep(80, 300, npp[i]) * smoothstep(5, 12, tWarm) * (1 - 0.5 * smoothstep(6, 25, maxS));
+    pastoral[i] = MAX_PASTORAL_DENSITY * smoothstep(80, 300, npp[i]) * herdWarmth(tWarm) * (1 - 0.5 * smoothstep(6, 25, maxS));
     // 漁労: 隣接する海の漁場の豊かさ
     fishing[i] = 25 * coastFish;
     capacity[i] = Math.max(agri, pastoral[i]) + fishing[i];

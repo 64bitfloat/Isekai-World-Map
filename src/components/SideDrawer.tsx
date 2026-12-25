@@ -9,6 +9,7 @@ import { PlanetParams, PlanetStats } from './PlanetPanels';
 import { WarStatsSection } from './WarStatsSection';
 import { CrystalSpreadSection } from './CrystalBalance';
 import { ProvinceSoilSalt } from './SoilSalt';
+import { EruptionStatsSection, ProvinceEruptionImpact } from './EruptionImpact';
 import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
@@ -98,6 +99,7 @@ function PointTab() {
       <ClimateSection i={i} />
       <ProvinceWaterSection i={i} />
       <ProvinceSoilSalt i={i} />
+      <ProvinceEruptionImpact i={i} />
       <ProvinceWaterwaySection i={i} />
       <ProvinceLandformSection i={i} />
       <ExplainSection i={i} />
@@ -181,6 +183,7 @@ export function SideDrawer() {
           {phase === 2 && <HistoryStats />}
           {phase === 2 && <WarStatsSection />}
           {phase === 2 && <CrystalSpreadSection />}
+          {phase === 2 && <EruptionStatsSection />}
           <PlanetStats />
         </KeepScroll>
         <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 overflow-y-auto p-3">

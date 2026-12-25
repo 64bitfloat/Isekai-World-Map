@@ -246,6 +246,13 @@ export interface DemonOrigin {
 
 const originCache = new WeakMap<object, DemonOrigin[]>();
 
+/**
+ * マナ指数が up の割合だけ一時的に増した年の、住民 1 人あたりの魔族の魔法（次の作業 52 周目。大噴火の後のマナ、eruption.ts）。
+ * 変わるのは補充率だけで、1 で頭打ち。魔族の割合（人口）は動かさない
+ */
+export const demonMagicWith = (o: Pick<DemonOrigin, 'share' | 'mana' | 'magic'>, up: number): number =>
+  (up > 0 ? o.share * Math.min(1, (o.mana * (1 + up)) / REPLENISH_FULL) * DEMON_MAGIC_CAP : o.magic);
+
 /** 州の魔族の発生（2 系統と補充の上限）。歴史の計算にも使うので、種族の表示設定には依らない */
 export function demonOrigin(world: History['world'], provinces: History['map']['provinces'], province: number): DemonOrigin {
   let arr = originCache.get(provinces);

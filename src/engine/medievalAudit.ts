@@ -110,7 +110,7 @@ export function medievalAudit(): AuditRow[] {
     boundary: [{ input: '年 0・富 0', value: reachAt(0) }, { input: `年 ${Y}・富 0`, value: reachAt(Y) }] });
   const farmMax = farmFracAt(Y) * (1 + MAGI_YIELD);
   row({ category: '技術', name: '農法・道具の改良', unlock: 0, until: null, prerequisite: '農耕の民が住む州',
-    effect: `農耕で実現できる人口 = (収容力 − 灌漑地の塩分で減る分) × (0.015 + 0.135 × smoothstep(0, ${Y}, 年)) × (1 + 魔導産業 ${MAGI_YIELD} × 稼働度)`, max: `収容力の ${r2(farmFracAt(0))} → ${r2(farmFracAt(Y))}（魔導産業で最大 ${r2(farmMax)}）`, maxValue: farmMax,
+    effect: `農耕で実現できる人口 = (収容力 − 灌漑地の塩分で減る分) × (大噴火の後の 10 年だけ、冷え込みで減る分を引く) × (0.015 + 0.135 × smoothstep(0, ${Y}, 年)) × (1 + 魔導産業 ${MAGI_YIELD} × 稼働度)`, max: `収容力の ${r2(farmFracAt(0))} → ${r2(farmFracAt(Y))}（魔導産業で最大 ${r2(farmMax)}）`, maxValue: farmMax,
     boundary: [{ input: '年 0', value: farmFracAt(0) }, { input: `年 ${Y}`, value: farmFracAt(Y) }] });
   row({ category: '技術', name: '青銅器（銅・錫を求める戦争の動機）', unlock: 0, until: BRONZE_END, prerequisite: `領内に銅か錫がない（${BRONZE_END} 年まで）`,
     effect: '資源の動機の候補に銅・錫の鉱床の州を入れる', max: `${BRONZE_END} 年で終わる`, maxValue: BRONZE_END });
@@ -295,7 +295,7 @@ export const COMPOSITE_SPECIALTY_CLAIMS: readonly { id: string; claims: readonly
  */
 export const MEDIEVAL_IMPLEMENTATION_SCOPE =
   '中世上限の確認範囲（語句の探索とは別）: (実装) 監査表は、特産・政体・選択肢・動機の登録元（auditRegistries）をすべて行にし（auditCoverage で登録元との漏れを照合）、ほかに手で加えた行（技術の時代・魔石など）とあわせて解禁の年・前提・計算上の効果・最大値を一覧にする。登録元のない計算（戦争の兵力・人口の式など）は監査表の行に含まれず、語句の探索だけが対象。' +
-  '解禁の年は、鉄器・磁器・絹など中世以前の地球の技術に対応づけたもの（対応づけは手書き）。歴史の計算の出来事の種類は年代記の種類（建国・戦争・服属・内戦・独立・中央崩壊・遷都・滅亡・農耕・民族・宗教・改宗・飢饉・枯渇・衰退・外洋の航路（発見・交易・植民・初接触の人口減少・漂着））に限り、それ以外の種類の出来事は計算していない（題と段の検査で UNMODELED_RECORD_TERMS を外す）。' +
+  '解禁の年は、鉄器・磁器・絹など中世以前の地球の技術に対応づけたもの（対応づけは手書き）。歴史の計算の出来事の種類は年代記の種類（建国・戦争・服属・内戦・独立・中央崩壊・遷都・滅亡・農耕・民族・宗教・改宗・飢饉・枯渇・衰退・外洋の航路（発見・交易・植民・初接触の人口減少・漂着）・大噴火）に限り、それ以外の種類の出来事は計算していない（題と段の検査で UNMODELED_RECORD_TERMS を外す）。' +
   '(表示) 年代記の題・段・計算値のラベル、人物、地名、首都、遺跡の文を監査で生成して語を探す。AI の物語・返答は禁止語の検査（ai/common.ts）で別に扱い、創作の欄として表示する。' +
   '確認していないもの: 画面の部品が実行時に組み立てる文の全件、語を使わずに近代的な制度・技術を表す文（言い換え）、選択ありの歴史の全分岐、指定のシード以外の世界。登録元にない効果（係数の組み合わせが結果として近代的な規模の国家・人口を生む）は、分布の統計（distributionStats）で国の数・規模を見るだけで、中世の水準との定量的な照合はしていない。';
 /**
@@ -371,7 +371,7 @@ export function implementationTechScan(files: readonly { path: string; text: str
   hits: { term: string; where: string; text: string }[];
   allowed: { term: string; where: string; reason: string }[];
 } {
-  const terms: { term: string; re: RegExp }[] = [...EXCLUDED_TECH.map((t) => ({ term: t, re: EXCLUDED_TERMS[t] })), { term: '計算していない出来事（疫病・災害）', re: /疫病|伝染病|黒死病|ペスト|天然痘|地震|噴火|津波|隕石/ }];
+  const terms: { term: string; re: RegExp }[] = [...EXCLUDED_TECH.map((t) => ({ term: t, re: EXCLUDED_TERMS[t] })), { term: '計算していない出来事（疫病・災害）', re: /疫病|伝染病|黒死病|ペスト|天然痘|地震|津波|隕石/ }];
   const hits: { term: string; where: string; text: string }[] = [];
   const allowed: { term: string; where: string; reason: string }[] = [];
   let lines = 0;

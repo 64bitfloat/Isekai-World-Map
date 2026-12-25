@@ -24,8 +24,8 @@ const fields = (h: History) => saltFieldsOf(h).flatMap((f, i) => (f ? [{ f, i }]
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const BAD = /繁栄|衰退|荒廃|崩壊|滅|NaN|Infinity|undefined|null/;
 
-it('歴史の計算が変わったので版 33。塩分は乱数を引かないので乱数版は 4 のまま', () => {
-  expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([33, 4]);
+it('歴史の計算が変わったので版 33（次の作業 52 周目で 34。nextP52.test.ts で確かめる）。塩分は乱数を引かないので乱数版は 4 のまま', () => {
+  expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(33); expect(HISTORY_RNG_VERSION).toBe(4);
   expect(readFileSync('src/engine/salinity.ts', 'utf8')).not.toMatch(/Rng|Math\.random|\.fork\(|\.next\(/);
 });
 
@@ -102,9 +102,9 @@ it('保存: 選択の再生で同じ塩分になる。塩分そのものは保�
   s.advance({ untilYear: 900 }, { auto: true });
   const raw = JSON.stringify(s.save()), save = parseSave(JSON.parse(raw))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => x.history!.snapshots.map((q) => [[...q.salinity], [...q.population]]);
   expect(raw).not.toContain('salinity');
-  expect([saveMismatch(save), save.engine]).toEqual([null, 33]);
+  expect([saveMismatch(save), save.engine]).toEqual([null, HISTORY_ENGINE_VERSION]);
   expect(look(again)).toEqual(look(s)); expect(s.history!.snapshots.at(-1)!.salinity.some((v) => v > 0)).toBe(true);
-  expect(saveMismatch(parseSave({ ...save, engine: 32 })!)).toContain('保存時 32 → 今 33');
+  expect(saveMismatch(parseSave({ ...save, engine: 32 })!)).toContain(`保存時 32 → 今 ${HISTORY_ENGINE_VERSION}`);
 });
 
 describe('表示', () => {

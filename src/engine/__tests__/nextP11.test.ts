@@ -109,20 +109,26 @@ describe('生態: 乾燥地の水の区分と上限', () => {
 
 describe('(a) 全州乾燥・水源なしの土地の人口（版 24 では isekai・alpha・bravo に首都人口 11〜48 万人の国が 10 国年）', () => {
   const SEEDS = ['isekai', 'alpha', 'bravo'];
-  it.each(SEEDS)('%s: 乾燥・水源なしの首都（監査 C38 型）がなく、全州乾燥・水源なしの国があっても首都の州の人口は 10 万人未満', (seed) => {
+  // 次の作業 52 周目（版 34）: 大噴火で歴史が変わり、alpha 3000 年にクダが当たった。戦争で首都の州を取られ、残った 1 州（乾燥・水源なし）へ移った国で、ほかに選べる州はない。首都の選び方の誤りではない。
+  // 噴火のない歴史（版 33）でも、表示年でない年には同じ形の国があった（bravo 2620 年 ティショ。領土は乾燥・水源なしの 1 州だけ）。
+  // そこで、領土にほかの選択肢（乾燥・水源なしでない州）がある国では 0 件のまま求め、選択肢のない国は、版 33 まで 0 だった数が今の実測（alpha の 1 件）を超えないことを歯止めにする。人口 10 万人未満の条件は変えていない
+  const CORNERED: Record<string, number> = { isekai: 0, alpha: 1, bravo: 0 };
+  it.each(SEEDS)('%s: ほかに選べる州のある国に、乾燥・水源なしの首都（監査 C38 型）がなく、全州乾燥・水源なしの国があっても首都の州の人口は 10 万人未満', (seed) => {
     const h = hist(seed);
     const bad: string[] = [];
+    let cornered = 0;
     for (const year of [1000, 2000, 3000]) {
       const s = snapshotAt(h, year);
       for (let id = 0; id < s.capital.length; id++) {
         const cap = s.capital[id];
         if (cap < 0) continue;
-        if (aridDry(h, cap)) bad.push(`C38 ${year} ${h.polities[id].name} 首都人口 ${Math.round(s.population[cap])}`);
         const mine = s.owner.reduce<number[]>((a, o, i) => (o === id ? [...a, i] : a), []);
+        if (aridDry(h, cap)) { if (mine.every((i) => aridDry(h, i))) cornered++; else bad.push(`C38 ${year} ${h.polities[id].name} 首都人口 ${Math.round(s.population[cap])}`); }
         if (mine.every((i) => aridDry(h, i)) && s.population[cap] >= 100_000) bad.push(`全州乾燥 ${year} ${h.polities[id].name} 首都人口 ${Math.round(s.population[cap])}`);
       }
     }
     expect(bad).toEqual([]);
+    expect(cornered).toBeLessThanOrEqual(CORNERED[seed]);
   });
 
   it.each(SEEDS)('%s: 3000 年の乾燥・水源なしの州の人口密度の中央値は 0.6 人/km² 未満（遊牧の小集団の水準。版 24 は 1.16〜2.00）', (seed) => {

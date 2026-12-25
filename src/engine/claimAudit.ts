@@ -4,6 +4,7 @@
 // ループ 4 から、計算値の段の数は「数量の根拠」（ClaimQuantity）で 1 つずつ計算値に結ぶ。監査は
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
+import type { Eruption } from './eruption';
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
 import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type FaithOriginRecord, type FarmingOriginRecord, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
 import { RESOURCE_INFO } from './resources';
@@ -1083,6 +1084,8 @@ export function expectedTitle(h: History, e: HistEvent, nameOf: (p: number) => s
     case 'decline': return P(0) && `${P(0)}の魔導産業が衰退`;
     case 'famine': return P(0) && `${P(0)}の大飢饉`;
     case 'agriculture': return region(e.province) && `${region(e.province)}で農耕が始まる`;
+    // 大噴火（次の作業 52 周目）: 噴火の記録（年・場所・規模）と一致するものだけ
+    case 'eruption': return eruptionOf(h, e) && region(e.province) && `${region(e.province)}で大噴火`;
     case 'deplete': return region(e.province) && `${region(e.province)}の魔石鉱山が枯渇`;
     case 'culture': return C(a.culture) && C(a.fromCulture) ? `${C(a.culture)}の成立（${C(a.fromCulture)}から分化）` : null;
     case 'religion': return R(a.religion) ? (a.variant === 'militant' ? `${R(a.religion)}が聖戦を説くようになる` : a.variant ? null : `${R(a.religion)}の成立`) : null;
@@ -1535,13 +1538,13 @@ function structuredSlotCheck(h: History, e: HistEvent, x: ClaimSlot, f: Fact): s
 
 // ------------------------------------------------------------------ 計算済みの歴史として表示する記録の照合（ループ 8 の P1-2）
 /**
- * この世界のシミュレーションで計算していない種類の出来事（疫病・地震・噴火など）と、中世の上限を超える技術の語。
+ * この世界のシミュレーションで計算していない種類の出来事（疫病・地震など）と、中世の上限を超える技術の語。
  * 物語・返答の検査（ai/common.ts）と、計算済みの歴史として表示する題の検査で共有する。
  * 次の作業 17 周目: 初接触の人口減少（外洋の初接触の後の人口の一度の減少）はモデルにしたが、病気そのもの（種類・症状・広がり方）は計算していないので、
  * 疫病・固有の病名と、病気の一般語のうち「疾病」「感染（症）」は計算していない語として引き続き UNMODELED_TERMS で弾く（「病気」「流行」は CONTACT_DISEASE_TERMS で、初接触の人口減少の出来事を引いた AI の物語の文だけ許す）。
  * マラリアは入れない: 生態の収容力の「健康」の項（ecology.ts・explain.ts の「高温多湿の低地ではマラリアなどの風土病が人口を抑える」）で既に計算している風土病の例として根拠に出るため
  */
-export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|疾病|感染|麻疹|はしか|コレラ|チフス|赤痢|結核|梅毒|インフルエンザ|地震|噴火|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|疾病|感染|麻疹|はしか|コレラ|チフス|赤痢|結核|梅毒|インフルエンザ|地震|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
 /**
  * 病気の一般語（次の作業 17 周目）: AI の物語の文では、初接触の人口減少の出来事（年代記の外洋の contact の段）かその計算値を根拠に引いた文に限って許し、
  * それ以外（根拠なし・別の出来事の根拠）の文は採用しない。返答（根拠の照合をしない）では警告する。年代記の題・計算値の段には出さない（生成側も使わない）
@@ -1552,6 +1555,19 @@ export const CONTACT_DISEASE_TERMS = /病気|流行/;
  * （暗殺・処刑・クーデター）と火災を加える。AI の文（物語・返答）は常に創作として表示するので、AI の文の検査は UNMODELED_TERMS のまま
  */
 export const UNMODELED_RECORD_TERMS = new RegExp(`${UNMODELED_TERMS.source}|暗殺|毒殺|謀殺|処刑|クーデター|大火|火災`);
+/**
+ * 噴火の語（次の作業 52 周目、版 34）: 大噴火は計算するようになったので、噴火の記録（History.eruptions）に結べる出来事の題・段でだけ許す。
+ * ほかの出来事の題・段では、これまでどおり計算していない語として外す。AI の物語でも、噴火の出来事を根拠に引いた文だけ許す（ai/common.ts）
+ */
+export const ERUPTION_TERMS = /噴火/;
+/** 出来事が指す噴火の記録。年・場所・規模の計算値が記録と合わなければ null */
+export function eruptionOf(h: Pick<History, 'eruptions' | 'map'>, e: HistEvent): Eruption | null {
+  const r = e.kind === 'eruption' && e.eruption !== undefined ? h.eruptions?.[e.eruption] : undefined;
+  return r && r.year === e.year && r.province === e.province && h.map.cellProvince[r.cell] === r.province && e.facts?.find((f) => f.label === '噴火の規模')?.value === r.size ? r : null;
+}
+/** 題・段の文の、計算していない出来事・技術の語（なければ null） */
+export const unmodeledWord = (h: Pick<History, 'eruptions' | 'map'>, e: HistEvent, text: string): string | null =>
+  text.match(UNMODELED_RECORD_TERMS)?.[0] ?? (eruptionOf(h, e) ? null : text.match(ERUPTION_TERMS)?.[0] ?? null);
 /** 計算値の段に書かれていても、因果・解釈の語を含む文は計算済みの歴史に入れない（モデル・解釈の欄へ分ける） */
 export const INTERPRETIVE_TERMS = /解釈|推測|考えられ|と思われ|のだろう|に違いない/;
 /**
@@ -1712,11 +1728,11 @@ export function verifyEventRecord(h: History, index: number, nameOf: (polity: nu
   const strayIn = (text: string, allowed: Set<string>) => namedPolities(text, all, nameOf, mask)
     .filter((p) => !h.polities.some((q) => nameOf(q.id) === nameOf(p) && (e.polities.includes(q.id) || allowed.has(`polity:${q.id}`))));
   const stray = strayIn(e.title, refs);
-  const un = e.title.match(UNMODELED_RECORD_TERMS);
+  const un = unmodeledWord(h, e, e.title);
   // 題の出来事（何が・誰が・誰に）は、出来事の種類と構造化記録から作り直した題と一致したときだけ歴史の枠に出す（ループ 9 の P1-2）
   const expected = expectedTitle(h, e, nameOf);
   if (stray.length) out.titleProblem = `題の国（${stray.map(nameOf).join('・')}）が出来事の国・計算値の対象にない`;
-  else if (un) out.titleProblem = `題に計算していない種類の出来事・技術の語「${un[0]}」がある`;
+  else if (un) out.titleProblem = `題に計算していない種類の出来事・技術の語「${un}」がある`;
   else if (expected === null) out.titleProblem = '題を出来事の種類と構造化記録（国・役割・勝敗・分立・宗教と民族の ID・州）から作り直せない';
   else if (expected !== e.title) out.titleProblem = `題が、出来事の種類と構造化記録から作り直した題（${expected}）と違う`;
   const typed = !!e.claims && e.claims.length === e.chain.length;
@@ -1797,8 +1813,8 @@ export function verifyEventRecord(h: History, index: number, nameOf: (polity: nu
         for (const x of templateClaimChecks(tm.support.claims, c, byId, st, new Set(namedAll), nameOf)) reasons.push(`定型文の主張「${x.claim.claim}」を照合する検査（${checkLabel(x.claim.check)}）がこの段で働かなかった: ${x.why}`);
       }
     }
-    const unm = c.text.match(UNMODELED_RECORD_TERMS);
-    if (unm) reasons.push(`計算していない種類の出来事・技術の語「${unm[0]}」がある`);
+    const unm = unmodeledWord(h, e, c.text);
+    if (unm) reasons.push(`計算していない種類の出来事・技術の語「${unm}」がある`);
     const causal = c.text.replace(/^→\s*/, '').match(CAUSAL_TERMS);
     if (causal) reasons.push(`因果の接続「${causal[0]}」を含む（因果は計算値で照合していない）`);
     if (INTERPRETIVE_TERMS.test(c.text)) { out.interpretive.push({ text: c.text, nature: 'inference' }); return; }

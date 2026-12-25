@@ -63,7 +63,8 @@ describe('国家一覧と詳細の行き来', () => {
 });
 
 describe('省略した行の全文', () => {
-  const pick = () => { const h = isekai(); for (const p of politiesAt(h, 3000)) { const n = nationTraits(h, p.id, 3000)!.neighbors.list.find((x) => x.wars > 0 && x.sameFaith && x.tradeLinks > 0); if (n) return n; } throw new Error('例がない'); };
+  // 次の作業 52 周目（版 34）: 3000 年には、戦争・同じ国教・交易路の 3 つがそろう隣国がなくなったので、500 年ごとに新しい年から探す（例の条件は同じ）
+  const pick = () => { const h = isekai(); for (const y of [3000, 2500, 2000, 1500]) for (const p of politiesAt(h, y)) { const n = nationTraits(h, p.id, y)!.neighbors.list.find((x) => x.wars > 0 && x.sameFaith && x.tradeLinks > 0); if (n) return n; } throw new Error('例がない'); };
   const row = (w: number, initialOpen = false) => html(createElement(NeighborRow, { h: isekai(), n: pick(), onOpen: () => {}, initialOpen }), {}, w);
   it('外交: 狭い画面では閉じると省略と矢印、開くと折り返した全文と移るボタン。広い画面は従来どおり 1 回で移る', () => {
     const n = pick(), full = `戦争 ${n.wars} 回（最後 ${n.lastWar} 年）・同じ国教・交易路 ${n.tradeLinks}`;

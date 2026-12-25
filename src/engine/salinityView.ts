@@ -59,11 +59,14 @@ export const saltTrend = (x: ProvinceSalt): string => {
   const d = x.salt - x.before;
   return x.beforeYear === x.year ? '比べる記録がない' : `${x.beforeYear} 年の ${saltPct(x.before)} から${d >= SV.step ? '増えた' : d <= -SV.step ? '減った' : 'ほぼ変わらない'}`;
 };
-/** 塩が抜けやすい条件・たまりやすい条件（説明のための区切り。計算は連続） */
+/**
+ * 表示年の、塩が抜けやすい条件・たまりやすい条件（説明のための区切り。計算は連続）。
+ * 増減は SV.back 年の比較で、その間に人口が変わることがあるので、増減の理由とは書かず「現在の条件」と断る（次の作業 52 周目。51 周目の P2-2）
+ */
 export function saltWhy(x: ProvinceSalt): string {
   const up = [...(x.dry >= 0.5 ? ['乾燥していて雨で流れにくい'] : []), ...(x.tilled >= 0.5 ? ['土地の多くを耕している'] : [])];
   const down = [...(x.dry < 0.5 ? ['雨がある程度降る'] : []), ...(x.flood >= 0.5 ? ['川が太く、氾濫で流れやすい'] : []), ...(x.tilled < 0.5 ? ['休ませている土地が多い'] : [])];
-  return [...(up.length ? [`たまる側: ${up.join('・')}`] : []), ...(down.length ? [`抜ける側: ${down.join('・')}`] : [])].join('。');
+  return `現在の条件（${x.year} 年）: ${[...(up.length ? [`たまる側は${up.join('・')}`] : []), ...(down.length ? [`抜ける側は${down.join('・')}`] : [])].join('。')}`;
 }
 export const provinceSaltText = (x: ProvinceSalt): string => `塩分 ${saltPct(x.salt)}（${saltTrend(x)}）。人口収容力は ${saltPct(x.cut)} 減（塩分が上限になれば ${saltPct(x.cutTop)} 減）`;
 export function nationSaltText(c: NationSalt): string {
@@ -73,6 +76,8 @@ export function nationSaltText(c: NationSalt): string {
 export const SALT_RULES: readonly string[] = [
   '乾いた土地で、雨だけでは足りず川の水を引く畑に、少しずつ塩がたまる。塩分は 0〜100% で、100% は収量への効きが上限になる濃さ',
   `たまる速さは、乾燥の度合いと、耕している土地の割合に比例する。最も乾いた土地をすべて耕すと、抜けない場合に約 ${Math.round(1 / SL.rise)} 年で上限の 6 割まで進む`,
+  '塩がたまる速さと抜ける速さが釣り合う濃さに近づく。耕し続けても、必ず上限まで増えるわけではない',
+  `欄に出す増減は ${SV.back} 年前との比較、「現在の条件」は表示年のもの。間に人口が変わると、増えた区画に抜ける側の条件が並ぶことがある`,
   '塩が抜けるのは、人が減って土地を休ませる時、川が太く氾濫しやすい所、雨の降る所。干ばつの年は抜けにくい。氾濫の記録はないので、川の流量で代えている',
   `下がるのは農耕の収容力だけで、塩分 100% でも、川の水に頼る畑の ${SL.lossMax * 100}% まで。牧畜と漁労の分は減らない`,
   '水の量による上限は、灌漑できる川も湖もない土地にだけ掛かる。塩分とは別の土地なので、二重には引かない',

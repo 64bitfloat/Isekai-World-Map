@@ -88,6 +88,7 @@ export const FACTOR_CATALOG: CatalogEntry[] = [
   { id: 'E01', name: "気候寒冷化・乾燥化（小氷期等）", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E02', name: "河川の大氾濫と流路変更", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E03', name: "湖の干上がり（魔石結晶場の消滅）", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },
+  // 次の作業 52 周目: 大噴火と近くのマナの一時的な増加は歴史の計算に入れた（eruption.ts）。噴出孔の移動は計算していない
   { id: 'E04', name: "火山噴火・地震によるマナ噴出孔の移動", priority: 'A', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E05', name: "森林伐採・塩害による土地の砂漠化", priority: 'A', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E06', name: "高マナ地帯での魔物大発生（スタンピード）", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },

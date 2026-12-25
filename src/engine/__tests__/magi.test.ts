@@ -6,7 +6,8 @@ import { explainWealth } from '../wealth';
 import { nationTraits } from '../nationTraits';
 import { buildPointContext } from '../../ai/context';
 import { getGrid } from '../sphere';
-import { demonOrigin } from '../demons';
+import { demonMagicWith, demonOrigin } from '../demons';
+import { manaSurge } from '../eruption';
 
 // 鉱山の枯渇などの事例を含む大陸図（地形モデル 1）で確かめる
 const base = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 1 }));
@@ -25,7 +26,7 @@ describe('魔石の産業利用', () => {
       for (let i = 0; i < P.length; i++) {
         const o = s.owner[i];
         const d = demonOrigin(base.world, P, i);
-        expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - d.share) * P[i].arcane * s.crystalUse[o] + d.magic : 0, 5);
+        expect(s.magi[i]).toBeCloseTo(o >= 0 ? (1 - d.share) * P[i].arcane * s.crystalUse[o] + demonMagicWith(d, manaSurge(base.eruptions, P[i].center, s.year)) : 0, 5); // 版 34（52 周目）: 大噴火の後のマナの増し分
       }
     }
   });

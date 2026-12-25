@@ -25,6 +25,7 @@ import { OverseasView, TradeDepsView, WaterDepsView } from './NationDeps';
 import { NationCrystalBalance } from './CrystalBalance';
 import { NationFoodLand } from './NationFoodLand';
 import { NationSoilSalt } from './SoilSalt';
+import { NationEruptionImpact } from './EruptionImpact';
 import { CultureRemains } from './CultureRemains';
 import { landNeighbors } from '../engine/nationDeps';
 import { minusTerms } from '../engine/wealth';
@@ -410,6 +411,7 @@ export function NationPopup() {
             <NationCrystalBalance h={history} id={polity} year={year} />
             <NationFoodLand key={`food-${polity}`} h={history} id={polity} year={year} />
             <NationSoilSalt key={`salt-${polity}`} h={history} id={polity} year={year} />
+            <NationEruptionImpact key={`eruption-${polity}`} h={history} id={polity} year={year} />
             {snap.culture[snap.capital[polity]] >= 0 && (
               <div>
                 <h4 className="text-xs font-semibold text-slate-300">言語（首都の民族）</h4>

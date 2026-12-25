@@ -139,8 +139,9 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
   }
 
   // 次の作業 11 周目: 乾燥地の水の上限（版 25）で歴史が変わり、bravo 1000 年に該当の教国がなくなったので、同じ条件（既定の地形・1000 年）で該当のある golf に替えた
-  it('golf 1000 年: 聖地から生まれた教国で、建国の時から首都が祖霊・精霊信仰の国に、ずれと記録の根拠が出る', () => {
-    const h = hist('golf');
+  // 次の作業 52 周目: 大噴火（版 34）で golf 1000 年に該当の教国がなくなったので、同じ条件（既定の地形・1000 年）で該当のある alpha（2 か国）に替えた
+  it('alpha 1000 年: 聖地から生まれた教国で、建国の時から首都が祖霊・精霊信仰の国に、ずれと記録の根拠が出る', () => {
+    const h = hist('alpha');
     const s = snapshotAt(h, 1000);
     const theo = politiesAt(h, 1000).filter((x) => h.polities[x.id].kind === 'theocracy' && capRelKind(h, s, x.id) === null);
     expect(theo.length).toBeGreaterThan(0);

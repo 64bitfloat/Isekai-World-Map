@@ -4,7 +4,8 @@
 // 魔導産業の稼働度 = 人の側（人の割合 × 州の魔導適性（マナの濃さ・近くの魔石）× 国の魔石の充足率（採掘量 / 需要））
 //                 + 魔族の側（魔族の割合 × 補充率 × 上限。魔族は体内エネルギーで魔法を使い、周囲のマナで補充する。魔石は使わない）。
 import { CRYSTAL_DEMAND, DEPLETED, KIND_EFFECT, MAGI_TRADE, MAGI_YIELD, MIL_DEMAND, fact, snapshotAt, type Fact, type History } from './history';
-import { DEMON_MAGIC_CAP, REPLENISH_FULL, demonOrigin } from './demons';
+import { DEMON_MAGIC_CAP, REPLENISH_FULL, demonMagicWith, demonOrigin } from './demons';
+import { manaSurge } from './eruption';
 import { crystalReserveOrigin, crystalTiming } from './crystalOrigin';
 import { unpaidOf } from './crystalTrade';
 import { WC } from './warCost';
@@ -76,13 +77,13 @@ export function explainWealth(h: History, polity: number, year: number): WealthE
     // 目標人口が (1 + MAGI_YIELD × 稼働度) 倍になっている分
     magiPop += p * ((MAGI_YIELD * s.magi[i]) / (1 + MAGI_YIELD * s.magi[i]));
     traffic += tr?.traffic[i] ?? 0;
-    const o = demonOrigin(h.world, P, i);
+    const o = demonOrigin(h.world, P, i), magic = demonMagicWith(o, manaSurge(h.eruptions, P[i].center, s.year));
     const w = p * (1 + o.perHuman);
     inh += w;
     dem += w * o.share;
-    dmag += w * o.magic;
+    dmag += w * magic;
     // 稼働度のうち魔族の側（州の富への寄与は稼働度に比例するので、稼働度の比で魔族の側の富を分ける）
-    dPart += o.magic * (0.3 + 0.7 * (tr?.traffic[i] ?? 0));
+    dPart += magic * (0.3 + 0.7 * (tr?.traffic[i] ?? 0));
     mPart += s.magi[i] * (0.3 + 0.7 * (tr?.traffic[i] ?? 0));
     if (P[i].resources.includes('manaCrystal')) {
       deposits++;

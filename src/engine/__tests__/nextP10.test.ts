@@ -98,7 +98,11 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
 
   // 次の作業 11 周目（版 25）: 水源なし乾燥地の収容力に水の上限を掛けたので、alpha・bravo の表示年に乾燥・水源なしの首都はなくなった（版 24 は 6 国年）。
   // 出る場合の表示の検査はそのまま残し、件数は 0 であること（是正の結果）を確かめる。表示の関数は nextP11.test.ts（aridWater・aridWaterText）でも確かめる
-  it('表示年 1000/2000/3000 の乾燥・水源なしの首都は、領内のほかの選択肢の有無を計算値で示す（版 25 の alpha・bravo では該当 0）', () => {
+  // 次の作業 52 周目（版 34）: 大噴火で歴史が変わり、alpha 3000 年にクダ（1 州。その州が乾燥・水源なしで、ほかの選択肢がない）が当たるようになった。首都の選び方の誤りではない。
+  // 版 33 でも、表示年でない年には乾燥・水源なしの首都があった（10 年ごとの国年で alpha 14・bravo 3）。0 件だったのは表示年に当たらなかっただけ。
+  // 首都を選ぶ時に選択肢があれば選ばないことは、上の「どの経路でも」の試験が全部の年で見ている。ここでは、表示年に当たった国の領土が全部の州で乾燥・水源なしであることを足し、
+  // 件数は今の実測（1）を超えないことを歯止めにする
+  it('表示年 1000/2000/3000 の乾燥・水源なしの首都は、領内の全部の州が乾燥・水源なしの国だけで、選択肢の有無を計算値で示す', () => {
     let n = 0;
     for (const seed of ['alpha', 'bravo']) {
       const h = hist(seed);
@@ -109,6 +113,7 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
           const cap = s.capital[id];
           if (cap < 0 || !(st[cap].arid && !st[cap].water.any)) continue;
           n++;
+          expect([...s.owner].every((o, i) => o !== id || (st[i].arid && !st[i].water.any)), `${seed} ${year} ${h.polities[id].name} に選択肢がある`).toBe(true);
           const info = capitalInfo(h, id, year)!;
           const f = info.facts.find((x) => x.text.startsWith('領内') && x.text.includes('乾燥気候で水源の根拠がない'));
           expect(f?.nature, `${seed} ${year} ${h.polities[id].name}`).toBe('computed');
@@ -116,7 +121,7 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
         }
       }
     }
-    expect(n).toBe(0);
+    expect(n).toBeLessThanOrEqual(1);
   });
 
   it('決定論: 同じ世界・同じ歴史用シードで同じ分立の拠点と首都の列', () => {
@@ -193,11 +198,12 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // 次の作業 50 周目の追補: 勝った側の戦争の費用と取った土地の統合（版 32）で zulu（地形モデル 2）に該当がなくなった（旧: zulu 500 年 シルダタ）。32 シード × 地形版 2・3 × 6 表示年を探し、
 // 該当は sierra（既定の地形）の オルトオル（2500・3000 年、1 州）だけだったので 2500 年に替えた（条件・検査は同じ）
 // 次の作業 51 周目: 灌漑地の塩分（版 33）で sierra のオルトオルは該当しなくなった。同じ sierra の 2500 年 ガンニュ（2 州）に替えた（条件・検査は同じ）
-describe('C08 の実画面確認の材料: sierra（既定の地形）2500 年 ガンニュ商業共和国', () => {
+// 次の作業 52 周目: 大噴火（版 34）で sierra のガンニュ商業共和国は現れなくなった（sierra に該当なし）。既定の地形の 6 シードと sierra の 6 表示年を探し、該当は charlie 1500 年 スンエイ（3 州）だけだったので替えた（条件・検査は同じ）
+describe('C08 の実画面確認の材料: charlie（既定の地形）1500 年 スンエイ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = simulateHistory(generateWorld({ seed: 'sierra' }));
-    const year = 2500;
-    const id = h.polities.findIndex((p) => p.name === 'ガンニュ' && p.kind === 'merchant');
+    const h = simulateHistory(generateWorld({ seed: 'charlie' }));
+    const year = 1500;
+    const id = h.polities.findIndex((p) => p.name === 'スンエイ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);
     const s = snapshotAt(h, year);
     const mine: number[] = [];

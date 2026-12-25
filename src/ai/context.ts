@@ -2,6 +2,7 @@
 // AI の提案はこの ID を引用しなければならない（引用のない提案・存在しない ID を引用した提案は採用しない）。
 // 根拠には型（分野）・対象範囲（地点・州・国・民族・宗教と年）・主張の性質（計算値・モデル・解釈）・対象の由来（地球・架空）を付け、
 // 提案の項目に関係しない根拠だけを引いた提案、解釈だけを根拠にした提案も採用しない（common.ts の checkProposals）。
+import { provinceEruption, provinceEruptionText, provinceManaText } from '../engine/eruptionView';
 import { provinceSalt, provinceSaltText } from '../engine/salinityView';
 import { amountText, explainWealth, minusTerms } from '../engine/wealth';
 import { nationTraits } from '../engine/nationTraits';
@@ -166,6 +167,8 @@ export interface Evidence {
    * AI の物語で「病気」「流行」の語を許すのは、これが true の根拠を引いた文だけ（ai/common.ts checkNarrative・CONTACT_DISEASE_TERMS）
    */
   contactShock?: true;
+  /** 大噴火の出来事か、その計算値の根拠（次の作業 52 周目）。「噴火」の語を許すのは、これが true の根拠を引いた文だけ（ai/common.ts checkNarrative） */
+  eruption?: true;
   /**
    * 宗教・農耕の起点の主張（次の作業 20 周目。engine/originClaims.ts）。照合（claimAudit.ts auditOriginClaim）を通ったものだけ nature = computed、
    * 通らなかったもの・記録がない歴史の従来の扱いは inference（verified = false と理由）
@@ -265,7 +268,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
   const anchor: PointContext['anchor'] = { province: null, polity: null, culture: null, religion: null };
   // 対象の由来は根拠を作る箇所で決める（マナ・魔物の分野は架空、ほかは地球。架空の対象を含む根拠は subject で指定）
   // 数量は、指定がなければ照合時に値の文字列から単位つきで取り出す（役割は値。番号・年は区別する）
-  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord; contactShock?: true; origin?: Evidence['origin'] } = {}) =>
+  const add = (group: EvidenceGroup, label: string, value: string, opts: { nature?: ClaimNature; ref?: string; scope?: EvidenceScope; subject?: ClaimSubject; quantities?: Quantity[]; event?: EventRecord; contactShock?: true; eruption?: true; origin?: Evidence['origin'] } = {}) =>
     ev.push({
       id: `E${ev.length + 1}`, group, label, value, scope: opts.scope ?? scopeNow,
       nature: opts.nature ?? 'computed',
@@ -274,6 +277,7 @@ export function buildPointContext(world: World, history: History | null, gx: num
       ...(opts.quantities ? { quantities: opts.quantities } : {}),
       ...(opts.event ? { event: opts.event } : {}),
       ...(opts.contactShock ? { contactShock: true as const } : {}),
+      ...(opts.eruption ? { eruption: true as const } : {}),
       ...(opts.origin ? { origin: opts.origin } : {}),
     });
   /**
@@ -303,9 +307,9 @@ export function buildPointContext(world: World, history: History | null, gx: num
     const a = auditCapitalConvertChain(history!, k);
     return a ? `（首都の改宗の起点の段: ${capitalConvertChainGradeLabel(a)}）` : '';
   };
-  /** 初接触の人口減少の出来事（版 28 の外洋の contact の段）の根拠に付ける印（次の作業 17 周目） */
-  const contactFlag = (x: { kind: string; voyage?: { stage: string } }): { contactShock?: true } =>
-    x.kind === 'voyage' && x.voyage?.stage === 'contact' ? { contactShock: true } : {};
+  /** 初接触の人口減少の出来事（版 28 の外洋の contact の段。次の作業 17 周目）と、大噴火の出来事（次の作業 52 周目）の根拠に付ける印 */
+  const contactFlag = (x: { kind: string; voyage?: { stage: string } }): { contactShock?: true; eruption?: true } =>
+    x.kind === 'voyage' && x.voyage?.stage === 'contact' ? { contactShock: true } : x.kind === 'eruption' ? { eruption: true } : {};
   /** 出来事の構造化した記録（計算値の段は fact・対象・時点に照合したものだけ。ループ 8 の P1-2） */
   const records = new Map<number, EventRecord>();
   const recordOf = (k: number): EventRecord => {
@@ -389,6 +393,13 @@ export function buildPointContext(world: World, history: History | null, gx: num
       add('人の営み', '州の人口', `${pop(snap.population[p])}（${year}年）`, { quantities: [popQty(snap.population[p]), qty(year, '年', '参照年', undefined, 1, 'year')] });
       const salt = provinceSalt(history, p, year);
       if (salt) add('人の営み', '灌漑地の塩分（州）', provinceSaltText(salt));
+      // 最後の大噴火は過去の出来事なので、参照年の状態（人の営み）ではなく「因果」に、噴火の年の根拠として置く。マナの増し分は参照年の値
+      const er = provinceEruption(history, p, year);
+      if (er) {
+        const k = history.events.findIndex((x) => x.kind === 'eruption' && x.year === er.eruption.year);
+        add('因果', `この州への大噴火の影響: ${er.eruption.year}年`, provinceEruptionText(er), { scope: { ...P_, year: er.eruption.year }, eruption: true, ...(k >= 0 ? { ref: `ev:${k}` } : {}) });
+        if (er.mana > 0) add('マナ・魔物', '噴火の後のマナの増し分（州）', provinceManaText(er), { eruption: true });
+      }
       const owner = snap.owner[p];
       const PO = { level: 'polity' as const, target: owner, year };
       anchor.polity = owner >= 0 ? owner : null;

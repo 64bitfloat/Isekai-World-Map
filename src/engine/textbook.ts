@@ -15,7 +15,7 @@
 //       国 = 前の記録にあった国を「残る・残っていない」、章の間に成り立った国を「残る・残っていない」に分ける（1 か国は 1 度だけ数える）
 //       大陸 = 陸の隣り合いだけでたどれる区画の集まりのうち、陸地の面積の landShare 以上のもの。人口は人間だけ
 //       首都 = 章の間に滅びた国の、滅亡前に最後に記録された首都の州が、章の終わりの記録でどうなっているか（州が同じかだけを見る。建物・都市の続き方は計算していない）
-import { CAUSAL_TERMS, INTERPRETIVE_TERMS, UNMODELED_RECORD_TERMS, auditClaimQuantities, verifyEventRecord, type VerifiedEventRecord } from './claimAudit';
+import { CAUSAL_TERMS, ERUPTION_TERMS, INTERPRETIVE_TERMS, UNMODELED_RECORD_TERMS, auditClaimQuantities, eruptionOf, verifyEventRecord, type VerifiedEventRecord } from './claimAudit';
 import { q, toClaimQuantity, type ClaimQuantity, type QuantityForm } from './claims';
 import { eventFaithText } from './faithNames';
 import { landMass } from './nationDeps';
@@ -197,9 +197,13 @@ export function seatsOf(h: History, before: number, to: number): Seat[] {
   });
 }
 
+/** 大噴火の文の計算値（年代記の計算値の名前。次の作業 52 周目） */
+const ERUPTION_FACTS: Partial<Record<string, string>> = {
+  coolPeak: '噴火の年の、陸の生育期の気温の低下', coolYears: '冷え込みの続く年数', coldHard: '最も冷えた年の低下が凶作の強さを超えた州', coldShare: '凶作の強さを超えた州に住む人 / 世界の人口',
+};
 /**
  * 計算値の ID → 値。ID の形: `pop@年`・`states@年`・`ruled@年`・`born@年-年`・`fell@年-年`・`wars@年-年`・`year@年`・
- * `moved@ev:番号`・`movedPop@ev:番号`・`movedShare@ev:番号`・`polity@年/国`・`faith@年/宗教`
+ * `coolPeak・coolYears・coldHard・coldShare@ev:番号`・`moved@ev:番号`・`movedPop@ev:番号`・`movedShare@ev:番号`・`polity@年/国`・`faith@年/宗教`
  * `kept・lost・fresh・brief・came・seats・seatCapital・seatMajor・seatRest・seatUnknown@前の年-年`・`land@年/大陸`・`landDiff@前の年-年/大陸`・`topRank@年`・`minRealm@年`・`rank@年/州`
  */
 export function bookFact(h: History, id: string): Fact {
@@ -209,6 +213,11 @@ export function bookFact(h: History, id: string): Fact {
     const k = Number(arg.slice(3)), e = h.events[k], ps = movedProvinces(e), s = snapshotAt(h, e.year), v = ps.reduce((a, i) => a + s.population[i], 0);
     if (head === 'moved') return mk('国が変わった州の数', ps.length, e.year, '州', `ev:${k}`);
     return head === 'movedPop' ? mk('国が変わった州の人口', v, e.year, '人', `ev:${k}`) : mk('国が変わった州の人口の割合', share(v, sum(s.population)), e.year, undefined, `ev:${k}`);
+  }
+  if (ERUPTION_FACTS[head]) {
+    const k = Number(arg.slice(3)), e = h.events[k], label = ERUPTION_FACTS[head], f = eruptionOf(h, e) && e.facts?.find((x) => x.label === label);
+    if (!f) throw new Error(`噴火の記録がない: ${id}`);
+    return mk(label, f.value, e.year, f.unit, `ev:${k}`);
   }
   if (head === 'born' || head === 'fell' || head === 'wars') {
     const [a, b] = arg.split('-').map(Number), inside = (y: number | null) => y !== null && y >= a && y <= b;
@@ -344,7 +353,7 @@ export function themeOf(e: HistEvent): BookTheme | null {
     case 'secession': case 'civilwar': case 'collapse': return 'splits';
     case 'religion': case 'culture': return 'faith';
     case 'convert': return e.about?.variant === 'stateFaith' ? 'faith' : null;
-    case 'agriculture': case 'voyage': case 'deplete': case 'decline': case 'famine': return 'life';
+    case 'agriculture': case 'voyage': case 'deplete': case 'decline': case 'famine': case 'eruption': return 'life';
     default: return null;
   }
 }
@@ -353,6 +362,7 @@ export function entryWeight(h: History, e: HistEvent, to: number): number {
   const late = e.kind === 'religion' || e.kind === 'culture', s = snapshotAt(h, late ? to : e.year), ps = movedProvinces(e);
   const held = (p: number | undefined) => popWhere(s, (i) => p !== undefined && s.owner[i] === p);
   const v = ps.length && e.kind !== 'voyage' ? ps.reduce((a, i) => a + s.population[i], 0)
+    : e.kind === 'eruption' ? (eruptionOf(h, e) ? bookFact(h, `coldShare@ev:${h.events.indexOf(e)}`).value : 0) * sum(s.population)
     : e.kind === 'religion' ? popWhere(s, (i) => s.religion[i] === e.about?.religion)
     : e.kind === 'culture' ? popWhere(s, (i) => s.culture[i] === e.about?.culture)
     : e.kind === 'convert' || e.kind === 'decline' || e.kind === 'famine' ? held(e.polities[0])
@@ -374,6 +384,8 @@ function entryParts(h: History, k: number, to: number, first: boolean): Part[] {
   else if (n && (e.kind === 'secession' || e.split)) parts.push('。分かれたのは', ...size, '。');
   else if (e.kind === 'religion' && !e.about?.variant && e.about?.religion !== undefined) {
     parts.push('。種類は', R(`religionKind:${e.about.religion}`), '。', Y(to), '年に、この宗教が代表の州に住む人は世界の', N(`faith@${to}/${e.about.religion}`, 'pct', 1), '。');
+  } else if (e.kind === 'eruption') {
+    parts.push('。陸の生育期の気温が、噴火の年に', N(`coolPeak@${ev}`, 'fixed', 1), '℃下がり、冷え込みは', N(`coolYears@${ev}`), '年続いた。収容力の低下が凶作の強さを超えた州は', N(`coldHard@${ev}`), '（世界の人口の', N(`coldShare@${ev}`, 'pct', 1), 'が住む）。');
   } else parts.push('。');
   if (first) parts.push('この歴史の記録で最初の', R(`first:${k}`), '。');
   if (e.decision) parts.push('この分岐は選択で決まった。');
@@ -504,6 +516,7 @@ const SIZE = '{数}州（人口{数}人、世界の{数}）';
 const ENTRY_BODY = [
   '。', `。{名}が勝ち、${SIZE}を得た。`, `。{名}が勝ち、${SIZE}を得た。{名}はこの年に国としての領土を失った。`, '。{名}が勝ち、持ち主の変わった州はない。', '。{名}が勝ち、持ち主の変わった州はない。{名}はこの年に国としての領土を失った。',
   `。${SIZE}が{名}に移った。`, `。分かれたのは${SIZE}。`, '。種類は{名}。{数}年に、この宗教が代表の州に住む人は世界の{数}。',
+  '。陸の生育期の気温が、噴火の年に{数}℃下がり、冷え込みは{数}年続いた。収容力の低下が凶作の強さを超えた州は{数}（世界の人口の{数}が住む）。',
 ];
 export const BOOK_TEMPLATES: ReadonlySet<string> = new Set([
   ...ENTRY_BODY.flatMap((b) => ['', 'この歴史の記録で最初の{名}。'].flatMap((f) => ['', 'この分岐は選択で決まった。'].map((d) => `{数}年 — {名}${b}${f}${d}`))),
@@ -536,7 +549,9 @@ export function checkBookText(h: History, t: BookText): string[] {
   out.push(...auditClaimQuantities({ text: masked, deps: [...facts.keys()], quantities: t.quantities }, facts));
   // 記録の名前（動機・題）の中の語は、出来事の照合（verifyEventRecord）が見る
   for (const re of [CAUSAL_TERMS, INTERPRETIVE_TERMS]) { const m = masked.match(re); if (m) out.push(`因果か解釈の語: ${m[0]}`); }
-  const un = t.text.match(UNMODELED_RECORD_TERMS);
+  // 噴火の語は、噴火の記録に結べる出来事の題か、その計算値を引いた文だけ（次の作業 52 周目）
+  const own = t.names.map((x) => /^(?:title|short):(\d+)$/.exec(x.ref)).find((m) => m && eruptionOf(h, h.events[Number(m[1])]));
+  const un = t.text.match(UNMODELED_RECORD_TERMS) ?? (own ? null : t.text.match(ERUPTION_TERMS));
   if (un) out.push(`計算していない語: ${un[0]}`);
   return out;
 }
