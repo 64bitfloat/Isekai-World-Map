@@ -12,7 +12,7 @@ import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, RESERVE_YEARS, allocateCry
 import { generateWorld } from '../world';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const YEARS = [10, 500, 1000, 1590, 2000, 2500, 3000]; // 版 34（52 周目）: 備蓄を奪った記録のある年（版 33 は 1560 年、版 32 は 1570 年）を差し替えた。確かめる式と件数の条件は同じ
 const each = (h: History) => YEARS.flatMap((y) => alive(h, y).map((id) => crystalBalance(h, id, y)!));

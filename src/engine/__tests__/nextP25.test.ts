@@ -17,13 +17,13 @@ import { nationTraits } from '../nationTraits';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 /** 実例を固定した試験の歴史: 次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史になる。版 31 では歴史が変わり、同じ年・国の例がない） */
 const fixed = (seed: string) => {
   const key = `${seed}:v30`;
-  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed, terrainVersion: 3 }), { crystalV30: true }));
   return histories.get(key)!;
 };
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];

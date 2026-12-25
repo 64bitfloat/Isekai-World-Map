@@ -10,6 +10,7 @@ export function worldKey(world: World): string {
   const tv = p.terrainVersion ?? 1;
   if (tv === 1) return key;
   // 地形モデル 3 は分裂時間でも大陸図が変わる（版 2 の鍵は今までのまま）
+  // 地形モデル 4 の分裂時間はシードで決まるので、鍵に入れない
   return tv === 3 ? `${key}|t3|d${p.driftMyr ?? DEFAULT_DRIFT_MYR}` : `${key}|t${tv}`;
 }
 

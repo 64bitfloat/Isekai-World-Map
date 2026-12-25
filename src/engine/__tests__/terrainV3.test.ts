@@ -6,6 +6,7 @@ import { getGrid } from '../sphere';
 import { GENESIS_ACTIVITY_CAP, MANA, generateHotspots, manaEmitRate, manaSourceParts } from '../mana';
 import { GENESIS_INFO, LANDFORM, provinceLandformText } from '../landforms';
 import { SUPER, SUPER_CRITERIA, choosePolarWander, supercontinentMetrics } from '../supercontinent';
+import { replayFrame } from '../paleoReplay';
 import { iceLatitudeFor } from '../elevation';
 import { terrainStats } from '../terrainStats';
 import { explainCell } from '../explain';
@@ -64,9 +65,9 @@ describe('1. 版 1・2 の再現性と版 3 の決定論', () => {
     expect(b.params.driftMyr).toBe(DEFAULT_DRIFT_MYR);
   });
 
-  it('新しい世界の既定は版 3（次の作業 4 周目から。版 1・2 は選べる）。分裂時間は範囲に収め、なければ既定値', () => {
-    expect(DEFAULT_PARAMS.terrainVersion).toBe(3);
-    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(3);
+  it('新しい世界の既定は版 4（次の作業 55 周目から。nextP55.test.ts。版 1〜3 は選べる）。版 3 の分裂時間は範囲に収め、なければ既定値', () => {
+    expect(DEFAULT_PARAMS.terrainVersion).toBe(4);
+    expect(generateWorld({ seed: 'k' }).params.terrainVersion).toBe(4);
     expect(generateWorld({ seed: 'k' }).paleo).toBeDefined();
     expect(generateWorld({ seed: 'k', terrainVersion: 2 }).paleo).toBeUndefined();
     expect(driftMyrOf({})).toBe(DEFAULT_DRIFT_MYR);
@@ -84,7 +85,7 @@ describe('2. 超大陸の分裂', () => {
       const w = v3(seed);
       const p = w.paleo!;
       // 初期の超大陸: 最大の陸塊が大陸地殻のほとんど
-      const init = supercontinentMetrics(g, Float32Array.from(p.snapshots[0].land));
+      const init = supercontinentMetrics(g, p.replay.crust);
       expect(init.largestShare).toBeGreaterThan(0.85);
       // 分裂後
       const m = p.metrics;
@@ -101,8 +102,8 @@ describe('2. 超大陸の分裂', () => {
       expect(s.highlands).toBeLessThanOrEqual(0.1);
       expect(s.maxElevation).toBeGreaterThan(7000);
       expect(s.minElevation).toBeLessThan(-9000);
-      // 途中経過は超大陸 → 分裂の途中 → 現在の 3 枚
-      expect(p.snapshots.map((x) => x.t)).toEqual([0, 0.5, 1]);
+      // 巻き戻し再生の終点は生成した大陸地殻（次の作業 55 周目に、途中経過の 3 枚の静止画から替えた）
+      expect(replayFrame(p.replay, p.replay.driftMyr).crust).toEqual(w.crust);
     }
   });
 
@@ -126,8 +127,8 @@ describe('2. 超大陸の分裂', () => {
     expect(short.params.driftMyr).toBe(120);
     expect(long.params.driftMyr).toBe(360);
     expect(fp(short.elevation)).not.toBe(fp(long.elevation));
-    const ls = supercontinentMetrics(g, Float32Array.from(short.paleo!.snapshots[2].land)).largestShare;
-    const ll = supercontinentMetrics(g, Float32Array.from(long.paleo!.snapshots[2].land)).largestShare;
+    const ls = supercontinentMetrics(g, short.crust).largestShare;
+    const ll = supercontinentMetrics(g, long.crust).largestShare;
     // 試行の引き直しで別の初期条件になることがあるので、同じ試行どうしのときだけ単調性を確かめる
     if (short.paleo!.attempt === long.paleo!.attempt) expect(ll).toBeLessThanOrEqual(ls + 0.05);
   });
@@ -338,7 +339,7 @@ describe('5. 新しいパラメータの保存・再開', () => {
     expect(noDrift.params.driftMyr).toBe(DEFAULT_DRIFT_MYR);
   });
 
-  it('既定が版 3 になっても、地形の版・分裂時間のない古い保存は版 1 の大陸図で作り直す（版 3 に化けない）。新しい大陸図の操作の記録は版 3', () => {
+  it('既定の版が上がっても、地形の版・分裂時間のない古い保存は版 1 の大陸図で作り直す（新しい版に化けない）。新しい大陸図の操作の記録は既定の版（4）', () => {
     const old = parseSave({ version: 2, engine: 18, rng: 2, phase1: { params: { seed: 'k', oceanFraction: 0.7, globalTemperature: 15, moisture: 1, manaOutput: 1, plateCount: 9 }, ops: [] }, year: 0, pending: null, policy: {}, choices: [] })!;
     expect(old.phase1.params.terrainVersion).toBe(1);
     const w = buildPhase1(old.phase1);
@@ -349,16 +350,17 @@ describe('5. 新しいパラメータの保存・再開', () => {
     const r = parseResume({ v: 1, phase: 2, phase1: { params: { seed: 'k' }, ops: [] }, params: { seed: 'k' }, year: 500 })!;
     expect(r.phase1.params.terrainVersion).toBe(1);
     expect(r.params.terrainVersion).toBe(1);
-    expect(newPhase1({ seed: 'k' }).params.terrainVersion).toBe(3);
+    expect(newPhase1({ seed: 'k' }).params.terrainVersion).toBe(4);
   });
 
-  it('地形の版の表示: 既定の版（3）に「既定」、版 1・2 に「再現用」。「試験」は付けない。選択肢は既定の版が先頭で、3 つとも選べる', () => {
-    expect(terrainVersionLabel(DEFAULT_PARAMS.terrainVersion)).toBe('超大陸の分裂（既定）');
+  it('地形の版の表示: 既定の版（4）に「既定」、版 1〜3 に「再現用」。「試験」は付けない。選択肢は既定の版が先頭で、4 つとも選べる', () => {
+    expect(terrainVersionLabel(DEFAULT_PARAMS.terrainVersion)).toBe('分裂した大陸（既定）');
+    expect(terrainVersionLabel(3)).toBe('超大陸の分裂（再現用）');
     expect(terrainVersionLabel(2)).toBe('大陸核（再現用）');
     expect(terrainVersionLabel(1)).toBe('旧プレート（再現用）');
-    for (const v of [1, 2, 3]) expect(terrainVersionLabel(v)).not.toContain('試験');
+    for (const v of [1, 2, 3, 4]) expect(terrainVersionLabel(v)).not.toContain('試験');
     expect(TERRAIN_VERSION_ORDER[0]).toBe(DEFAULT_PARAMS.terrainVersion);
-    expect([...TERRAIN_VERSION_ORDER].sort()).toEqual([1, 2, 3]);
+    expect([...TERRAIN_VERSION_ORDER].sort()).toEqual([1, 2, 3, 4]);
   });
 
   it('前回の続き（再開の状態）: 分裂時間を保ち、地形の版のない古い状態は版 1 として読む', () => {

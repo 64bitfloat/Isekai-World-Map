@@ -12,7 +12,7 @@ const SEEDS = ['isekai', 'alpha', 'nova', 'gaia'];
 
 describe('政体選択の内訳', () => {
   it('1 つの世界で集計が整合する', () => {
-    const world = generateWorld({ seed: 'isekai' });
+    const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
     const s = emptyKindStats();
     addKindStats(s, world, simulateHistory(world), [3000], false);
     const f = finalizeKindStats(s);
@@ -27,7 +27,7 @@ describe('政体選択の内訳', () => {
   it.runIf(process.env.KIND_STATS)('4 つの世界の内訳', () => {
     const s = emptyKindStats();
     for (const seed of SEEDS) {
-      const world = generateWorld({ seed });
+      const world = generateWorld({ seed, terrainVersion: 3 });
       addKindStats(s, world, simulateHistory(world));
     }
     const text = formatKindStats(finalizeKindStats(s));

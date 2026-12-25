@@ -1,4 +1,4 @@
-// 地形モデル 3: 超大陸の初期条件と、分裂から現在までの剛体回転ジャンプ
+// 地形モデル 3・4: 超大陸の初期条件と、分裂から現在までの剛体回転ジャンプ
 //
 // シードで決めるのは初期条件だけ:
 //  - 超大陸の形（大陸核を 1 つの範囲に寄せて置き、輪郭をノイズで歪める。核の数・大きさもシード）
@@ -9,7 +9,7 @@
 //
 // 説明できる範囲（docs/fix-report.md「次の作業 3 周目」）: プレートの運動はマントル対流から計算していない（与えた初期条件）。
 // リフトの開始位置は、与えたプレート境界が前提。分裂中の運動の再編（極の移動）も計算しない（一定の剛体回転）。
-import type { Plate, SupercontinentMetrics, Vec3 } from '../types/world';
+import type { BreakupReplay, Plate, SupercontinentMetrics, Vec3 } from '../types/world';
 import { Noise3D } from './noise';
 import { advectPlates, computePlateAreas, generatePlates, generatePlatesV3, plateVelocity, rotationMatrix } from './plates';
 import { computeBoundaries } from './plates';
@@ -71,6 +71,33 @@ export const SUPER_CRITERIA = {
   largestMax: 0.8,
 };
 
+export interface BreakupRule {
+  criteria: typeof SUPER_CRITERIA;
+  /** 分裂の始まりの大陸地殻のうち、最大の陸塊が占める割合の下限と、大きな陸塊の数の上限（null = 見ない） */
+  start: { largestMin: number; maxMasses: number } | null;
+  maxAttempts: number;
+}
+/** 地形モデル 3 の引き直し（変えない: 同じシードで同じ大陸図を作り直すため） */
+export const BREAKUP_V3: BreakupRule = { criteria: SUPER_CRITERIA, start: null, maxAttempts: SUPER.maxAttempts };
+/**
+ * 地形モデル 4（次の作業 55 周目）の「生成した時点で分裂済み」の条件（仮置き）。大きな陸塊が 3 つ以上・最大の陸塊が 6 割以下。
+ * 版 3 の条件（2 つ以上・8 割以下）では、大陸の 7 割以上が 1 つにまとまったままの世界が通っていた。
+ * 始まりは 1 つの超大陸（最大の陸塊が 95% 以上）であることも条件にする。陸塊の数と割合は、標高から決まる陸でも同じ値で確かめる（world.ts generateBrokenUp）。
+ * 満たさない試行は内部で引き直す（60 シードの実測で 1 回の合格率は約 5 割。docs/fix-report.md 55 周目）
+ */
+export const BREAKUP_V4: BreakupRule = {
+  criteria: { ...SUPER_CRITERIA, minMasses: 3, largestMax: 0.6 },
+  start: { largestMin: 0.95, maxMasses: 1 },
+  maxAttempts: 40,
+};
+/** 地形モデル 4 の分裂時間の範囲 [Myr]（2 億〜3 億年。仮置き）と刻み */
+export const SEED_DRIFT = { range: [200, 300] as [number, number], step: 10 };
+/** 地形モデル 4 の分裂時間 [Myr]: シードだけで決まる（超大陸の形などとは別の乱数の列） */
+export function seedDriftMyr(seed: string): number {
+  const { range, step } = SEED_DRIFT;
+  return range[0] + step * new Rng(seed).fork('breakup-time').int(0, (range[1] - range[0]) / step);
+}
+
 /** 地殻率がこれ以上を大陸地殻として数える */
 const CONT = 0.5;
 
@@ -84,7 +111,8 @@ export interface SupercontinentResult {
   cratonEdge: Float32Array;
   riftKm: Float32Array;
   center: Vec3;
-  snapshots: { t: number; myr: number; land: Uint8Array }[];
+  /** 分裂の始まりの状態（巻き戻し再生用） */
+  replay: BreakupReplay;
   attempt: number;
   metrics: SupercontinentMetrics;
   /** 真の極移動の近似で地球全体を回した角度 [度]（0 = 回していない） */
@@ -216,7 +244,7 @@ function continentalPairDivergence(grid: SphereGrid, plates: Plate[], plateId: I
 }
 
 /** 大陸地殻の指標 */
-export function supercontinentMetrics(grid: SphereGrid, crust: Float32Array): SupercontinentMetrics {
+export function supercontinentMetrics(grid: SphereGrid, crust: Float32Array, C = SUPER_CRITERIA): SupercontinentMetrics {
   const N = grid.N;
   let total = 0, polar = 0;
   for (let i = 0; i < N; i++) {
@@ -250,12 +278,11 @@ export function supercontinentMetrics(grid: SphereGrid, crust: Float32Array): Su
   const masses = sizes.filter((a) => a >= 0.03 * T).length;
   const largestShare = sizes.length ? Math.max(...sizes) / T : 0;
   const m = { crustShare: total, polarShare: polar / T, masses, largestShare, passed: false };
-  m.passed = criteriaPassed(m) === 4;
+  m.passed = criteriaPassed(m, C) === 4;
   return m;
 }
 
-function criteriaPassed(m: Omit<SupercontinentMetrics, 'passed'>): number {
-  const C = SUPER_CRITERIA;
+function criteriaPassed(m: Omit<SupercontinentMetrics, 'passed'>, C: typeof SUPER_CRITERIA): number {
   return (
     Number(m.crustShare >= C.crustShare[0] && m.crustShare <= C.crustShare[1]) +
     Number(m.polarShare <= C.polarMax) +
@@ -365,7 +392,7 @@ export function choosePolarWander(grid: SphereGrid, crust: Float32Array): { axis
 }
 
 /** 地球全体の剛体回転（行列 m: 旧位置 → 新位置）で、セルの値を新しい位置へ写す（最近傍。逆回転で元のセルを引く） */
-function rotateIndex(grid: SphereGrid, m: Float64Array): Int32Array {
+export function rotateIndex(grid: SphereGrid, m: ArrayLike<number>): Int32Array {
   const src = new Int32Array(grid.N);
   for (let i = 0; i < grid.N; i++) {
     const x = grid.vx[i], y = grid.vy[i], z = grid.vz[i];
@@ -374,15 +401,27 @@ function rotateIndex(grid: SphereGrid, m: Float64Array): Int32Array {
   }
   return src;
 }
-function remap<T extends Float32Array | Int16Array | Uint8Array>(f: T, src: Int32Array): T {
+export function remap<T extends Float32Array | Int16Array | Uint8Array>(f: T, src: Int32Array): T {
   const out = new (f.constructor as new (n: number) => T)(f.length);
   for (let i = 0; i < f.length; i++) out[i] = f[src[i]];
   return out;
 }
-const mulVec = (m: Float64Array, v: Vec3): Vec3 => norm(m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]);
+export const mulVec = (m: ArrayLike<number>, v: Vec3): Vec3 => norm(m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]);
+
+/**
+ * 分裂の始まりから myr だけ剛体回転させた大陸地殻とプレート（真の極移動の前）。生成と巻き戻し再生（paleoReplay.ts）が同じこの関数を使うので、
+ * 再生の終点は生成した大陸と一致する。fields[0] は大陸地殻率
+ */
+export function driftCrust(grid: SphereGrid, plates: Plate[], plateId: Int16Array, fields: Float32Array[], myr: number): ReturnType<typeof advectPlates> {
+  // 逆写像。重なりは浮力の大きい大陸地殻が上に残り、空隙は新生海洋地殻
+  const adv = advectPlates(grid, plates, plateId, fields, 0, myr);
+  // 大陸どうしの衝突で重なって失った大陸地殻を、大陸の縁へ付け加える（地形モデル 2 の deep time と同じ扱い）
+  accreteLostCrust(grid, fields[0], adv.fields[0], new Float32Array(grid.N).fill(0.5));
+  return adv;
+}
 
 /** 1 回の試行: 初期条件 → driftMyr の剛体回転 → 指標 */
-function attemptOnce(grid: SphereGrid, rng: Rng, noise: Noise3D, plateCount: number, driftMyr: number) {
+function attemptOnce(grid: SphereGrid, rng: Rng, noise: Noise3D, plateCount: number, driftMyr: number, rule: BreakupRule) {
   // 超大陸の中心（緯度 centerMaxLatDeg まで）
   const zMax = Math.sin((SUPER.centerMaxLatDeg * Math.PI) / 180);
   let center = rng.unitVector() as Vec3;
@@ -416,11 +455,9 @@ function attemptOnce(grid: SphereGrid, rng: Rng, noise: Noise3D, plateCount: num
   }
   // 途中経過の再計算用に、分裂中の運動（真の極移動の前の極）を写しておく
   const initPlates = plates.map((p) => ({ ...p }));
-  // 剛体回転で一気に driftMyr 進める（逆写像。重なりは浮力の大きい大陸地殻が上に残り、空隙は新生海洋地殻）
-  const adv = advectPlates(grid, plates, plateId, [init.crust, init.suture, init.cratonEdge], 0, driftMyr);
+  // 剛体回転で一気に driftMyr 進める
+  const adv = driftCrust(grid, plates, plateId, [init.crust, init.suture, init.cratonEdge], driftMyr);
   let [crust, suture, cratonEdge] = adv.fields;
-  // 大陸どうしの衝突で重なって失った大陸地殻を、大陸の縁へ付け加える（地形モデル 2 の deep time と同じ扱い）
-  accreteLostCrust(grid, init.crust, crust, new Float32Array(grid.N).fill(0.5));
   let collision = new Float32Array(grid.N);
   for (let i = 0; i < grid.N; i++) collision[i] = adv.collision[i] >= 1 && crust[i] >= CONT ? 1 : 0;
   let newCrust = adv.newCrust;
@@ -440,16 +477,17 @@ function attemptOnce(grid: SphereGrid, rng: Rng, noise: Noise3D, plateCount: num
   }
   // 分裂で開いた空隙（新生海洋地殻）からの距離: 裂けた大陸縁（リフトの肩）の判定に使う
   const riftKm = distanceFrom(grid, (i) => newCrust[i] === 1, 1500);
-  const metrics = supercontinentMetrics(grid, crust);
-  // 途中経過（超大陸 → 分裂の途中 → 現在）は採った試行だけ作る（同じ変換を半分の時間で。真の極移動は今の自転軸に対する向きで全期間に掛けて表示する）
-  const snapshots = (): { t: number; myr: number; land: Uint8Array }[] => {
-    const mask = (c: Float32Array) => {
-      const m = Uint8Array.from(c, (v) => (v >= CONT ? 1 : 0));
-      return src ? remap(m, src) : m;
-    };
-    const mid = advectPlates(grid, initPlates, plateId, [init.crust], 0, driftMyr / 2);
-    return [{ t: 0, myr: 0, land: mask(init.crust) }, { t: 0.5, myr: driftMyr / 2, land: mask(mid.fields[0]) }, { t: 1, myr: driftMyr, land: Uint8Array.from(crust, (v) => (v >= CONT ? 1 : 0)) }];
-  };
+  const metrics = supercontinentMetrics(grid, crust, rule.criteria);
+  let passes = criteriaPassed(metrics, rule.criteria);
+  if (rule.start) {
+    // 分裂の始まりが 1 つの超大陸か
+    const s = supercontinentMetrics(grid, init.crust);
+    const one = s.largestShare >= rule.start.largestMin && s.masses <= rule.start.maxMasses;
+    passes += Number(one);
+    metrics.passed &&= one;
+  }
+  // 巻き戻し再生用に、分裂の始まりの状態を残す（真の極移動は、今の自転軸に対する向きで全期間に掛けて表示する）
+  const replay: BreakupReplay = { plates: initPlates, plateId, crust: init.crust, driftMyr, polarWander: tpw ? [...tpw.m] : null };
   // 現在のプレート: 剛体回転後の形。種類は乗っている地殻で決め直す（地形モデル 2 と同じ: 3 割以上が大陸地殻、少なくとも 2 枚）
   computePlateAreas(grid, plates, nowId);
   const sum = new Float64Array(plates.length), cnt = new Float64Array(plates.length);
@@ -464,27 +502,26 @@ function attemptOnce(grid: SphereGrid, rng: Rng, noise: Noise3D, plateCount: num
     p.isOceanic = !(share[p.id] >= 0.3 || top2.includes(p.id));
     p.seed = now[p.id];
   }
-  return { plates, plateId: nowId, crust, collision, suture, cratonEdge, riftKm, center, snapshots, metrics, polarWanderDeg: tpw ? Math.round((tpw.angle * 180) / Math.PI) : 0 };
+  return { plates, plateId: nowId, crust, collision, suture, cratonEdge, riftKm, center, replay, metrics, passes, polarWanderDeg: tpw ? Math.round((tpw.angle * 180) / Math.PI) : 0 };
 }
 
 /**
- * 超大陸から driftMyr 後の大陸配置を作る。指標（SUPER_CRITERIA）を満たすまで、シードから決まる列（super-0, super-1, …）で
- * 試行する（決定論: 同じシード・同じパラメータなら同じ試行列・同じ結果）。上限 SUPER.maxAttempts
+ * 超大陸から driftMyr 後の大陸配置を作る。指標（rule）を満たすまで、シードから決まる列（super-0, super-1, …）で
+ * 試行する（決定論: 同じシード・同じパラメータなら同じ試行列・同じ結果）。from は試行の開始番号（地形モデル 4 が、陸の条件を満たさない試行の次から続ける）
  */
-export function buildSupercontinent(seed: string, grid: SphereGrid, noise: Noise3D, plateCount: number, driftMyr: number): SupercontinentResult {
+export function buildSupercontinent(seed: string, grid: SphereGrid, noise: Noise3D, plateCount: number, driftMyr: number, rule = BREAKUP_V3, from = 0): SupercontinentResult {
   const root = new Rng(seed).fork('supercontinent');
   let best: ReturnType<typeof attemptOnce> | null = null, bestA = 0, bestScore = -Infinity;
-  for (let a = 0; a < SUPER.maxAttempts; a++) {
-    const r = attemptOnce(grid, root.fork(`super-${a}`), noise, plateCount, driftMyr);
-    const score = r.metrics.passed ? Infinity : criteriaPassed(r.metrics) - 0.5 * r.metrics.largestShare;
+  for (let a = from; a < rule.maxAttempts; a++) {
+    const r = attemptOnce(grid, root.fork(`super-${a}`), noise, plateCount, driftMyr, rule);
+    const score = r.metrics.passed ? Infinity : r.passes - 0.5 * r.metrics.largestShare;
     if (score > bestScore) { bestScore = score; best = r; bestA = a; }
     if (r.metrics.passed) break;
   }
-  const r = best!;
-  const snapshots = r.snapshots();
-  if (!SUPER.reorganize) return { ...r, snapshots, attempt: bestA };
+  const { passes: _, ...r } = best!;
+  if (!SUPER.reorganize) return { ...r, attempt: bestA };
   const present = reorganizePlates(grid, root.fork('present'), plateCount, r.crust);
-  return { ...r, ...present, snapshots, attempt: bestA };
+  return { ...r, ...present, attempt: bestA };
 }
 
 /**

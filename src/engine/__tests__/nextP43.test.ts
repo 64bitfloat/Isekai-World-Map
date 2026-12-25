@@ -16,7 +16,7 @@ import { useWorldStore } from '../../store/useWorldStore';
 
 let cached: History | undefined;
 // 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalV30: true }));
 const idOf = (name: string) => isekai().polities.find((p) => p.name === name)!.id;
 const html = (el: ReactElement, st: Record<string, unknown> = {}, width = 1300) => {
   vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === NARROW_QUERY && width < 640 }) });

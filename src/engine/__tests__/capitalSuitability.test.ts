@@ -14,7 +14,7 @@ import { adminReach } from '../nationCompare';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 const allFacts = (e: HistEvent) => [...(e.facts ?? []), ...(e.evidence ?? []).flatMap((m) => m.facts)];
@@ -172,7 +172,7 @@ describe('歴史の首都の選び方', () => {
   });
 
   it('決定論: 同じ世界から同じ首都の列・遷都の記録になる（保存・再開の再生と同じ）', () => {
-    const w = generateWorld({ seed: 'isekai' });
+    const w = generateWorld({ seed: 'isekai', terrainVersion: 3 });
     const a = simulateHistory(w, { historySeed: 'p8-repeat' });
     const b = simulateHistory(w, { historySeed: 'p8-repeat' });
     expect(a.snapshots.map((s) => Array.from(s.capital).join(',')).join('|')).toBe(b.snapshots.map((s) => Array.from(s.capital).join(',')).join('|'));

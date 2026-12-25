@@ -2,7 +2,7 @@
 // 表示の切り替えとやり直しは、バーの上側の「補助の段」に置き、畳める。
 // バーは下端に固定し、補助の段はバーの上側に足すので、畳んでも常時の段とボタンの位置は動かない（高さだけ変わる）
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Dices, Hourglass, Pause, Play, RotateCcw, Square, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Dices, History, Pause, Play, RotateCcw, Square, Undo2 } from 'lucide-react';
 import { loadSessionSave, useWorldStore } from '../store/useWorldStore';
 import { HISTORY_STEP, HISTORY_YEARS, politiesAt } from '../engine/history';
 import { drawnEdges, goodsFlowLegend, saltFlows } from '../engine/goodsFlow';
@@ -11,6 +11,8 @@ import { parseSave, type SessionSave } from '../engine/historySession';
 import type { SaveStatus } from '../store/useWorldStore';
 import { BTN, BTN_ACCENT, BTN_DANGER, BTN_PRIMARY, SectionTitle, useNarrow } from './ui';
 import { saveBlob } from './saveBlob';
+import type { TerrainVersion } from '../types/world';
+import { BREAKUP_ID } from './BreakupReplay';
 import { CELL_NOTE, TERRAIN_VERSION_ORDER, terrainVersionLabel } from './terms';
 
 export function eraName(year: number): string {
@@ -71,20 +73,19 @@ function WorldBar() {
   const world = useWorldStore((s) => s.world);
   const busy = useWorldStore((s) => s.busy);
   const generate = useWorldStore((s) => s.generate);
-  const deepTime = useWorldStore((s) => s.deepTime);
+  const setDrawer = useWorldStore((s) => s.setDrawer);
   const startPhase2 = useWorldStore((s) => s.startPhase2);
   const loadSave = useWorldStore((s) => s.loadSave);
   const saveStatus = useWorldStore((s) => s.saveStatus);
   const saved = useMemo(() => (world ? loadSessionSave(world) : null), [world, saveStatus]);
   const terrainVersion = useWorldStore((s) => s.params.terrainVersion ?? 1);
-  const setParams = useWorldStore((s) => s.setParams);
   const [seedText, setSeedText] = useState(seed);
   useEffect(() => setSeedText(seed), [seed]);
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline gap-2">
-        <span className="font-display text-sm font-bold text-slate-100">惑星をつくる</span>
-        <span className="text-[11px] text-slate-400">プレートの動きから大陸・気候・川が決まります。決まったら、この大陸で歴史を始めます</span>
+        <span className="shrink-0 whitespace-nowrap font-display text-sm font-bold text-slate-100">惑星をつくる</span>
+        <span className="text-[11px] text-slate-400">超大陸が分かれた後の大陸・気候・川が、シードから決まります。決まったら、この大陸で歴史を始めます</span>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         <form
@@ -103,7 +104,7 @@ function WorldBar() {
             onChange={(e) => setSeedText(e.target.value)}
             className="w-32 rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 font-mono text-xs text-slate-100 outline-none focus:border-sky-500"
           />
-          <button type="submit" title="このシードの世界を作り直す（同じシードなら必ず同じ世界）" className={`${BTN} flex items-center gap-1`} disabled={!!busy}>
+          <button type="submit" title="このシードの世界を作る（同じシード・同じ地形の版なら必ず同じ世界）。今と違うシードなら、地形の版は既定に戻る" className={`${BTN} flex items-center gap-1`} disabled={!!busy}>
             <RotateCcw className="h-3 w-3" /> 作り直す
           </button>
         </form>
@@ -119,19 +120,25 @@ function WorldBar() {
         >
           <Dices className="h-3.5 w-3.5" /> 新しい世界
         </button>
-        <button type="button" onClick={deepTime} disabled={!world || !!busy} title="全プレートをオイラー極まわりに 5,000 万年分 回転させる" className={`${BTN} flex items-center gap-1`}>
-          <Hourglass className="h-3.5 w-3.5" /> +5,000万年
-          {world && <span className="font-mono text-[10px] text-slate-400">（{world.ageMyr} Myr）</span>}
+        <button
+          type="button"
+          disabled={!world}
+          onClick={() => {
+            setDrawer('stats');
+            // 引き出しが開いてから、再生の欄へ送る
+            requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById(BREAKUP_ID)?.scrollIntoView({ block: 'start' })));
+          }}
+          title="1 つの超大陸から今の大陸の位置まで、プレートがどう動いたかを統計タブで見る（見るだけで、世界は変わらない）"
+          className={`${BTN} flex items-center gap-1`}
+        >
+          <History className="h-3.5 w-3.5" /> 分裂の動きを見る
         </button>
-        <label className="flex items-center gap-1 text-[11px] text-slate-400" title="地形の生成の版。同じシードでも版が違えば別の大陸になる（前の版で作った大陸を作り直すときは、その版（再現用）を選ぶ）">
+        <label className="flex items-center gap-1 text-[11px] text-slate-400" title="地形の生成の版。同じシードでも版が違えば別の大陸になる（前の版で作った大陸を作り直すときは、シードを入れてから、その版（再現用）を選ぶ）">
           地形
           <select
             value={terrainVersion}
             disabled={!!busy}
-            onChange={(e) => {
-              setParams({ terrainVersion: Number(e.target.value) as 1 | 2 | 3 });
-              generate(seedText.trim() || seed);
-            }}
+            onChange={(e) => generate(seedText.trim() || seed, Number(e.target.value) as TerrainVersion)}
             className="rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-xs text-slate-100 outline-none focus:border-sky-500"
           >
             {TERRAIN_VERSION_ORDER.map((v) => (

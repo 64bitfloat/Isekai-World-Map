@@ -17,7 +17,7 @@ const g = getGrid();
 const worlds = new Map<string, World>();
 const world = (seed: string, terrainVersion?: 2 | 3) => {
   const key = `${seed}|${terrainVersion ?? ''}`;
-  if (!worlds.has(key)) worlds.set(key, generateWorld({ seed, ...(terrainVersion ? { terrainVersion } : {}) }));
+  if (!worlds.has(key)) worlds.set(key, generateWorld({ seed, terrainVersion: terrainVersion ?? 3 }));
   return worlds.get(key)!;
 };
 const histories = new Map<string, History>();
@@ -103,7 +103,7 @@ describe('生態: 乾燥地の水の区分と上限', () => {
     expect(Array.from(e.waterAccess)).toEqual(Array.from(w.ecology.waterAccess));
     expect(Array.from(e.waterCeiling)).toEqual(Array.from(w.ecology.waterCeiling));
     expect(Array.from(e.recharge)).toEqual(Array.from(w.ecology.recharge));
-    expect(Array.from(generateWorld({ seed: 'bravo' }).ecology.capacity)).toEqual(Array.from(w.ecology.capacity));
+    expect(Array.from(generateWorld({ seed: 'bravo', terrainVersion: 3 }).ecology.capacity)).toEqual(Array.from(w.ecology.capacity));
   });
 });
 

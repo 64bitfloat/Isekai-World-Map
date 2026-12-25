@@ -160,7 +160,7 @@ const SEEDS = ['isekai', 'alpha', 'bravo'];
 /** 17〜21 周目と同じ歴史（版 28 = 版 29 の移動なしの歴史）の戦争の数（nextP21 と同じ値） */
 const WARS: Record<string, number> = { isekai: 711, alpha: 778, bravo: 1020 };
 const worlds = new Map<string, ReturnType<typeof generateWorld>>();
-const worldOf = (seed: string) => { if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed })); return worlds.get(seed)!; };
+const worldOf = (seed: string) => { if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed, terrainVersion: 3 })); return worlds.get(seed)!; };
 const migHists = new Map<string, History>();
 const migHist = (seed: string) => { if (!migHists.has(seed)) migHists.set(seed, simulateHistory(worldOf(seed), { migration: true })); return migHists.get(seed)!; };
 /** 移動なしの歴史（22 周目追補で既定が「計算する」になったので、明示的に migration: false。版 28 の歴史と同じ） */
@@ -233,7 +233,7 @@ describe('2. 実際の歴史で移動を計算する（HistoryOptions.migration�
   it('決定的: 同じ世界・同じ歴史用シードで、移動の記録とターンの集計が同じ（乱数を新たに引かない）', () => {
     const a = migHist('isekai');
     // 22 周目追補: 移動ありが既定になり、同じ世界の object ではキャッシュが同じ歴史を返すので、新しく作った世界で計算し直す
-    const b = simulateHistory(generateWorld({ seed: 'isekai' }), { migration: true });
+    const b = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { migration: true });
     expect(b).not.toBe(a);
     expect(b.migrations).toEqual(a.migrations);
     expect(b.migrationTurns).toEqual(a.migrationTurns);

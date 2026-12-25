@@ -17,7 +17,7 @@ import { breakdownDiff, digestBreakdown, digestDiff, historyDigest } from '../hi
 import { NARRATIVE_HISTORY_NOTE } from '../../ai/common';
 import type { Claim } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const nm = (p: number) => h.polities[p].name;
 const withEvent = (k: number, e: HistEvent, hh: History = h): History => ({ ...hh, events: hh.events.map((x, i) => (i === k ? e : x)) });
@@ -72,7 +72,7 @@ describe('R10 P1-1 歴史枠: 段の文を生成の定型文と構造化記録�
   });
 
   it('一覧を集めていない世界（seed zeta）でも、計算値の段は定型文に一致する（一致しない段は照合できない段に分かれ、0 件に含めない）', () => {
-    const hz = simulateHistory(generateWorld({ seed: 'zeta' }));
+    const hz = simulateHistory(generateWorld({ seed: 'zeta', terrainVersion: 3 }));
     let comp = 0, miss = 0, sameName = 0;
     hz.events.forEach((e, k) => {
       const r = verifyEventRecord(hz, k);

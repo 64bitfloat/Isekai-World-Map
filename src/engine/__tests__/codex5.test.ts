@@ -12,8 +12,8 @@ import { getGrid } from '../sphere';
 import { buildPointContext, type Evidence, type PointContext } from '../../ai/context';
 import { checkProposals, scopeMatches } from '../../ai/common';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 const years = [1000, 2000, 3000];
 
 describe('P0-1 魔石の分類の不等号は実際の充足率と一致する', () => {

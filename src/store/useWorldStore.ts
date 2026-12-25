@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { DEFAULT_PARAMS, type World, type WorldParams } from '../types/world';
-import { advanceDeepTime, generateWorld, recalibrateWorld } from '../engine/world';
+import { DEFAULT_PARAMS, type TerrainVersion, type World, type WorldParams } from '../types/world';
+import { generateWorld, recalibrateWorld } from '../engine/world';
 import { RENDER_W, type LayerId } from '../renderer/mapRenderer';
 import type { History } from '../engine/history';
 import type { MapFilter } from '../engine/mapStatus';
@@ -113,9 +113,12 @@ interface WorldState {
   /** 狭い画面で一覧から詳細へ移った回数（変わるたびに詳細を概要の先頭から見せる） */
   detailRev: number;
   setParams: (p: Partial<WorldParams>) => void;
-  generate: (seed?: string) => void;
+  /**
+   * 大陸図を作る。今と違うシードなら新しい世界なので、地形の版は既定（生成した時点で分裂済み）に戻す。今と同じシード（省略を含む）なら今の版のまま作り直す。
+   * terrainVersion を渡すと、その版で作る（前の版の大陸の再現）
+   */
+  generate: (seed?: string, terrainVersion?: TerrainVersion) => void;
   recalibrate: () => void;
-  deepTime: () => void;
   setLayer: (l: LayerId) => void;
   select: (s: Selection | null) => void;
   /** 1 ターン戻す（止まっているカードがあれば、そのターンの初めへ） */
@@ -596,8 +599,15 @@ export const useWorldStore = create<WorldState>((set, get) => ({
 
   setParams: (p) => set({ params: { ...get().params, ...p } }),
 
-  generate: (seed) => {
-    const params = { ...get().params, ...(seed !== undefined ? { seed } : {}) };
+  generate: (seed, terrainVersion) => {
+    const cur = get().world?.params.seed;
+    const params: WorldParams = { ...get().params, ...(seed !== undefined ? { seed } : {}) };
+    if (cur !== undefined && params.seed !== cur) {
+      params.terrainVersion = DEFAULT_PARAMS.terrainVersion;
+      // 前に読み込んだ世界の分裂時間を、別の世界へ持ち込まない
+      delete params.driftMyr;
+    }
+    if (terrainVersion !== undefined) params.terrainVersion = terrainVersion;
     set({ params, busy: '新しい世界を生成中…' });
     defer(() => {
       const world = generateWorld(params);
@@ -613,17 +623,6 @@ export const useWorldStore = create<WorldState>((set, get) => ({
       const w = recalibrateWorld(world, params);
       const p1 = get().phase1;
       set({ world: w, phase: 1, phase1: { ...p1, ops: [...p1.ops, { op: 'recalibrate', params: { ...params } }] }, session: null, busy: null, history: null, polity: null, records: loadRecords(worldKey(w)) });
-    });
-  },
-
-  deepTime: () => {
-    const { world } = get();
-    if (!world) return;
-    set({ busy: 'プレートを 5,000万年 移動中…' });
-    defer(() => {
-      const w = advanceDeepTime(world);
-      const p1 = get().phase1;
-      set({ world: w, phase: 1, phase1: { ...p1, ops: [...p1.ops, { op: 'deep' }] }, session: null, busy: null, history: null, polity: null, records: loadRecords(worldKey(w)) });
     });
   },
 

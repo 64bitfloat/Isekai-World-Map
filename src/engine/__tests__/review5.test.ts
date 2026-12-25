@@ -10,7 +10,7 @@ import { DEFAULT_POLICY, HistorySession, parseSave } from '../historySession';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 import { nationTraits } from '../nationTraits';
 
-const spec = newPhase1({ seed: 'isekai' });
+const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
 const world = buildPhase1(spec);
 
 /** すべて自動で最後まで回し、出てきた分岐点も集める */

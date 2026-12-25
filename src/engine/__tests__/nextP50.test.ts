@@ -19,7 +19,7 @@ import { explainWealth, minusTerms } from '../wealth';
 import { generateWorld } from '../world';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const wars = (h: History) => h.events.filter((e) => e.kind === 'war' && e.roles);
 const total = (xs: ArrayLike<number>) => Array.from(xs).reduce((a, b) => a + b, 0);
@@ -173,13 +173,13 @@ describe('歴史の中の統合', () => {
 });
 
 it('費用も統合も止めると、費用・疲弊・途中の土地がどこにも残らない', () => {
-  const h = simulateHistory(generateWorld({ seed: 'isekai' }), { warCost: false, integration: false });
+  const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { warCost: false, integration: false });
   expect(wars(h).every((e) => e.warCost === undefined)).toBe(true);
   for (const s of h.snapshots) expect([total(s.warSpend), total(s.crystalWarUse), total(s.fatigue), total(s.integrationLoss), s.integration.every((v) => v === 1)]).toEqual([0, 0, 0, 0, true]);
 });
 
 it('保存: 選択の再生で同じ費用・統合になる。版 31 の保存は読めて、版の違いを示す', () => {
-  const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
+  const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 }), world = buildPhase1(spec), s = new HistorySession(world, spec);
   s.advance({ untilYear: 700 }, { auto: true });
   const save = parseSave(JSON.parse(JSON.stringify(s.save())))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => x.history!.snapshots.map((q) => [[...q.fatigue], [...q.integration], [...q.wealth]]);
   expect([saveMismatch(save), save.engine]).toEqual([null, HISTORY_ENGINE_VERSION]);

@@ -23,7 +23,7 @@ const deep = (seed: string, terrainVersion?: 1 | 2 | 3): World[] => {
   const key = `${seed}|${terrainVersion ?? ''}`;
   let ws = cache.get(key);
   if (!ws) {
-    const w0 = generateWorld({ seed, ...(terrainVersion ? { terrainVersion } : {}) });
+    const w0 = generateWorld({ seed, terrainVersion: terrainVersion ?? 3 });
     const w1 = advanceDeepTime(w0);
     cache.set(key, (ws = [w0, w1, advanceDeepTime(w1)]));
   }
@@ -70,7 +70,7 @@ describe('地史の版 3 の扱い（DEEP_TIME）', () => {
     let before: World;
     try {
       DEEP_TIME.collisionGain.v3 = 0.1;
-      before = advanceDeepTime(advanceDeepTime(generateWorld({ seed: 'terra-42' })));
+      before = advanceDeepTime(advanceDeepTime(generateWorld({ seed: 'terra-42', terrainVersion: 3 })));
     } finally {
       DEEP_TIME.collisionGain.v3 = keep;
     }
@@ -91,7 +91,7 @@ describe('地史の版 3 の扱い（DEEP_TIME）', () => {
   }, 600_000);
 
   it('保存・再開: 地史を含む操作の記録から同じ大陸図を作り直せる（terra-42 の +100 Myr）', () => {
-    const spec = { ...newPhase1({ seed: 'terra-42' }), ops: [{ op: 'deep' as const }, { op: 'deep' as const }] };
+    const spec = { ...newPhase1({ seed: 'terra-42', terrainVersion: 3 }), ops: [{ op: 'deep' as const }, { op: 'deep' as const }] };
     const a = buildPhase1(spec);
     expect(fp(a.elevation)).toBe(fp(deep('terra-42')[2].elevation));
     expect(fp(a.plateId)).toBe(fp(deep('terra-42')[2].plateId));

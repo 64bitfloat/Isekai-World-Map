@@ -18,7 +18,7 @@ import { TextbookSection } from '../../components/TextbookSection';
 const histories = new Map<string, History>();
 // 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { crystalV30: true }));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 }), { crystalV30: true }));
   return histories.get(seed)!;
 };
 const books = new Map<string, Textbook>();

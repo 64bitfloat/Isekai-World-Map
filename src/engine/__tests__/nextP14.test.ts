@@ -16,7 +16,7 @@ import type { World } from '../../types/world';
 const g = getGrid();
 const worlds = new Map<string, World>();
 const world = (seed: string) => {
-  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed }));
+  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed, terrainVersion: 3 }));
   return worlds.get(seed)!;
 };
 const histories = new Map<string, History>();

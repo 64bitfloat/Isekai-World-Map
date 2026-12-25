@@ -17,7 +17,7 @@ import { useWorldStore } from '../../store/useWorldStore';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 const SEEDS = ['isekai', 'alpha', 'delta'];
@@ -217,7 +217,7 @@ describe('16 周目: 表示年で矢印が切り替わる（再生・年送り�
   }, 300_000);
 
   it('年送り: 先の記録が足されても、前の年の矢印・由来不明の分類は変わらない（キャッシュを通さずに作り直しても同じ）', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 150 });
     const hA = s.history!;
@@ -287,7 +287,7 @@ describe('16 周目: 凡例の文言', () => {
 
 describe('16 周目: 歴史の結果は変わらない', () => {
   it('矢印・件数を作っても歴史（記録・出来事・航路）は変わらない', () => {
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     const sig = (x: History) => `${x.events.length}|${x.snapshots.length}|${(x.oceanRoutes ?? []).length}|${x.snapshots.reduce((a, s) => a + s.population.reduce((p, v) => p + v, 0) + s.owner.reduce((p, v) => p + v, 0) + s.culture.reduce((p, v) => p + v, 0), 0)}|${Array.from(x.agricultureYear).filter((v) => !Number.isNaN(v)).reduce((a, b) => a + b, 0)}`;
     const before = sig(h);
     moveStats(h);

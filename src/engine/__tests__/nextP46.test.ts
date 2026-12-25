@@ -16,7 +16,7 @@ import { useWorldStore } from '../../store/useWorldStore';
 
 let cached: History | undefined, made: Textbook | undefined;
 // 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalV30: true }));
 const book = () => (made ??= buildTextbook(isekai(), 3000));
 
 it('表示だけの変更なので、版 30・乱数版 4 のまま', () => { expect([HISTORY_ENGINE_VERSION >= 30, HISTORY_RNG_VERSION]).toEqual([true, 4]); });

@@ -11,7 +11,7 @@ import {
   type RenderRegion,
 } from '../../renderer/mapRenderer';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 
 /** 海陸境界の画素数 */
 function coastPixels(elev: Float32Array, w: number, h: number): number {

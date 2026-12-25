@@ -24,8 +24,8 @@ import { getGrid } from '../sphere';
 import { generateWorld } from '../world';
 
 let cached: History | undefined, still: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
-const calm = () => (still ??= simulateHistory(generateWorld({ seed: 'isekai' }), { eruption: false, epidemic: false }));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
+const calm = () => (still ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { eruption: false, epidemic: false }));
 const sum = (xs: ArrayLike<number>) => Array.from(xs).reduce((a, b) => a + b, 0);
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const BAD = /繁栄|衰退|荒廃|崩壊|滅|内戦|独立|NaN|Infinity|undefined|null/;
@@ -151,7 +151,7 @@ describe('マナの濃化', () => {
 });
 
 it('保存: 噴火は保存に書かず、選択の再生で同じ噴火になる。版 33 の保存は読めて、版の違いを示す', () => {
-  const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
+  const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 }), world = buildPhase1(spec), s = new HistorySession(world, spec);
   s.advance({ untilYear: 900 }, { auto: true });
   const raw = JSON.stringify(s.save()), save = parseSave(JSON.parse(raw))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => [x.history!.eruptions, x.history!.snapshots.map((q) => [...q.population])];
   expect(raw).not.toContain('eruption'); expect(s.history!.eruptions!.length).toBeGreaterThan(0);

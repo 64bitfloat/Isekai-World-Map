@@ -14,7 +14,7 @@ import { CAPITAL_LABEL_SCALE, capitalLabelShown, placeCapitalLabel, type LabelBo
 const SEEDS = ['isekai', 'alpha', 'nova', 'terra-42'];
 const cache = new Map<string, World>();
 const world = (s: string) => {
-  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s }));
+  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s, terrainVersion: 3 }));
   return cache.get(s)!;
 };
 const g = getGrid();
@@ -199,7 +199,7 @@ describe('2. 水中マナ濃度 waterMana', () => {
   it('噴出量の倍率 manaOutput に比例する（index と同じ流儀）。同じシードは同じ値（決定論）', () => {
     const base = world('alpha');
     const hi = recalibrateWorld(base, { manaOutput: 2 });
-    const again = generateWorld({ seed: 'alpha' });
+    const again = generateWorld({ seed: 'alpha', terrainVersion: 3 });
     for (let i = 0; i < g.N; i += 37) {
       expect(hi.mana.waterMana[i]).toBeCloseTo(base.mana.waterMana[i] * 2, 3);
       expect(again.mana.waterMana[i]).toBe(base.mana.waterMana[i]);

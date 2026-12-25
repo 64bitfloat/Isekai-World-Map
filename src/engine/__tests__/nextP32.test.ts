@@ -18,7 +18,7 @@ import { UNMODELED_RECORD_TERMS } from '../claimAudit';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 const YEARS = [500, 1000, 1500, 2000, 2500, 3000];

@@ -19,9 +19,9 @@ import { explainWealth } from '../wealth';
 import { generateWorld } from '../world';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 let cached30: History | undefined;
-const old30 = () => (cached30 ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
+const old30 = () => (cached30 ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalV30: true }));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 
 it('歴史の計算が変わったので版 31 以上。乱数の引き方は変えていないので乱数版は 4 のまま', () => {
@@ -107,12 +107,12 @@ describe('歴史の中の売買', () => {
     expect(plus).toBeGreaterThan(0); expect(minus).toBeGreaterThan(0);
   });
   it('売買を計算しない設定では、売買・損耗・対価がどれも 0', () => {
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }), { crystalTrade: false }), L = h.snapshots.at(-1)!.crystalLedger;
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalTrade: false }), L = h.snapshots.at(-1)!.crystalLedger;
     expect(h.snapshots.every((s) => s.crystalDeals.length === 0 && s.crystalIncome.every((v) => v === 0))).toBe(true);
     expect([L.traded, L.lost]).toEqual([0, 0]);
   });
   it('保存: 版 30 の保存は読めて、版の違いを示す。選択の再生で同じ売買になる', () => {
-    const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 }), world = buildPhase1(spec), s = new HistorySession(world, spec);
     s.advance({ untilYear: 600 }, { auto: true });
     const save = parseSave(JSON.parse(JSON.stringify(s.save())))!, again = HistorySession.restore(world, save);
     expect(saveMismatch(save)).toBeNull(); expect(save.engine).toBe(HISTORY_ENGINE_VERSION);

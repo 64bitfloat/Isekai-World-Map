@@ -19,7 +19,7 @@ import { amountText, signedAmount } from '../wealth';
 import { generateWorld } from '../world';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 const fields = (h: History) => saltFieldsOf(h).flatMap((f, i) => (f ? [{ f, i }] : []));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const BAD = /繁栄|衰退|荒廃|崩壊|滅|NaN|Infinity|undefined|null/;
@@ -91,14 +91,14 @@ describe('歴史の中の塩分', () => {
     expect(u.saltLoss).toBeGreaterThan(0); expect(u.fed / ((u.capacity - u.saltLoss) * u.farmFrac * (1 + MAGI_YIELD * u.magi))).toBeCloseTo(1, 9);
   });
   it('止めると塩分はどこにもなく、版 30 の計算でも 0', () => {
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }), { salinity: false });
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { salinity: false });
     expect(h.snapshots.every((s) => s.salinity.every((v) => v === 0))).toBe(true);
     expect(nationSaltText(nationSalt(h, alive(h, 3000)[0], 3000)!)).not.toMatch(BAD);
   });
 });
 
 it('保存: 選択の再生で同じ塩分になる。塩分そのものは保存に書かない。版 32 の保存は読めて、版の違いを示す', () => {
-  const spec = newPhase1({ seed: 'isekai' }), world = buildPhase1(spec), s = new HistorySession(world, spec);
+  const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 }), world = buildPhase1(spec), s = new HistorySession(world, spec);
   s.advance({ untilYear: 900 }, { auto: true });
   const raw = JSON.stringify(s.save()), save = parseSave(JSON.parse(raw))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => x.history!.snapshots.map((q) => [[...q.salinity], [...q.population]]);
   expect(raw).not.toContain('salinity');

@@ -18,7 +18,7 @@ import { NARROW_QUERY, scrollEdges } from '../../components/ui';
 import { useWorldStore } from '../../store/useWorldStore';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 /** 幅を決めて静的に描く（静的な描画はストアの初期の状態を読むので、差し込んで描く） */
 const html = (el: ReactElement, st: Record<string, unknown> = {}, width = 1300) => {
   vi.stubGlobal('window', { matchMedia: (q: string) => ({ matches: q === NARROW_QUERY && width < 640 }) });

@@ -19,7 +19,7 @@ import { buildPointContext } from '../../ai/context';
 import { NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE, NARRATIVE_SCOPE_NOTE, REPLY_NOTE, checkReply, parseTurn } from '../../ai/common';
 import type { Claim } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const Y = HISTORY_YEARS;
 
@@ -376,7 +376,7 @@ describe('R8 P1-4 遺跡: 成立・滅亡・前後の首都記録を別々の根
     pickMemo = reusePick(h) ?? null;
     for (const seed of PICK_SEEDS) {
       if (pickMemo) break;
-      pickMemo = reusePick(simulateHistory(generateWorld({ seed }))) ?? null;
+      pickMemo = reusePick(simulateHistory(generateWorld({ seed, terrainVersion: 3 }))) ?? null;
     }
     if (pickMemo && pickMemo.hh !== h) console.info(`[loopR8] 遺跡の反例: isekai に例がないため ${pickMemo.hh.world.params.seed} の歴史の例を使う（${pickMemo.hh.polities[pickMemo.r.polity]?.name} → ${pickMemo.hh.polities[pickMemo.u.polity]?.name}、${pickMemo.u.year} 年）`);
     return pickMemo;
@@ -488,7 +488,7 @@ describe('R8 P1-5 架空要素の範囲・地球の知見と仮定の区別・�
 // ------------------------------------------------------------------ 優先 3-6: 保存・再生の比較（fact・依存・役割を含む）
 describe('R8 P2-6 保存と再生: 選択ありの歴史を、計算値・依存・役割・全記録・選択の全項目で比べる', () => {
   it('選択あり（交互に選ぶ）で 800 年まで進め、保存 → JSON → 読み直し → 再生の前後で要約がすべて一致する。改ざんは要約の差で検出する', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const w = buildPhase1(spec);
     const s = new HistorySession(w, spec, AUDIT_POLICY);
     for (let n = 0; n < 50_000; n++) {

@@ -10,9 +10,9 @@ import { politiesAt } from '../history';
 import { buildPointContext } from '../../ai/context';
 
 const SEED = 'isekai';
-const w0 = generateWorld({ seed: SEED, manaOutput: 0 });
-const w1 = generateWorld({ seed: SEED, manaOutput: 1 });
-const w4 = generateWorld({ seed: SEED, manaOutput: 4 });
+const w0 = generateWorld({ seed: SEED, manaOutput: 0, terrainVersion: 3 });
+const w1 = generateWorld({ seed: SEED, manaOutput: 1, terrainVersion: 3 });
+const w4 = generateWorld({ seed: SEED, manaOutput: 4, terrainVersion: 3 });
 const h1 = simulateHistory(w1);
 const h4 = simulateHistory(w4);
 const deposits = (w: typeof w1) => w.resources.manaCrystal.reduce((n, v) => n + (v >= DEPOSIT_THRESHOLD ? 1 : 0), 0);

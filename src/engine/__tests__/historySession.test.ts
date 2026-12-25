@@ -5,7 +5,7 @@ import { CAUSE_NAME, FACTORS, causePressure, factorOfMotive, groupByCause, logis
 import { DEFAULT_POLICY, HistorySession } from '../historySession';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 
-const spec = newPhase1({ seed: 'isekai' });
+const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
 const world = buildPhase1(spec);
 const ALL = { ...DEFAULT_POLICY, all: true };
 

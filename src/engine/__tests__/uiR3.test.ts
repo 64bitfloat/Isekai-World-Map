@@ -32,7 +32,7 @@ async function reload() {
 }
 
 // 初期値以外の大陸（シードと海の割合を変える）
-const spec = newPhase1({ seed: 'r3-not-default', oceanFraction: 0.6 });
+const spec = newPhase1({ seed: 'r3-not-default', oceanFraction: 0.6, terrainVersion: 3 });
 const world = buildPhase1(spec);
 let s: HistorySession;
 beforeAll(() => {

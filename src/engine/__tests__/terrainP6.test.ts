@@ -26,7 +26,7 @@ const cache = new Map<string, World>();
 const world = (seed: string, terrainVersion?: 1 | 2 | 3) => {
   const key = `${seed}|${terrainVersion ?? ''}`;
   let w = cache.get(key);
-  if (!w) cache.set(key, (w = generateWorld({ seed, ...(terrainVersion ? { terrainVersion } : {}) })));
+  if (!w) cache.set(key, (w = generateWorld({ seed, terrainVersion: terrainVersion ?? 3 })));
   return w;
 };
 

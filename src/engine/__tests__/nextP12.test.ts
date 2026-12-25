@@ -17,7 +17,7 @@ import type { World } from '../../types/world';
 const g = getGrid();
 const worlds = new Map<string, World>();
 const world = (seed: string) => {
-  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed }));
+  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed, terrainVersion: 3 }));
   return worlds.get(seed)!;
 };
 const histories = new Map<string, History>();
@@ -202,7 +202,7 @@ describe('(b) 序盤（外洋航海の能力の成立前）に大洋横断は起
 describe('(d) 決定論', () => {
   it('同じ世界・同じ歴史用シードで同じ航路と出来事（別に作った同じシードの世界でも同じ）', () => {
     const a = hist('isekai');
-    const b = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const b = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     expect(JSON.stringify(b.oceanRoutes)).toBe(JSON.stringify(a.oceanRoutes));
     const pick = (h: History) => h.events.filter((e) => e.kind === 'voyage').map((e) => [e.year, e.title, e.chain.join('|')]);
     expect(pick(b)).toEqual(pick(a));

@@ -12,7 +12,7 @@ import { TEMPLATE_SUPPORT } from '../claimTemplateSupport';
 import { BIBLIO_CHECK, COMPOSITE_SPECIALTY_CLAIMS, MEDIEVAL_IMPLEMENTATION_SCOPE, SPECIALTY_SOURCES, formatMedievalAudit, medievalAudit } from '../medievalAudit';
 import type { Claim, ClaimSlot } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const H0 = h;
 const withEvent = (k: number, e: HistEvent, hh: History = h): History => ({ ...hh, events: hh.events.map((x, i) => (i === k ? e : x)) });
@@ -152,7 +152,7 @@ describe('R12 P1-1 同定用の計算値を元の計算状態（計算に使っ�
     };
     let h = H0;
     let rs: { k: number; s: number; x: ClaimSlot };
-    try { rs = findSlotStep('religion', pred(h)); } catch { h = simulateHistory(generateWorld({ seed: 'alpha' })); rs = findSlotStep('religion', pred(h), h); }
+    try { rs = findSlotStep('religion', pred(h)); } catch { h = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 })); rs = findSlotStep('religion', pred(h), h); }
     const e = h.events[rs.k];
     const x = rs.x;
     expect(x.year).toBe(e.year); // 同じ年の値（前回は前の年だけを記録と照合していた）

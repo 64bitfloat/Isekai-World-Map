@@ -14,7 +14,7 @@ import { DIGEST_SCOPE, digestDiff, historyDigest } from '../historyDigest';
 import { NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE } from '../../ai/common';
 import type { Claim } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const Y = HISTORY_YEARS;
 const nm = (p: number) => h.polities[p].name;

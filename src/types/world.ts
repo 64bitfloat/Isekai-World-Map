@@ -13,6 +13,9 @@ export type Vec3 = [number, number, number];
 export const GRID_W = 256;
 export const GRID_H = 128;
 
+/** 地形の生成バージョン（説明は engine/elevation.ts） */
+export type TerrainVersion = 1 | 2 | 3 | 4;
+
 export interface WorldParams {
   seed: string;
   /** 目標海洋面積比率（0.55〜0.85, 既定 0.70）→ 海面水準 h_sea を自動キャリブレーション */
@@ -26,13 +29,14 @@ export interface WorldParams {
   /** 主要プレート枚数（5〜14）。小プレート2〜3枚は自動追加 */
   plateCount: number;
   /**
-   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は DEFAULT_PARAMS の版（今は 3。1・2 は同じ大陸図を作り直す再現用に選べる）、
+   * 地形の生成バージョン（engine/elevation.ts の TerrainVersion）。新しい世界は DEFAULT_PARAMS の版（今は 4。1〜3 は同じ大陸図を作り直す再現用に選べる）、
    * この項目のない古い保存は 1 として読む（同じシードで同じ大陸図を作り直せるように）
    */
-  terrainVersion: 1 | 2 | 3;
+  terrainVersion: TerrainVersion;
   /**
    * 地形モデル 3: 超大陸の分裂開始から現在までの時間 [Myr]（剛体回転で一気に進める。既定 DEFAULT_DRIFT_MYR）。
-   * 版 1・2 では使わない。この項目のない古い保存は既定値で読む
+   * 版 1・2 では使わない。この項目のない古い保存は既定値で読む。
+   * 版 4 ではシードから決まり（supercontinent.ts seedDriftMyr）、ここに値があっても使わない。作った世界の params には使った値が入る
    */
   driftMyr?: number;
 }
@@ -49,9 +53,8 @@ export const DEFAULT_PARAMS: WorldParams = {
   moisture: 1.0,
   manaOutput: 1.0,
   plateCount: 9,
-  // 新しい世界の既定は地形モデル 3（次の作業 4 周目で 2 から切り替え。docs/fix-report.md）。古い保存の版の欠落は版 1 として読む（historySession.ts parseSave・useWorldStore.ts parseResume）
-  terrainVersion: 3,
-  driftMyr: DEFAULT_DRIFT_MYR,
+  // 新しい世界の既定は地形モデル 4（次の作業 55 周目で 3 から切り替え。生成した時点で分裂済み。docs/fix-report.md）。古い保存の版の欠落は版 1 として読む（historySession.ts parseSave・useWorldStore.ts parseResume）
+  terrainVersion: 4,
 };
 
 export const BoundaryType = {
@@ -196,13 +199,27 @@ export interface PaleoFields {
   riftKm: Float32Array;
   /** 超大陸の中心（初期配置。単位ベクトル） */
   center: Vec3;
-  /** 分裂の途中経過の大陸地殻（0 = 超大陸、0.5 = 中間、1 = 現在）。地史表示用。プレビューのみで計算には使わない */
-  snapshots: { t: number; myr: number; land: Uint8Array }[];
+  /** 分裂の始まりの状態。巻き戻し再生（engine/paleoReplay.ts）の表示だけに使う */
+  replay: BreakupReplay;
   /** 判定に通った試行番号（0 始まり）と、試行の指標 */
   attempt: number;
   metrics: SupercontinentMetrics;
   /** 真の極移動の近似で地球全体を回した角度 [度]（0 = 回していない。supercontinent.ts choosePolarWander） */
   polarWanderDeg: number;
+  /** 地形モデル 4: 標高から決まる陸（既定の海洋面積 7 割のとき）の、大きな陸塊の数と最大の割合（生成した時点の値） */
+  land?: { masses: number; largestShare: number };
+}
+
+/** 分裂の始まりの状態と運動。これを driftMyr だけ剛体回転させたものが、生成した大陸地殻 */
+export interface BreakupReplay {
+  /** 分裂中のプレート（極・角速度は一定。再編後の現在のプレート World.plates とは別） */
+  plates: Plate[];
+  /** 分裂の始まりのプレートの範囲と大陸地殻率 */
+  plateId: Int16Array;
+  crust: Float32Array;
+  driftMyr: number;
+  /** 真の極移動の近似の回転行列（3×3、行ごと。null = 回していない） */
+  polarWander: number[] | null;
 }
 
 /** 超大陸の分裂後の指標（引き直しの判定に使う。閾値は supercontinent.ts の SUPER_CRITERIA） */

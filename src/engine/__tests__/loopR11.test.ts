@@ -12,7 +12,7 @@ import { NARRATIVE_HISTORY_DETAIL, NARRATIVE_HISTORY_NOTE } from '../../ai/commo
 import { SPECIALTY_SOURCES, BIBLIO_CHECK, formatMedievalAudit, medievalAudit } from '../medievalAudit';
 import type { Claim, ClaimSlot } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const withEvent = (k: number, e: HistEvent, hh: History = h): History => ({ ...hh, events: hh.events.map((x, i) => (i === k ? e : x)) });
 const findK = (pred: (e: HistEvent, k: number) => boolean) => h.events.findIndex(pred);

@@ -100,8 +100,8 @@ describe.skipIf(!RUN)('ループ 7 の監査の実出力', () => {
     const L = header('ループ 7 の棚卸し（実出力）');
     L.push('対象: seed isekai・alpha・beta（歴史用シード = 世界のシード、選択はすべて乱数）の全期間と、seed isekai で全分岐点を提示し「交互（pick・multi・random）」で選んだ歴史（1500 年まで）。', '',
       '3〜4 つの歴史で 0 件であることは、全 seed・全分岐で 0 件であることの保証ではない。', '', CONDITION_AUDIT_SCOPE_NOTE, '');
-    for (const seed of ['isekai', 'alpha', 'beta']) L.push(...inventory(`seed ${seed}（選択なし）`, simulateHistory(generateWorld({ seed }))));
-    const spec = newPhase1({ seed: 'isekai' });
+    for (const seed of ['isekai', 'alpha', 'beta']) L.push(...inventory(`seed ${seed}（選択なし）`, simulateHistory(generateWorld({ seed, terrainVersion: 3 }))));
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, AUDIT_POLICY);
     runChoices(s, 1500, CHOOSERS['交互（pick・multi・random）']);
     L.push(...inventory(`seed isekai（選択あり: 交互、1500 年まで、選択 ${s.choices.length} 件）`, s.history!));
@@ -117,7 +117,7 @@ describe.skipIf(!RUN)('ループ 7 の監査の実出力', () => {
     for (const k of DECISION_KINDS) seen.set(k, new Set());
     const problems: string[] = [];
     for (const seed of ['isekai', 'alpha']) {
-      const spec = newPhase1({ seed });
+      const spec = newPhase1({ seed, terrainVersion: 3 });
       const w = buildPhase1(spec);
       const base = new HistorySession(w, spec, { ...AUDIT_POLICY });
       base.advance({ untilYear: 1200 }, { auto: true });
@@ -175,7 +175,7 @@ describe.skipIf(!RUN)('ループ 7 の監査の実出力', () => {
     for (const r of rows) for (const b of r.boundary ?? []) L.push(`| ${r.name} | ${b.input} | ${b.value} |`);
     L.push('', '## 一覧', '', formatMedievalAudit(rows), '');
     for (const seed of ['isekai', 'alpha', 'beta']) {
-      const h = simulateHistory(generateWorld({ seed }));
+      const h = simulateHistory(generateWorld({ seed, terrainVersion: 3 }));
       const scan = excludedTechScan(h);
       L.push(`## 探索（seed ${seed} の年代記）`, '', `探した語: ${scan.searched.join('・')}`, `該当: ${scan.hits.length} 件`, ...scan.hits.map((x) => `- ${x.term}（${x.where}）: ${cell(x.text)}`), '');
       if (seed === 'isekai') L.push('### 監査の範囲', '', formatAuditScope(rows, h), '');
@@ -190,7 +190,7 @@ describe.skipIf(!RUN)('ループ 7 の監査の実出力', () => {
       '| seed | マナ | 州 | 魔石鉱床の州 | 聖地度 > 0.5 の州 | 戦争 | 聖戦の動機 | 聖地の動機 | 魔石の動機の戦争 | 枯渇 | 魔導の衰退 | 教国 | 辺境伯領 | 魔導国 | 王国 | 3000 年の国 | 宗教（種類: 数） |', '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const seed of ['isekai', 'alpha', 'beta']) {
       for (const manaOutput of [0, 1, 4]) {
-        const w = generateWorld({ seed, manaOutput });
+        const w = generateWorld({ seed, manaOutput, terrainVersion: 3 });
         const h = simulateHistory(w);
         const P = h.map.provinces;
         const wars = h.events.filter((e) => e.kind === 'war');

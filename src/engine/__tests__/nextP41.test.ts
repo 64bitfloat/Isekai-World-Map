@@ -28,7 +28,7 @@ import { useWorldStore } from '../../store/useWorldStore';
 
 let cached: History | undefined;
 // 実例・分布を固定した試験なので、次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史）で読む。版 31 の歴史は監査（6 シード）で確かめる
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' }), { crystalV30: true }));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalV30: true }));
 /** 静的な描画はストアの初期の状態を読むので、初期の状態に差し込んで描く */
 const render = (el: ReactElement, st: Record<string, unknown>) => {
   const init = useWorldStore.getInitialState() as unknown as Record<string, unknown>, keep = { ...init };
@@ -79,7 +79,7 @@ describe('同じ名前の宗教', () => {
     for (const t of bookTexts(b)) expect(t.text).not.toMatch(/undefined|NaN/);
   });
   it('分岐のカード: 国教の名前を、カードの計算値の宗教から決める', () => {
-    const it = historyRun(generateWorld({ seed: 'isekai' }), { crystalV30: true });
+    const it = historyRun(generateWorld({ seed: 'isekai', terrainVersion: 3 }), { crystalV30: true });
     let h: History | undefined, n = 0;
     for (let r = it.next(); !r.done; r = it.next()) {
       if (r.value.type !== 'decision') { h = r.value.history; if (r.value.year >= 1900) break; continue; }

@@ -21,7 +21,7 @@ const hist = (seed: string) => {
   // 次の作業 22 周目追補: 版 29 で陸の人の移動が既定になった。この試験の固定値は版 28 の歴史（移動なし）の実測なので、
   // 移動なし（migration: false）の歴史で確かめる（移動なしの歴史は版 28 と同じ。移動ありの既定の歴史は nextP22・nextP22b）
   // 次の作業 49 周目（版 31）: 21 周目までの歴史の数を固定した試験なので、魔石の計算も当時のもの（crystalV30）で読む
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed }), { migration: false, crystalV30: true }));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 }), { migration: false, crystalV30: true }));
   return histories.get(seed)!;
 };
 /** 17〜19 周目と同じ歴史（版 28。版 29 以降は移動なしの歴史）の戦争の数。20 周目は歴史を変えない */

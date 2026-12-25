@@ -91,7 +91,7 @@ describe('15 周目: 付け直しの条件の境界（合成の記録）', () =>
 });
 
 describe('15 周目: 実際の歴史（isekai・alpha）', () => {
-  const HS = ['isekai', 'alpha'].map((seed) => simulateHistory(generateWorld({ seed })));
+  const HS = ['isekai', 'alpha'].map((seed) => simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   it('付け直しはどのシードでも起き、付け直した記録はすべて記録から独立に計算し直した境目の条件を満たす', () => {
     for (const h of HS) {
       const gz = buildGazetteer(h);
@@ -174,7 +174,7 @@ describe('15 周目: 実際の歴史（isekai・alpha）', () => {
     expect(t).toContain(`境目 ${CITY_RENAME.capPop / 1e4} 万人以上`);
   });
   it('地誌と由来の説明を作っても歴史（記録・出来事）は変わらない', () => {
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     const sig = (x: History) => `${x.events.length}|${x.snapshots.length}|${x.snapshots.reduce((a, s) => a + s.population.reduce((p, v) => p + v, 0) + s.owner.reduce((p, v) => p + v, 0), 0)}`;
     const before = sig(h);
     const gz = buildGazetteer(h);
@@ -186,7 +186,7 @@ describe('15 周目: 実際の歴史（isekai・alpha）', () => {
 
 describe('15 周目: 年送り・保存再生', () => {
   it('年送り: 進める前に決まった名前・付け直しは、さらに進めた歴史でも同じ（付け直しは記録の順にだけ依る）', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 120 });
     const yA = s.history!.snapshots[s.history!.snapshots.length - 1].year;
@@ -201,7 +201,7 @@ describe('15 周目: 年送り・保存再生', () => {
     }
   }, 300_000);
   it('保存再生: 保存（JSON）から再開した歴史でも、付け直しの記録と表示年の名前は同じ（保存の形は変えていない）', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 200 });
     const save = parseSave(JSON.parse(JSON.stringify(s.save())))!;
@@ -217,7 +217,7 @@ describe('15 周目 余裕分 1: 年代記の航路の出来事から該当航�
   it('発見・植民・交易の出来事の年に、その出来事の最初の国を選ぶと、その航路の線が出る（上限で省かれた分は件数に数える）', async () => {
     const { voyagePairs } = await import('../../renderer/voyageRoutes');
     for (const seed of ['isekai', 'alpha']) {
-      const h = simulateHistory(generateWorld({ seed }));
+      const h = simulateHistory(generateWorld({ seed, terrainVersion: 3 }));
       const evs = h.events.filter((e) => e.kind === 'voyage' && e.polities.length && e.voyage && ['discover', 'colony', 'trade'].includes(e.voyage.stage)); // 17周目の漂着（route=-1・線を描かない）と初接触は対象外
       expect(evs.length).toBeGreaterThan(0);
       for (const e of evs) {
@@ -230,7 +230,7 @@ describe('15 周目 余裕分 1: 年代記の航路の出来事から該当航�
   // その年は出来事に記録された国でも線を出し、関わりのない国・次の年には出さない
   it('交易の出来事の国が、その年の終わりに港も到着の州も持っていなくても、その年の航路の線が出る（次の年と、関わりのない国には出ない）', async () => {
     const { voyagePairs } = await import('../../renderer/voyageRoutes');
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     const e = h.events.find((x) => x.kind === 'voyage' && x.voyage?.stage === 'trade' && x.polities.length > 1)!;
     expect(e).toBeDefined();
     const r = h.oceanRoutes![e.voyage!.route];

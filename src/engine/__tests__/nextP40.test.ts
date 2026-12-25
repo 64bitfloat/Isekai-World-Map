@@ -21,7 +21,7 @@ import { term } from '../../components/terms';
 import { Chain } from '../../components/NationTab';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 const alive = (h: History, y: number) => h.polities.map((p) => p.id).filter((id) => snapshotAt(h, y).capital[id] >= 0);
 
 describe('版', () => {
@@ -38,7 +38,7 @@ describe('分岐カードの主な動機', () => {
   });
 
   const upTo = (year: number): Decision[] => {
-    const it = historyRun(generateWorld({ seed: 'isekai' })), out: Decision[] = [];
+    const it = historyRun(generateWorld({ seed: 'isekai', terrainVersion: 3 })), out: Decision[] = [];
     for (let r = it.next(); !r.done; r = it.next()) {
       if (r.value.type === 'decision') { if (r.value.decision.kind === 'war') out.push(r.value.decision); }
       else if (r.value.year >= year) break;

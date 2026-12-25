@@ -8,8 +8,8 @@ import { provinceEnv, provinceSuitability, specialtiesOf } from '../specialties'
 import { languageOf, lineageOf } from '../language';
 import { overlayKeys } from '../../renderer/politicalRenderer';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 
 describe('1. 矛盾の解消', () => {
   it('戦争の後の併合は「戦わずに」と書かず、同じ年の同じ 2 国の戦争（攻撃側の勝利）を伴う', () => {

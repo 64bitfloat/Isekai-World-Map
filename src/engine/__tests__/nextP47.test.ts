@@ -17,7 +17,7 @@ import { buildTextbook, checkTextbook, lastSeat } from '../textbook';
 import { generateWorld } from '../world';
 
 let cached: History | undefined;
-const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
+const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 })));
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 /** 評価や意識の断定に読める語 */
 const CLAIMY = /繁栄|衰退|栄え|停滞|受け継い|伝統|愛国|誇り|同化|弾圧|NaN|Infinity|undefined|null/;

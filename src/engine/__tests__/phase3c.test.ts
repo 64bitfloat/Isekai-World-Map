@@ -9,7 +9,7 @@ import { HISTORY_STEP, HISTORY_YEARS, politiesAt, simulateHistory, snapshotAt, t
 const SEEDS = ['isekai', 'alpha', 'nova'];
 const worlds = new Map<string, World>();
 const world = (s: string) => {
-  if (!worlds.has(s)) worlds.set(s, generateWorld({ seed: s }));
+  if (!worlds.has(s)) worlds.set(s, generateWorld({ seed: s, terrainVersion: 3 }));
   return worlds.get(s)!;
 };
 const hist = (s: string): History => simulateHistory(world(s));
@@ -48,7 +48,7 @@ describe('州', () => {
 describe('歴史', () => {
   it('同じシードは同じ歴史', () => {
     const a = hist('isekai');
-    const b = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const b = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     expect(b.events.length).toBe(a.events.length);
     expect(Array.from(b.snapshots[b.snapshots.length - 1].owner)).toEqual(Array.from(a.snapshots[a.snapshots.length - 1].owner));
   });
@@ -176,7 +176,7 @@ describe('交易と帝国', () => {
     const endShare = new Map<string, number>();
     const measure = (seed: string) => {
       // SEEDS 以外の世界と歴史は残さない（1 本で数百 MB）
-      const h = SEEDS.includes(seed) ? hist(seed) : simulateHistory(generateWorld({ seed }));
+      const h = SEEDS.includes(seed) ? hist(seed) : simulateHistory(generateWorld({ seed, terrainVersion: 3 }));
       const list = politiesAt(h, HISTORY_YEARS);
       const top = Math.max(...list.map((x) => x.provinces));
       /** 国が持つ州のうち、最大の国の割合（10 年ごと） */

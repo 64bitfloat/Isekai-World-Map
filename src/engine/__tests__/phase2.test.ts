@@ -15,7 +15,7 @@ import { RIVER_MAX_WIDTH, RIVER_MIN_WIDTH, riverWidth } from '../../renderer/riv
 const SEEDS = ['isekai', 'alpha', 'terra-42', '12345', 'nova', 'zephyr'];
 const worlds = new Map<string, World>();
 const world = (seed: string) => {
-  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed }));
+  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed, terrainVersion: 3 }));
   return worlds.get(seed)!;
 };
 const g = getGrid();

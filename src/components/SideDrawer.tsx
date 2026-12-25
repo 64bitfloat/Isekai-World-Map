@@ -114,7 +114,7 @@ const TABS: { id: DrawerTab; label: string; icon: LucideIcon; note: string }[] =
   { id: 'language', label: '言語', icon: Languages, note: '言語の一覧（選ぶと特徴・モデル言語・地名・魔族語）' },
   { id: 'religion', label: '宗教', icon: Sparkles, note: '宗教の一覧（選ぶと教義の核・起源・分布・関係）' },
   { id: 'point', label: '地点', icon: MapPin, note: '地図で選んだ地点の物理データと AI 対話' },
-  { id: 'stats', label: '統計', icon: BarChart3, note: '国と土地・標高・気候・水文の集計' },
+  { id: 'stats', label: '統計', icon: BarChart3, note: '大陸の分裂の再生と、国と土地・標高・気候・水文の集計' },
   { id: 'history', label: '履歴', icon: ScrollText, note: '選択の履歴と最近の出来事' },
   { id: 'settings', label: '設定', icon: Settings2, note: '保存・自動と手動・惑星パラメータ' },
 ];

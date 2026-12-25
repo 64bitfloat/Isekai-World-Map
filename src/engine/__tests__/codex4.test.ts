@@ -9,10 +9,10 @@ import { eventClaims } from '../claims';
 import { DEPOSIT_THRESHOLD } from '../resources';
 import { provinceAvailableFrom, provinceEnv, provinceSuitability, specialtiesOf, specialtyHearth } from '../specialties';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 // 次の作業 6 周目: 地形モデル 3 の調整後の isekai・alpha には合流した音の事例がなくなった（空振りさせないため、事例のある beta を足した）
-const h3 = simulateHistory(generateWorld({ seed: 'beta' }));
+const h3 = simulateHistory(generateWorld({ seed: 'beta', terrainVersion: 3 }));
 
 const base: Phonology = {
   consonants: ['p', 'b', 'm', 'w', 'f', 'v', 't', 'd', 'n', 'k', 'g', 'ŋ', 's', 'l', 'j', 'h'], vowels: ['i', 'e', 'a', 'o', 'u'],

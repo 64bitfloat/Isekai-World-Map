@@ -16,7 +16,7 @@ import { explainWealth } from '../wealth';
 import { DEMON_MAGIC_MIN, magicKindOf, nationTraits, MAGIC_LABEL } from '../nationTraits';
 import { numbersIn, verifyEventRecord } from '../claimAudit';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
 const P = h.map.provinces;
 const O = P.map((_, i) => demonOrigin(h.world, P, i));
 const YEARS = [1000, 2000, HISTORY_YEARS];
@@ -249,7 +249,7 @@ describe('1c 政体判定: 魔導国の成立条件に魔石の産地と魔族�
   });
 
   it('決定論: 同じシードで同じ歴史（魔族の発生は世界だけで決まる）', () => {
-    const h2 = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h2 = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     expect(h2.polities.map((p) => `${p.kind}:${(p.basis ?? []).join('+')}`)).toEqual(h.polities.map((p) => `${p.kind}:${(p.basis ?? []).join('+')}`));
     const a = h.snapshots.at(-1)!, b = h2.snapshots.at(-1)!;
     expect(Array.from(b.magiWealth)).toEqual(Array.from(a.magiWealth));

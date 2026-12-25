@@ -12,7 +12,7 @@ import { ERROR_TITLE, parseTurn, type AiErrorKind } from '../common';
 import { askGemini } from '../gemini';
 import { ask, emptyHistory, getApiKey, getModel, getProvider, setApiKey, setProvider } from '../provider';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const history = simulateHistory(world);
 const g = getGrid();
 const year = HISTORY_YEARS;
@@ -161,8 +161,8 @@ describe('地点の記録（保存 → 再訪で再表示）', () => {
   });
 
   it('同じ条件で生成し直した世界は同じ識別子になり、別の世界の記録とは混ざらない', () => {
-    expect(worldKey(generateWorld({ seed: 'isekai' }))).toBe(key);
-    expect(worldKey(generateWorld({ seed: 'alpha' }))).not.toBe(key);
+    expect(worldKey(generateWorld({ seed: 'isekai', terrainVersion: 3 }))).toBe(key);
+    expect(worldKey(generateWorld({ seed: 'alpha', terrainVersion: 3 }))).not.toBe(key);
     const st = memStorage();
     saveRecord(rec({ name: { value: 'X', why: '', evidence: [] } }), st);
     expect(loadRecords('別の世界', st)).toEqual({});

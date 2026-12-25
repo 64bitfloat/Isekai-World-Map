@@ -12,7 +12,7 @@ import { merchantFoundingNote, merchantWaterProvince } from '../nationTraits';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 const byIdOf = (e: HistEvent) => new Map((e.facts ?? []).filter((f) => f.id).map((f) => [f.id!, f]));
@@ -164,7 +164,7 @@ describe('独立した国の首都 = 独立後の領内の最適合地（新国�
   });
 
   it('決定論: 同じ世界・同じ歴史用シードで同じ独立の首都の列', () => {
-    const w = generateWorld({ seed: 'alpha' });
+    const w = generateWorld({ seed: 'alpha', terrainVersion: 3 });
     const a = simulateHistory(w, { historySeed: 'p9-repeat' });
     const b = simulateHistory(w, { historySeed: 'p9-repeat' });
     const caps = (x: History) => x.events.filter((e) => e.kind === 'secession').map((e) => `${e.year}:${e.province}>${e.capital}`).join(',');

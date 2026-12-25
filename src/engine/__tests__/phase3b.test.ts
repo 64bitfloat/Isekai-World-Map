@@ -12,14 +12,14 @@ import { Limit } from '../ecology';
 const SEEDS = ['isekai', 'alpha', 'nova', 'terra-42'];
 const cache = new Map<string, World>();
 const world = (s: string) => {
-  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s }));
+  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s, terrainVersion: 3 }));
   return cache.get(s)!;
 };
 const g = getGrid();
 
 describe('シード', () => {
   it('同じシードは同じ世界、違うシードは違う地形', () => {
-    const a = generateWorld({ seed: 'isekai' });
+    const a = generateWorld({ seed: 'isekai', terrainVersion: 3 });
     expect(Array.from(a.elevation)).toEqual(Array.from(world('isekai').elevation));
     const b = world('alpha');
     let diff = 0;

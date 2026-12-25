@@ -11,7 +11,7 @@ const YEARS = [1000, 2000, 3000];
 const histories = new Map<string, History>();
 const hist = (seed: string, terrainVersion?: 2) => {
   const key = terrainVersion ? `${seed}|t${terrainVersion}` : seed;
-  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld(terrainVersion ? { seed, terrainVersion } : { seed })));
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed, terrainVersion: terrainVersion ?? 3 })));
   return histories.get(key)!;
 };
 /**

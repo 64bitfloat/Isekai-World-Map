@@ -31,7 +31,7 @@ import { Noise3D } from './noise';
 import { advectPlates, assignSubductionRoles, computeBoundaries, computePlateAreas, generatePlates } from './plates';
 import { Rng } from './random';
 import { getGrid, sphereBlur } from './sphere';
-import { accreteLostCrust, buildSupercontinent, clampDrift, distanceFrom } from './supercontinent';
+import { accreteLostCrust, BREAKUP_V3, BREAKUP_V4, buildSupercontinent, clampDrift, distanceFrom, seedDriftMyr, supercontinentMetrics, type SupercontinentResult } from './supercontinent';
 import { computeSecondary } from './landforms';
 
 export const DEEP_TIME_STEP_MYR = 50;
@@ -55,14 +55,15 @@ function terrainNoise(seed: string): Noise3D {
   return new Noise3D(new Rng(seed).fork('terrain'));
 }
 
-/** 地形モデル 3 の分裂時間 [Myr]（未設定・範囲外は既定値・範囲の端） */
+/** 分裂時間 [Myr]。地形モデル 4 はシードから決まる。3 は指定の値（未設定・範囲外は既定値・範囲の端） */
 export function driftMyrOf(params: Partial<WorldParams>): number {
+  if (params.terrainVersion === 4) return seedDriftMyr(params.seed ?? DEFAULT_PARAMS.seed);
   return clampDrift(params.driftMyr, DEFAULT_DRIFT_MYR, DRIFT_MYR_RANGE);
 }
 
 export function generateWorld(input: Partial<WorldParams> = {}): World {
   const params: WorldParams = { ...DEFAULT_PARAMS, ...input };
-  if ((params.terrainVersion ?? 1) === 3) return generateWorldV3(params);
+  if ((params.terrainVersion ?? 1) >= 3) return generateWorldV3(params);
   const grid = getGrid();
   const rng = new Rng(params.seed);
   const noise = terrainNoise(params.seed);
@@ -140,15 +141,54 @@ function shellWorld(params: WorldParams, parts: Pick<World, 'plates' | 'plateId'
 }
 
 /**
- * 地形モデル 3: 超大陸の初期条件から driftMyr 後の大陸配置（supercontinent.ts）→ 基盤（地形モデル 2 と同じ式）
+ * 地形モデル 3・4: 超大陸の初期条件から driftMyr 後の大陸配置（supercontinent.ts）→ 基盤（地形モデル 2 と同じ式）
  * → テクトニクス隆起 + 成因タグ付きの二次地形（landforms.ts）→ 校正
  */
 function generateWorldV3(input: WorldParams): World {
   const params: WorldParams = { ...input, driftMyr: driftMyrOf(input) };
   const grid = getGrid();
-  const N = grid.N;
   const noise = terrainNoise(params.seed);
-  const sc = buildSupercontinent(params.seed, grid, noise, params.plateCount, params.driftMyr!);
+  const v4 = params.terrainVersion === 4;
+  const rule = v4 ? BREAKUP_V4 : BREAKUP_V3;
+  const attempt = (from: number) => buildSupercontinent(params.seed, grid, noise, params.plateCount, params.driftMyr!, rule, from);
+  let sc = attempt(0);
+  let world = terrainV3(params, sc, noise);
+  // 地形モデル 4: 海面を決めた後の陸でも分裂済みの条件を満たすまで、次の試行へ進む（浅い海で陸が続くと、大陸地殻は分かれていても地図では 1 つに見える）。
+  // 上限まで満たさなければ、陸の最大の割合が最も小さいものを採る。海洋面積の指定で大陸の配置まで変わらないように、既定の海洋面積（7 割）の陸で判定する
+  if (v4) {
+    const { minMasses, largestMax } = rule.criteria;
+    let best: World | null = null;
+    for (;;) {
+      const m = supercontinentMetrics(grid, standardLand(world));
+      const ok = m.masses >= minMasses && m.largestShare <= largestMax;
+      const p = world.paleo!;
+      p.land = { masses: m.masses, largestShare: m.largestShare };
+      p.metrics = { ...p.metrics, passed: p.metrics.passed && ok };
+      if (!best || p.metrics.passed || m.largestShare < best.paleo!.land!.largestShare) best = world;
+      if (p.metrics.passed || !sc.metrics.passed || sc.attempt + 1 >= rule.maxAttempts) break;
+      sc = attempt(sc.attempt + 1);
+      world = terrainV3(params, sc, noise);
+    }
+    world = best;
+  }
+  computeDerived(world);
+  return world;
+}
+
+/** 既定の海洋面積での陸（海面より高いセル）= 1。氷床の厚さは海面下を陸に変えないので、既定の海洋面積の世界では標高 0 m 以上と同じ */
+function standardLand(world: World): Float32Array {
+  let w = world;
+  if (world.params.oceanFraction !== DEFAULT_PARAMS.oceanFraction) {
+    w = { ...world, params: { ...world.params, oceanFraction: DEFAULT_PARAMS.oceanFraction } };
+    calibrateTerrain(w, 'quantile');
+  }
+  return Float32Array.from(w.heightNorm, (h) => (h >= w.seaLevel ? 1 : 0));
+}
+
+/** 分裂後の大陸配置から、基盤・隆起・海面までを決める（標高より先の気候などは computeDerived） */
+function terrainV3(params: WorldParams, sc: SupercontinentResult, noise: Noise3D): World {
+  const grid = getGrid();
+  const N = grid.N;
   const { plates, plateId, crust } = sc;
   const boundary = computeBoundaries(grid, plates, plateId);
   assignSubductionRoles(boundary, plates, plateId, crust);
@@ -168,10 +208,10 @@ function generateWorldV3(input: WorldParams): World {
   const world = shellWorld(params, { plates, plateId, crust, baseHeight, orogeny: sphereBlurField(orogeny), boundary });
   world.paleo = {
     suture: sc.suture, cratonEdge: sc.cratonEdge, riftKm: sc.riftKm, center: sc.center,
-    snapshots: sc.snapshots, attempt: sc.attempt, metrics: sc.metrics, polarWanderDeg: sc.polarWanderDeg,
+    replay: sc.replay, attempt: sc.attempt, metrics: sc.metrics, polarWanderDeg: sc.polarWanderDeg,
   };
   composeHeight(world, noise);
-  calibrate(world);
+  calibrateTerrain(world, 'quantile');
   return world;
 }
 
@@ -345,7 +385,7 @@ export function advanceDeepTime(world: World, dtMyr = DEEP_TIME_STEP_MYR): World
   const [crust, baseHeight, oro] = adv.fields;
 
   // 3) 衝突造山・新生海洋地殻・侵食（衝突造山の係数は版 3 で 0。DEEP_TIME の説明）
-  const v3 = (world.params.terrainVersion ?? 1) === 3;
+  const v3 = (world.params.terrainVersion ?? 1) >= 3;
   const collisionGain = v3 ? DEEP_TIME.collisionGain.v3 : DEEP_TIME.collisionGain.v1;
   for (let i = 0; i < N; i++) {
     if (adv.newCrust[i]) {

@@ -16,8 +16,8 @@ import { getGrid } from '../sphere';
 import { buildPointContext, meaningBefore, qty, type Evidence, type PointContext } from '../../ai/context';
 import { CHECK_SCOPE_NOTE, checkProposals, unsupportedQuantities } from '../../ai/common';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 const HS = [h, h2];
 const byLabel = (e: History['events'][number], prefix: string) => e.facts!.find((f) => f.label.startsWith(prefix));
 
@@ -322,7 +322,7 @@ describe('P2-8 監査の網羅範囲', () => {
 });
 
 describe('P2-9 選択肢ごとの結果差と保存・再生', () => {
-  const spec = newPhase1({ seed: 'isekai' });
+  const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
   const world = buildPhase1(spec);
   for (const kind of ['war', 'civilwar', 'secession'] as const) {
     it(`${kind}: 同じ状態から各選択肢を選ぶと、記録された選択どおりに結果が分かれ、保存・再生で同じになる`, () => {

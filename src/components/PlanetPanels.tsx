@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { useWorldStore } from '../store/useWorldStore';
-import { DEFAULT_DRIFT_MYR, DRIFT_MYR_RANGE, type WorldParams } from '../types/world';
+import { type WorldParams } from '../types/world';
 import { fmtPct } from './format';
 import { KOPPEN_INFO } from '../engine/climate';
 import { getGrid } from '../engine/sphere';
 import { Koppen, type World } from '../types/world';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { SectionTitle } from './ui';
+import { BreakupReplaySection } from './BreakupReplay';
 import { terrainVersionLabel } from './terms';
 import { MOUNTAIN_M, terrainStats } from '../engine/terrainStats';
 
@@ -139,30 +140,17 @@ export function PlanetParams() {
           onChange={set('plateCount')}
           onCommit={commitIfChanged('plateCount', () => generate())}
         />
-        {(params.terrainVersion ?? 1) === 3 && (
-          <Slider
-            label="超大陸の分裂からの時間"
-            value={params.driftMyr ?? DEFAULT_DRIFT_MYR}
-            min={DRIFT_MYR_RANGE[0]}
-            max={DRIFT_MYR_RANGE[1]}
-            step={10}
-            display={`${((params.driftMyr ?? DEFAULT_DRIFT_MYR) / 100).toFixed(1)} 億年`}
-            note="短いほど大陸がまとまり、長いほど散らばる（同じシードで再生成。分散の具合はシードの引き直しでも変わる）"
-            disabled={!!busy || locked}
-            onChange={set('driftMyr')}
-            onCommit={commitIfChanged('driftMyr', () => generate())}
-          />
-        )}
       </section>
   );
 }
 
-/** 惑星の統計（統計タブ）: 標高分布・気候区分・水文 */
+/** 惑星の統計（統計タブ）: 分裂の巻き戻し再生・標高分布・気候区分・水文 */
 export function PlanetStats() {
   const world = useWorldStore((s) => s.world);
   if (!world) return null;
   return (
     <>
+      <BreakupReplaySection />
         <section className="space-y-2">
           <SectionTitle>ヒュプソメトリー</SectionTitle>
           <Bar label="陸地比率" value={world.stats.landFraction} color="bg-emerald-500" />
@@ -185,7 +173,6 @@ export function PlanetStats() {
           </div>
         </section>
       <TerrainBias world={world} />
-      {world.paleo && <SupercontinentHistory world={world} />}
       <ClimateStats world={world} />
     </>
   );
@@ -222,61 +209,6 @@ function TerrainBias({ world }: { world: World }) {
       </div>
     </section>
   );
-}
-
-/** 地形モデル 3: 超大陸 → 分裂の途中 → 現在の大陸地殻（同じ剛体回転を途中の時間で止めたもの。プレビューのみ） */
-function SupercontinentHistory({ world }: { world: World }) {
-  const paleo = world.paleo!;
-  const m = paleo.metrics;
-  return (
-    <section className="space-y-1.5">
-      <SectionTitle>超大陸からの分裂</SectionTitle>
-      <div className="grid grid-cols-3 gap-1">
-        {paleo.snapshots.map((s) => (
-          <figure key={s.t} className="space-y-0.5">
-            <LandMask land={s.land} />
-            <figcaption className="text-center font-mono text-[10px] text-slate-400">{s.t === 0 ? '超大陸' : s.t === 1 ? '現在' : '分裂の途中'}（{s.myr === 0 ? '開始' : `${(s.myr / 100).toFixed(1)} 億年後`}）</figcaption>
-          </figure>
-        ))}
-      </div>
-      <div className="grid grid-cols-2 gap-1 font-mono text-[11px] text-slate-400">
-        <span>大陸地殻の割合</span>
-        <span className="text-right text-slate-200">{fmtPct(m.crustShare)}</span>
-        <span>高緯度（60° 超）の大陸</span>
-        <span className="text-right text-slate-200">{fmtPct(m.polarShare)}</span>
-        <span>大きな陸塊 / 最大の割合</span>
-        <span className="text-right text-slate-200">{m.masses} / {fmtPct(m.largestShare)}</span>
-        <span>判定（試行）</span>
-        <span className="text-right text-slate-200">{m.passed ? '合格' : '最良を採用'}（{paleo.attempt + 1} 回目）</span>
-        <span>真の極移動（地球全体の回転）</span>
-        <span className="text-right text-slate-200">{paleo.polarWanderDeg ? `${paleo.polarWanderDeg}°` : 'なし'}</span>
-      </div>
-      <p className="text-[10px] leading-snug text-slate-500">
-        プレートの運動はマントル対流から計算しておらず、与えた初期条件（超大陸の中心から外向き＋ばらつき）の一定の剛体回転です。裂ける位置は初期のプレート境界が前提です。
-      </p>
-    </section>
-  );
-}
-
-function LandMask({ land }: { land: Uint8Array }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const g = getGrid();
-  useEffect(() => {
-    const cv = ref.current;
-    const ctx = cv?.getContext('2d');
-    if (!cv || !ctx) return;
-    const img = ctx.createImageData(g.W, g.H);
-    for (let i = 0; i < g.N; i++) {
-      const o = i * 4;
-      const l = land[i] === 1;
-      img.data[o] = l ? 196 : 30;
-      img.data[o + 1] = l ? 170 : 58;
-      img.data[o + 2] = l ? 120 : 92;
-      img.data[o + 3] = 255;
-    }
-    ctx.putImageData(img, 0, 0);
-  }, [land, g]);
-  return <canvas ref={ref} width={g.W} height={g.H} className="h-auto w-full rounded" />;
 }
 
 function ClimateStats({ world }: { world: World }) {

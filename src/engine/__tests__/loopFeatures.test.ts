@@ -18,7 +18,7 @@ import { getGrid } from '../sphere';
 import { buildPointContext } from '../../ai/context';
 import { SCHEMA, checkNarrative, parseTurn } from '../../ai/common';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const Y = HISTORY_YEARS;
 
@@ -54,7 +54,7 @@ describe('1. 歴史用シード', () => {
   });
 
   it('保存・再開・書き出しの JSON に歴史シードが入り、読み込むと同じ歴史を再生する', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const w = buildPhase1(spec);
     const s = new HistorySession(w, spec, { ...DEFAULT_POLICY, tiers: [] }, 'saved-seed');
     s.advance({ turns: 30 });
@@ -71,7 +71,7 @@ describe('1. 歴史用シード', () => {
   });
 
   it('歴史シードのない以前の保存・壊れた値は、世界のシード（従来の歴史）として読む', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const w = buildPhase1(spec);
     const s = new HistorySession(w, spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 3 });
@@ -164,7 +164,7 @@ describe('2. モデル言語（人間語）', () => {
   });
 
   it('進行中の歴史（スナップショットが増える）では地誌を作り直す', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const w = buildPhase1(spec);
     const s = new HistorySession(w, spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 60 });

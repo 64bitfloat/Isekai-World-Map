@@ -10,7 +10,7 @@ import { RAIN_SHADOW_KM, explainCell, traceUpwind } from '../explain';
 const SEEDS = ['isekai', 'alpha', 'nova', 'terra-42'];
 const cache = new Map<string, World>();
 const world = (s: string) => {
-  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s }));
+  if (!cache.has(s)) cache.set(s, generateWorld({ seed: s, terrainVersion: 3 }));
   return cache.get(s)!;
 };
 const g = getGrid();

@@ -123,8 +123,8 @@ describe.skipIf(!RUN)('ループ 8・9 の監査の実出力', () => {
   it('棚卸し（3 世界・選択なし、1 世界・選択あり）', () => {
     const L = header(`ループ ${TAG.slice(1)} の棚卸し（実出力）`, 'seed isekai・alpha・beta（歴史用シード = 世界のシード、選択はすべて乱数）の全期間と、seed isekai で全分岐点を提示し交互（pick・multi・random）に選んだ歴史（1500 年まで）。');
     L.push('3〜4 つの歴史で 0 件であることは、全 seed・全分岐で 0 件であることの保証ではない。', '', CONDITION_AUDIT_SCOPE_NOTE, '');
-    for (const seed of ['isekai', 'alpha', 'beta']) L.push(...inventory(`seed ${seed}（選択なし）`, simulateHistory(generateWorld({ seed }))));
-    const spec = newPhase1({ seed: 'isekai' });
+    for (const seed of ['isekai', 'alpha', 'beta']) L.push(...inventory(`seed ${seed}（選択なし）`, simulateHistory(generateWorld({ seed, terrainVersion: 3 }))));
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, AUDIT_POLICY);
     for (let n = 0; n < 50_000; n++) {
       if (s.advance({ untilYear: 1500 }) !== 'card') break;
@@ -142,7 +142,7 @@ describe.skipIf(!RUN)('ループ 8・9 の監査の実出力', () => {
     const cov = auditCoverage(rows);
     L.push('## 登録元の網羅', '', '| 登録元 | 登録数 | 一覧にない |', '|---|---|---|', ...cov.map((c) => `| ${c.registry} | ${c.total} | ${c.missing.join('・') || 'なし'} |`), '');
     L.push('## 一覧（地球由来の知見と調整用の仮定を分け、知見の所在と出典の検証の状態を別に示す）', '', formatMedievalAudit(rows), '', GROUNDS_NOTE, '');
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     const display: { where: string; text: string }[] = [];
     h.events.forEach((x, k) => display.push({ where: `年代記 ev:${k}`, text: [x.title, ...x.chain, ...(x.facts ?? []).map((f) => f.label)].join(' ') }));
     for (const p of personsOf(h)) display.push({ where: `人物 ${p.id}`, text: [p.name, p.title, ...p.reasons.map((c) => c.text)].join(' ') });

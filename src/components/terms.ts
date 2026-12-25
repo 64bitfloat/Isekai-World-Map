@@ -1,5 +1,5 @@
 import { applyRenames, sayQuotes } from './names';
-import { DEFAULT_PARAMS } from '../types/world';
+import { DEFAULT_PARAMS, type TerrainVersion } from '../types/world';
 import { sayApart } from '../engine/wording';
 
 // 画面の言葉の整理。歴史の計算で使う「州」は、計算のために陸を区切った単位で、行政区分（統治単位）ではない。
@@ -24,10 +24,10 @@ export const term = (s: string): string => sayApart(applyRenames(sayQuotes(s))).
 export const fmtArea = (km2: number): string => (km2 >= 1e4 ? `${(km2 / 1e4).toFixed(km2 >= 1e6 ? 0 : 1)} 万km²` : `${Math.round(km2).toLocaleString()} km²`);
 
 /** 地形の生成の版の名前（選択・統計の表示）。新しい世界の既定の版（DEFAULT_PARAMS.terrainVersion）に「既定」、ほかの版に「再現用」を付ける */
-const TERRAIN_VERSION_NAME: Record<1 | 2 | 3, string> = { 1: '旧プレート', 2: '大陸核', 3: '超大陸の分裂' };
+const TERRAIN_VERSION_NAME: Record<TerrainVersion, string> = { 1: '旧プレート', 2: '大陸核', 3: '超大陸の分裂', 4: '分裂した大陸' };
 export const terrainVersionLabel = (v: number): string => {
-  const tv = (v === 2 || v === 3 ? v : 1) as 1 | 2 | 3;
+  const tv = (v === 2 || v === 3 || v === 4 ? v : 1) as TerrainVersion;
   return `${TERRAIN_VERSION_NAME[tv]}（${tv === DEFAULT_PARAMS.terrainVersion ? '既定' : '再現用'}）`;
 };
 /** 選択肢の並び（既定の版を先頭に、あとは新しい順） */
-export const TERRAIN_VERSION_ORDER: readonly (1 | 2 | 3)[] = [DEFAULT_PARAMS.terrainVersion, ...([3, 2, 1] as const).filter((v) => v !== DEFAULT_PARAMS.terrainVersion)];
+export const TERRAIN_VERSION_ORDER: readonly TerrainVersion[] = [DEFAULT_PARAMS.terrainVersion, ...([4, 3, 2, 1] as const).filter((v) => v !== DEFAULT_PARAMS.terrainVersion)];

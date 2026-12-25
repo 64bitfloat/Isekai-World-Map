@@ -16,7 +16,7 @@ const mem = new Map<string, string>();
   removeItem: (k: string) => void mem.delete(k),
 };
 
-const spec = newPhase1({ seed: 'isekai' });
+const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
 const world = buildPhase1(spec);
 
 let s: HistorySession;

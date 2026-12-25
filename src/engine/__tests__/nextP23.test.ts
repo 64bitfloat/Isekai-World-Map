@@ -16,11 +16,11 @@ import { auditOriginClaim } from '../claimAudit';
 const histories = new Map<string, History>();
 const hist = (seed: string, migration = true) => {
   const key = `${seed}:${migration}`;
-  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), migration ? {} : { migration: false }));
+  if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed, terrainVersion: 3 }), migration ? {} : { migration: false }));
   return histories.get(key)!;
 };
 /** 実例を固定した試験の歴史: 次の作業 49 周目より前の魔石の計算（crystalV30。版 30 と同じ歴史になる。版 31 では歴史が変わり、同じ年・州の例がない） */
-const fixed = (seed: string) => { const key = `${seed}:v30`; if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed }), { crystalV30: true })); return histories.get(key)!; };
+const fixed = (seed: string) => { const key = `${seed}:v30`; if (!histories.has(key)) histories.set(key, simulateHistory(generateWorld({ seed, terrainVersion: 3 }), { crystalV30: true })); return histories.get(key)!; };
 const SEEDS = ['isekai', 'alpha', 'bravo', 'charlie', 'delta', 'echo'];
 const recIndex = (h: History, year: number, province: number, kind: string) =>
   h.faithOrigins!.findIndex((r) => r.year === year && r.province === province && r.kind === kind);

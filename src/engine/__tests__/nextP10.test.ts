@@ -14,7 +14,7 @@ import { merchantFoundingNote, merchantWaterProvince, nationTraits } from '../na
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 
@@ -125,7 +125,7 @@ describe('C38: 乾燥気候で水源の根拠がない首都の経路（版 24�
   });
 
   it('決定論: 同じ世界・同じ歴史用シードで同じ分立の拠点と首都の列', () => {
-    const w = generateWorld({ seed: 'alpha' });
+    const w = generateWorld({ seed: 'alpha', terrainVersion: 3 });
     const a = simulateHistory(w, { historySeed: 'p10-repeat' });
     const b = simulateHistory(w, { historySeed: 'p10-repeat' });
     const seats = (x: History) => x.events.filter((e) => e.kind === 'civilwar' || e.kind === 'collapse').map((e) => `${e.year}:${(e.split?.parties ?? []).map((p) => x.polities[p].originProvince).join('/')}`).join(',');
@@ -201,7 +201,7 @@ describe('都市表示（首都でない適合地。表示だけ）', () => {
 // 次の作業 52 周目: 大噴火（版 34）で sierra のガンニュ商業共和国は現れなくなった（sierra に該当なし）。既定の地形の 6 シードと sierra の 6 表示年を探し、該当は charlie 1500 年 スンエイ（3 州）だけだったので替えた（条件・検査は同じ）
 describe('C08 の実画面確認の材料: charlie（既定の地形）1500 年 スンエイ商業共和国', () => {
   it('監査 C08 の条件に当たり、国の小窓（politiesAt にあり merchantFoundingNote が出る）と特化部門の説明（nationTraits の industry.chain）の両方に説明がある', () => {
-    const h = simulateHistory(generateWorld({ seed: 'charlie' }));
+    const h = simulateHistory(generateWorld({ seed: 'charlie', terrainVersion: 3 }));
     const year = 1500;
     const id = h.polities.findIndex((p) => p.name === 'スンエイ' && p.kind === 'merchant');
     expect(id).toBeGreaterThanOrEqual(0);

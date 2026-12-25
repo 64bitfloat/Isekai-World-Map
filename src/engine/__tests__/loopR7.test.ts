@@ -17,7 +17,7 @@ import { buildPointContext } from '../../ai/context';
 import { NARRATIVE_FICTION_NOTE, NARRATIVE_HISTORY_NOTE, checkNarrative, narrativeHistory, parseTurn } from '../../ai/common';
 import type { Claim } from '../claims';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const Y = HISTORY_YEARS;
 const g = getGrid();
@@ -415,7 +415,7 @@ describe('R7 P1-5 地名: 安定した識別子で、名前・代表セル・構
 
   for (const seed of ['isekai', 'alpha']) {
     it(`seed ${seed}: 60 ターン後の地名は、さらに 120 ターン進めても同じ識別子に同じ名前・代表セル・構成セルで残る。同時に名付けた都市もずれない`, () => {
-      const spec = newPhase1({ seed });
+      const spec = newPhase1({ seed, terrainVersion: 3 });
       const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, tiers: [] });
       s.advance({ turns: 60 });
       const A = recs(s.history!);
@@ -432,7 +432,7 @@ describe('R7 P1-5 地名: 安定した識別子で、名前・代表セル・構
   }
 
   it('巻き戻しと選択の変更: 巻き戻した時点までに名付けた地名は、別の選択で進めた歴史でも同じ識別子に同じ名前で残る', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, all: true, certain: 1.01 });
     const run = (x: HistorySession, year: number, pickLast: boolean) => {
       for (let k = 0; k < 10_000; k++) {

@@ -12,7 +12,7 @@ import { clampCameraY, tileOffsets, wrapCameraX, type Camera } from '../../rende
 const SEEDS = ['isekai', 'alpha', 'terra-42', '12345', 'nova', 'zephyr'];
 const worlds = new Map<string, World>();
 const world = (seed: string) => {
-  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed }));
+  if (!worlds.has(seed)) worlds.set(seed, generateWorld({ seed, terrainVersion: 3 }));
   return worlds.get(seed)!;
 };
 
@@ -94,15 +94,15 @@ describe('プレートテクトニクス', () => {
   });
 
   it('プレート数パラメータ 5〜14 を尊重する', () => {
-    expect(generateWorld({ seed: 'pc', plateCount: 5 }).plates.filter((p) => !p.isMinor).length).toBe(5);
-    expect(generateWorld({ seed: 'pc', plateCount: 14 }).plates.filter((p) => !p.isMinor).length).toBe(14);
+    expect(generateWorld({ seed: 'pc', plateCount: 5, terrainVersion: 3 }).plates.filter((p) => !p.isMinor).length).toBe(5);
+    expect(generateWorld({ seed: 'pc', plateCount: 14, terrainVersion: 3 }).plates.filter((p) => !p.isMinor).length).toBe(14);
   });
 
   it('同じシードは同じ世界を生成する（決定論）', () => {
-    const a = generateWorld({ seed: 'determinism' });
-    const b = generateWorld({ seed: 'determinism' });
+    const a = generateWorld({ seed: 'determinism', terrainVersion: 3 });
+    const b = generateWorld({ seed: 'determinism', terrainVersion: 3 });
     expect(Array.from(a.elevation)).toEqual(Array.from(b.elevation));
-    const c = generateWorld({ seed: 'determinism-2' });
+    const c = generateWorld({ seed: 'determinism-2', terrainVersion: 3 });
     expect(Array.from(a.elevation)).not.toEqual(Array.from(c.elevation));
   });
 });

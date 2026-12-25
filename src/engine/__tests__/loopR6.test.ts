@@ -19,7 +19,7 @@ import { getGrid } from '../sphere';
 import { buildPointContext } from '../../ai/context';
 import { AFFILIATION_IN_TEXT, FREE_TEXT_NOTE, NARRATIVE_SCOPE_NOTE, checkAffiliations, checkNarrative, checkProposals, freeTextAffiliations } from '../../ai/common';
 
-const world = generateWorld({ seed: 'isekai' });
+const world = generateWorld({ seed: 'isekai', terrainVersion: 3 });
 const h = simulateHistory(world);
 const Y = HISTORY_YEARS;
 const g = getGrid();
@@ -120,7 +120,7 @@ describe('R5 P0-3 観測年と記録年: 値を測った年と、記録した年
   });
 
   it('魔導産業の衰退: 最盛期の値の観測年は最盛期の年で、記録年（衰退の年）と分かれる', () => {
-    const hs = [h, simulateHistory(generateWorld({ seed: 'alpha' }))];
+    const hs = [h, simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }))];
     let n = 0;
     for (const hh of hs) for (const e of hh.events) {
       if (e.kind !== 'decline') continue;
@@ -369,7 +369,7 @@ describe('R6 P1-8 話者・信者は概算、「国教」は首都州の宗教�
 // ------------------------------------------------------------------ 優先 3-9: 地名の安定性
 describe('R6 P1-9 地名: 履歴が進んでも既存の地名は変わらず、立地の語りは計算値・モデル・解釈に分ける', () => {
   it('反例: 60 ターン後の地誌の地名は、さらに 120 ターン進めた地誌でも同じ場所に同じ名前で残る', () => {
-    const spec = newPhase1({ seed: 'isekai' });
+    const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
     const s = new HistorySession(buildPhase1(spec), spec, { ...DEFAULT_POLICY, tiers: [] });
     s.advance({ turns: 60 });
     const A = buildGazetteer(s.history!).features.map((f) => ({ kind: f.kind, name: f.name, cell: f.cell, province: f.province, culture: f.culture }));

@@ -5,7 +5,7 @@ import { DEFAULT_POLICY, HistorySession } from '../historySession';
 import { buildPhase1, newPhase1 } from '../continentSpec';
 import { blankCounts, conflictPolities, polityTiers, visiblePolities } from '../mapStatus';
 
-const spec = newPhase1({ seed: 'isekai' });
+const spec = newPhase1({ seed: 'isekai', terrainVersion: 3 });
 const world = buildPhase1(spec);
 const ALL = { ...DEFAULT_POLICY, all: true };
 

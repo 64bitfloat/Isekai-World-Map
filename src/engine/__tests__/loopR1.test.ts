@@ -14,8 +14,8 @@ import { getGrid } from '../sphere';
 import { buildPointContext, type Evidence, type PointContext } from '../../ai/context';
 import { checkProposals, scopeMatches, unsupportedQuantities } from '../../ai/common';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 const BIG = STATE_POP * SECESSION_POP + 1;
 
 describe('P0-1 独立の分岐と閾値を構造化して保存する', () => {

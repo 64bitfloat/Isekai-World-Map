@@ -6,7 +6,7 @@
 //  h_sea は二分探索で海洋面積（面積加重）を目標値に合わせる。
 //  陸側の正規化レンジ（仕様の 1 - h_sea に相当）は、地球型分布（0〜200m が陸地の約 1/3、
 //  1500m 以上が 1 割以下）になるよう陸地高度の分位点から自動キャリブレーションする。
-import { BoundaryType, type BoundaryField, type HypsometryStats, type Plate } from '../types/world';
+import { BoundaryType, type BoundaryField, type HypsometryStats, type Plate, type TerrainVersion } from '../types/world';
 import { Noise3D } from './noise';
 import type { Rng } from './random';
 import { SphereGrid, smoothstep, sphereBlur } from './sphere';
@@ -18,10 +18,11 @@ import { SphereGrid, smoothstep, sphereBlur } from './sphere';
  *     大陸が複数のプレートにまたがれるので、大陸の内側にも衝突帯や地溝ができる
  *  3: 超大陸の初期条件（大陸核を 1 つの範囲に寄せ、境界が超大陸を横切るプレート）から driftMyr だけ剛体回転させた
  *     大陸配置（supercontinent.ts）に、成因タグ付きの二次地形（landforms.ts）を足す。主山脈の係数は 2 と同じ
+ *  4: 計算は 3 と同じで、分裂時間をシードから決め（seedDriftMyr）、生成した時点で大陸が分かれている条件（BREAKUP_V4）を満たすまで内部で引き直す
  */
-export type TerrainVersion = 1 | 2 | 3;
-/** 実装済みの最新の版（新しい世界の既定は types/world.ts DEFAULT_PARAMS.terrainVersion。今は 3） */
-export const LATEST_TERRAIN_VERSION: TerrainVersion = 3;
+export type { TerrainVersion };
+/** 実装済みの最新の版（新しい世界の既定は types/world.ts DEFAULT_PARAMS.terrainVersion。今は 4） */
+export const LATEST_TERRAIN_VERSION: TerrainVersion = 4;
 /** v2: 大陸地殻の面積の目標（海洋面積 7 割の既定で、陸が 3 割前後になる大きさ） */
 const V2_CRUST_SHARE = 0.36;
 

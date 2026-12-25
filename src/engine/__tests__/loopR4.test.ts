@@ -12,10 +12,10 @@ import { getGrid } from '../sphere';
 import { buildPointContext, type PointContext } from '../../ai/context';
 import { CHECK_SCOPE_NOTE, checkAffiliations, checkProposals } from '../../ai/common';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 // 次の作業 49 周目（版 31）: isekai・alpha に大飢饉の出来事がなくなった（6 シードで bravo 1・delta 2 件）ので、大飢饉のある delta を足す
-const HS: History[] = [h, h2, simulateHistory(generateWorld({ seed: 'delta' }))];
+const HS: History[] = [h, h2, simulateHistory(generateWorld({ seed: 'delta', terrainVersion: 3 }))];
 
 describe('P0-1 兵力比の表示式（モデルの規則の文）と実計算が一致する', () => {
   /**

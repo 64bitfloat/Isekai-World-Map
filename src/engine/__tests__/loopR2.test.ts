@@ -12,8 +12,8 @@ import { getGrid } from '../sphere';
 import { buildPointContext, factQuantities, parseQuantities, type Evidence, type PointContext } from '../../ai/context';
 import { CHECK_SCOPE_NOTE, checkProposals, scopeMatches, unsupportedQuantities } from '../../ai/common';
 
-const h = simulateHistory(generateWorld({ seed: 'isekai' }));
-const h2 = simulateHistory(generateWorld({ seed: 'alpha' }));
+const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
+const h2 = simulateHistory(generateWorld({ seed: 'alpha', terrainVersion: 3 }));
 const HS = [h, h2];
 const pctOf = (v: number) => `${Math.round(v * 100)}%`;
 

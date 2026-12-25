@@ -1248,8 +1248,11 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   人口の目標は動かさず、減った後は今までの人口の式と人の移動で戻る。人口を通じて歴史の結果が変わるので版を上げた。
  *   疫病の有無・場所・性質は、疫病だけの乱数の列（年ごとの fork('epidemic-y' + 年)）で引き、広がり方は乱数を使わない。ほかの判定の列（fork('y' + 年)）は、引く順・候補の集合の決め方とも変わらないので、
  *   乱数版は 4 のまま。HistoryOptions.epidemic を false にすると版 34 と同じ歴史になる（版 33 より前と同じにするには、上の各項目と合わせて false にする）
+ * 36（次の作業 55 周目）: 新しい世界の既定の地形を地形モデル 4 にした（計算は 3 と同じ。分裂時間をシードから決め、生成した時点で大陸が分かれている条件を満たすまで
+ *   引き直す。elevation.ts TerrainVersion）。同じシードで新しく作る世界は大陸図が変わるので、歴史の結果も変わる。歴史エンジンの判定・係数・乱数の引き方は版 35 と同じで、
+ *   地形モデル 1〜3 の世界（保存した世界を含む）の歴史も版 35 と同じ（大陸図は nextP55.test.ts、歴史は今までの要約と比べる nextP53.test.ts などで確かめる）。乱数の版は 4 のまま
  */
-export const HISTORY_ENGINE_VERSION = 35;
+export const HISTORY_ENGINE_VERSION = 36;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */

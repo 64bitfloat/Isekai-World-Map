@@ -14,7 +14,7 @@ import { arcaneFoundingNote, nationTraits } from '../nationTraits';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
-  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed })));
+  if (!histories.has(seed)) histories.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 })));
   return histories.get(seed)!;
 };
 /** 成立の年の、その国が成立した出来事（建国・独立は主体、内戦・中央崩壊は分立した国の一覧） */

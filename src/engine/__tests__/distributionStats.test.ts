@@ -16,7 +16,7 @@ const OUTPUTS = [0, 0.5, 1, 2, 4];
 
 describe('分布の集計（P2-9・ループ 2 P2-7）', () => {
   it('1 つの世界・1 つの年で、どの軸も国の数・人口・面積の合計が全体と一致する。主要産業は分類 ID で数える', () => {
-    const h = simulateHistory(generateWorld({ seed: 'isekai' }));
+    const h = simulateHistory(generateWorld({ seed: 'isekai', terrainVersion: 3 }));
     const s = emptyDistribution();
     addDistribution(s, h, [3000], 'isekai');
     expect(s.nationYears).toBeGreaterThan(0);
@@ -70,8 +70,8 @@ describe('分布の集計（P2-9・ループ 2 P2-7）', () => {
 
   it.runIf(process.env.DIST_STATS)('4 つの世界 × 3 つの年の分布と、マナだけを変えた複数 seed の対照実験・中世上限の監査', () => {
     const s = emptyDistribution();
-    for (const seed of SEEDS) addDistribution(s, simulateHistory(generateWorld({ seed })), undefined, seed);
-    const bySeed = manaControlSeeds(SEEDS, OUTPUTS, (seed) => generateWorld({ seed }), recalibrateWorld, simulateHistory);
+    for (const seed of SEEDS) addDistribution(s, simulateHistory(generateWorld({ seed, terrainVersion: 3 })), undefined, seed);
+    const bySeed = manaControlSeeds(SEEDS, OUTPUTS, (seed) => generateWorld({ seed, terrainVersion: 3 }), recalibrateWorld, simulateHistory);
     const text = [
       formatDistribution(s),
       '--- マナの噴出量だけを変えた対照実験（seed ごとに対にする） ---',

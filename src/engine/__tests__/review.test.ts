@@ -10,7 +10,7 @@ const cache = new Map<string, World>();
 export function reviewWorld(seed: string, terrainVersion?: 1 | 2): World {
   const key = terrainVersion ? `${seed}|t${terrainVersion}` : seed;
   let w = cache.get(key);
-  if (!w) cache.set(key, (w = generateWorld(terrainVersion ? { seed, terrainVersion } : { seed })));
+  if (!w) cache.set(key, (w = generateWorld({ seed, terrainVersion: terrainVersion ?? 3 })));
   return w;
 }
 

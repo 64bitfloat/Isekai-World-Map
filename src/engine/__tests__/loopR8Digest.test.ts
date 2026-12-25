@@ -43,11 +43,11 @@ describe.skipIf(!OUT)('ループ 8 の要約（版間比較・保存再生比較
     };
     for (const seed of DIGEST_SEEDS) {
       // 選択なし（全期間）
-      const h = simulateHistory(generateWorld({ seed }));
+      const h = simulateHistory(generateWorld({ seed, terrainVersion: 3 }));
       rows.push({ seed, mode: 'none', live: historyDigest(h), liveFields: breakdown(h) });
       dumpEvents(seed, 'none', h);
       // 選択あり（全分岐点を提示し、選び方ごとに DIGEST_UNTIL 年まで）と、その保存 → JSON → 読み直し → 再生
-      const spec = newPhase1({ seed });
+      const spec = newPhase1({ seed, terrainVersion: 3 });
       const w = buildPhase1(spec);
       for (const [name, ch] of Object.entries(DIGEST_CHOOSERS)) {
         const s = new HistorySession(w, spec, AUDIT_POLICY);

@@ -12,7 +12,7 @@ import { HISTORY_STEP, HISTORY_YEARS, simulateHistory, snapshotAt, type HistEven
 import { generateWorld } from '../world';
 
 const made = new Map<string, History>();
-const of = (seed: string): History => made.get(seed) ?? (made.set(seed, simulateHistory(generateWorld({ seed }))), made.get(seed)!);
+const of = (seed: string): History => made.get(seed) ?? (made.set(seed, simulateHistory(generateWorld({ seed, terrainVersion: 3 }))), made.get(seed)!);
 const plain = (x: string) => x.replace(/<[^>]+>/g, '');
 const stats = (h: History, year: number) => renderToStaticMarkup(createElement(EpidemicStatsBody, { h, year }));
 const inHistory = (h: History, year: number): HistEvent[] => filterEvents(h.events, { ...NO_FILTER, group: 'epidemic' }, year);
