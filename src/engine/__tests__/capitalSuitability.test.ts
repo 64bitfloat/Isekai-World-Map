@@ -5,10 +5,12 @@
 //  - 首都の詳細（capitalInfo）は適合度の内訳・国内の順位・遷都の天秤を計算値から出す
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
-import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, snapshotAt, simulateHistory, type Fact, type HistEvent, type History } from '../history';
+import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, STATE_POP, snapshotAt, simulateHistory, type Fact, type HistEvent, type History } from '../history';
 import { ARID_NO_WATER, STAY_BONUS, STAY_MIN_YEARS, KIND_WEIGHT_MULT, SUIT_WEIGHTS, holdFactor, moveCost, realmSuitability, relocationBalance, staticSuitability, weightsFor } from '../citySuitability';
 import { branchIssues, verifyEventRecord } from '../claimAudit';
 import { capitalInfo, capitalMoves } from '../capitals';
+import { CO_RULE } from '../nationCohesion';
+import { adminReach } from '../nationCompare';
 
 const histories = new Map<string, History>();
 const hist = (seed: string) => {
@@ -114,10 +116,27 @@ describe('歴史の首都の選び方', () => {
     expect(probs({ ...e, province: other }).length).toBeGreaterThan(0);
   });
 
+  // 次の作業 53 周目（版 35）の CI 失敗: alpha 2000 年のホイン（1960 年にムヤンニンの内戦で分立）が若い分立の拠点の型に当たった。
+  // 選定時の値を追うと、元の国 10 州のうち内戦の拠点の候補（首都から到達範囲の半分より遠く、人口が STATE_POP の半分を超える州）は州 492 の 1 つだけで、
+  // その州が乾燥・水源なしだった。倍率を掛けても選べる州がほかになく、拠点選びの誤りではない（docs/fix-report.md 次の作業 53 周目 12 節）。
+  // 件数の上限にはせず、当たる国を名指しで固定し、避けられなかったこと（候補も領土も全部が乾燥・水源なし）を記録から計算し直して確かめる
+  const YOUNG_SPLIT: Record<string, string[]> = { alpha: ['2000 ホイン'], bravo: [], charlie: [] };
+  /** 内戦の拠点の候補を記録から計算し直す: 人口は内戦の年の記録（選定時の値と同じ）、領土・首都からの日数・到達範囲は 1 ターン前の記録 */
+  const civilSeatCandidates = (h: History, e: HistEvent) => {
+    const from = e.split!.from, before = e.year - HISTORY_STEP, r = adminReach(h, from, before)!, pop = snapshotAt(h, e.year).population;
+    const land = realmOf(h, from, before);
+    // 領土がこのターンの内戦の前に動いていないこと（動いていれば、この計算し直しは使えない）
+    expect(land.length).toBe(e.facts!.find((f) => f.label === '国の州数')!.value);
+    expect(e.moves!.every((m) => land.includes(m.p))).toBe(true);
+    return land.filter((i) => (r.days.get(i) ?? Infinity) > r.reach * CO_RULE.rivalReach && pop[i] > STATE_POP * CO_RULE.rivalPop);
+  };
+
   it.each(['alpha', 'bravo', 'charlie'])('%s: 乾燥気候で水源の根拠がない首都は、領内に水源の根拠のある州も乾燥気候でない州もない国だけ（監査 C38 の残り）', (seed) => {
     const h = hist(seed);
     const st = staticSuitability(h.world, h.map);
-    let dry = 0, youngSplit = 0;
+    const aw = (i: number) => st[i].arid && !st[i].water.any;
+    const youngSplit: string[] = [];
+    let dry = 0;
     for (const year of [1000, 2000, 3000]) {
       const s = snapshotAt(h, year);
       for (let id = 0; id < s.capital.length; id++) {
@@ -130,18 +149,26 @@ describe('歴史の首都の選び方', () => {
         // 起源の州のまま・首都の年数が基準未満）を確かめたものだけを分けて数え、それ以外は従来どおり領内のすべてが乾燥で水源なしであること。
         // 分立の拠点の選び方に適合度を使うかは次周の論点（docs/fix-report.md 次の作業 9 周目）
         const p = h.polities[id];
-        const splitSeat = cap === p.originProvince && year - p.founded < STAY_MIN_YEARS
-          && h.events.some((e) => e.year === p.founded && e.kind === 'civilwar' && (e.split?.parties.includes(id) ?? false));
-        if (splitSeat) { youngSplit++; continue; }
-        expect(realm.every((i) => st[i].arid && !st[i].water.any), `${seed} ${year} ${p.name}`).toBe(true);
+        const label = `${year} ${p.name}`;
+        // 領土の全部が乾燥・水源なしであることは、分立の拠点にも同じに求める（53 周目の CI 修正まで、分立の拠点はこの検査を飛ばしていた）
+        expect(realm.every(aw), `${seed} ${label}`).toBe(true);
+        const war = cap === p.originProvince && year - p.founded < STAY_MIN_YEARS
+          ? h.events.find((e) => e.year === p.founded && e.kind === 'civilwar' && (e.split?.parties.includes(id) ?? false)) : undefined;
+        if (!war) continue;
+        youngSplit.push(label);
+        const cands = civilSeatCandidates(h, war);
+        expect(cands, `${seed} ${label} 拠点が候補にない`).toContain(cap);
+        expect(cands.filter((i) => !aw(i)), `${seed} ${label} 乾燥・水源なしでない候補があった`).toEqual([]);
+        expect(war.moves!.filter((m) => m.to === id).every((m) => aw(m.p)), `${seed} ${label} 分立した時の領土`).toBe(true);
       }
     }
     // 該当の件数は監査の写しで alpha 2・bravo 1・charlie 1（docs/fix-report.md 次の作業 8 周目）。0 件になってもよい
     // 次の作業 9 周目: 版 23 の alpha は全州乾燥・水源なしの国 3（1000/2000/3000 年の延べ）＋若い分立の拠点 1。上限は従来の区分（全州乾燥）に掛け、分立の拠点は別に 1 件まで
-    expect(dry - youngSplit).toBeLessThanOrEqual(3);
-    // 次の作業 10 周目（版 24）: 分立の拠点の点数に乾燥・水源なしの倍率を掛けたので、若い分立の拠点の型（版 23 の alpha アル）は 0 件。
+    expect(dry - youngSplit.length).toBeLessThanOrEqual(3);
+    // 次の作業 10 周目（版 24）: 分立の拠点の点数に乾燥・水源なしの倍率を掛けたので、若い分立の拠点の型（版 23 の alpha アル）は 0 件になった。
+    // 53 周目（版 35）から、避けられなかった alpha のホインだけを名指しで認める（YOUNG_SPLIT）。ほかの国が当たる・ホインが消えると落ちる
     // 経路別の検査は nextP10.test.ts
-    expect(youngSplit).toBe(0);
+    expect(youngSplit).toEqual(YOUNG_SPLIT[seed]);
   });
 
   it('決定論: 同じ世界から同じ首都の列・遷都の記録になる（保存・再開の再生と同じ）', () => {
