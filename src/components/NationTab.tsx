@@ -3,6 +3,8 @@ import { LINEAGE_NOTE, STATE_RELIGION_NOTE } from '../engine/overview';
 import { Swords, Crown, Flame, Wheat, Split, Sparkles, BookOpen, Languages, Gem, TrendingDown, Castle, ChevronDown, Ship, Mountain, HeartPulse } from 'lucide-react';
 import { useWorldStore } from '../store/useWorldStore';
 import { MOTIVE_INFO, RELIGION_KIND, HISTORY_YEARS, politiesAt, snapshotAt, type Fact, type HistEvent, type History, type Snapshot } from '../engine/history';
+import { EpidemicEventNote } from './EpidemicImpact';
+import { MAJOR_COUNT_NOTE } from '../engine/epidemicView';
 import { EVENT_GROUPS, EVENT_PAGE, NO_FILTER, filterEvents, type EventFilter } from './eventFilter';
 import { TextbookSection } from './TextbookSection';
 import { eraName, LoadSaveButton } from './Timeline';
@@ -430,8 +432,10 @@ export function EventItem({ e, h, open }: { e: HistEvent; h: History; open?: boo
         <span className="shrink-0 font-mono text-[10px] text-slate-500">{e.year}年</span>
         <span className="min-w-0 truncate group-open/ev:whitespace-normal group-open/ev:break-words">{term(eventFaithText(h, e, 'title').text)}</span>
         {e.kind === 'war' && <span className={`ml-auto shrink-0 text-[10px] ${e.success ? 'text-emerald-400' : 'text-slate-500'}`}>{e.success ? '攻撃側勝利' : '防衛成功'}</span>}
-        <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 text-slate-500 transition-transform group-open/ev:rotate-180 ${e.kind === 'war' ? '' : 'ml-auto'}`} />
+        {e.kind === 'epidemic' && <span className="ml-auto shrink-0 text-[10px] text-slate-400">世界全体</span>}
+        <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 text-slate-500 transition-transform group-open/ev:rotate-180 ${e.kind === 'war' || e.kind === 'epidemic' ? '' : 'ml-auto'}`} />
       </summary>
+      <EpidemicEventNote e={e} />
       {voyageTarget !== null && (
         <button
           type="button"
@@ -971,6 +975,7 @@ export function EventList({ h, year, initial = NO_FILTER }: { h: History; year: 
       </div>
       {on && f.from !== null && f.from > Math.min(year, f.to ?? year) && <p className="text-[11px] text-amber-200">期間の始めが、終わり（または表示年 {year} 年）より後になっている</p>}
       {on && f.to !== null && f.to > year && <p className="text-[11px] text-slate-400">表示年 {year} 年までの記録から選んでいる</p>}
+      {f.group === 'epidemic' && <p className="mb-1 text-[10px] text-slate-400" data-testid="epidemic-list-note">{term(MAJOR_COUNT_NOTE)}（回数は「統計」の疫病の記録）。</p>}
       {hits.length === 0 && <p className="text-[11px] text-slate-500">当てはまる出来事の記録はない。</p>}
       <div className="space-y-1">
         {shown.map((e) => <EventItem key={h.events.indexOf(e)} e={e} h={h} />)}

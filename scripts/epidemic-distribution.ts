@@ -46,7 +46,7 @@ function rowsOf(h: History) {
     const nations = [...keep.values()].map((v) => 1 - v);
     // 交易の通行量: 流行した州が世界に占める割合の、流行の前と、終わった後の最初の引き直し
     const share = (t: { traffic: Float32Array } | undefined) => { const all = t ? sum(t.traffic) : 0; return all > 0 ? sum(e.hits.map((v) => t!.traffic[v.province])) / all : NaN; };
-    return { year: e.year, end: e.end, spread: e.spread, fatal: e.fatal, by, places: e.hits.length, lost: x.lost, world: x.lost / e.people, rate: x.rate, worst: Math.max(...e.hits.map((v) => v.loss)), decade: Math.max(...turns), back: x.back === null ? null : x.back - last, last, major: isMajor(e, x.lost), nation: Math.max(0, ...nations), traffic: [share(h.trade.filter((t) => t.year < e.year).at(-1)), share(h.trade.find((t) => t.year >= last))] };
+    return { year: e.year, end: e.end, spread: e.spread, fatal: e.fatal, by, places: e.hits.length, lost: x.lost, world: x.lost / e.people, rate: x.rate, worst: Math.max(...e.hits.map((v) => v.loss)), decade: Math.max(...turns), back: x.back === null ? null : x.back - last, last, reached: x.to, major: isMajor(e, x.lost), nation: Math.max(0, ...nations), traffic: [share(h.trade.filter((t) => t.year < e.year).at(-1)), share(h.trade.find((t) => t.year >= last))] };
   });
 }
 type R = ReturnType<typeof rowsOf>[number];
@@ -79,7 +79,9 @@ writeFileSync(`${out}.md`, `# 疫病の計測
 - 作り方: \`./node_modules/.bin/jiti scripts/epidemic-distribution.ts ${out}${args.length ? ` ${args.join(' ')}` : ''}\`（この表は自動で書いたもの。手で直さない）
 - 対象: 疫病なしとの比較は ${seeds.length} シード（${seeds.join('・')}）、回数と規模は ${counts.length} シード。すべて自動で進めた歴史。エンジン版 ${HISTORY_ENGINE_VERSION}・乱数版 ${HISTORY_RNG_VERSION}。「なし」は版 34 と同じ歴史
 - 係数（すべて仮置き）: ${JSON.stringify(EPI)}
-- 死者は、歴史の計算がその場で引いた人数。流行の始まりから最後の州に届いた 10 年までの直接の分だけで、後の歴史の分かれは含まない
+- 死者は、歴史の計算がその場で引いた人数。流行の始まりから最終到達の記録年までの直接の分だけで、後の歴史の分かれは含まない
+- 年の読み方: 「記録年」は 10 年の刻みの初めの年で、その年から 10 年の間に届いた流行をまとめて人口に入れる。「到達年」は州に実際に届いた年（小数は切り捨て）。最終到達の記録年は、最後の州の到達年より最大 ${HISTORY_STEP - 1} 年早い。画面の「疫病の記録」に出る年は到達年
+- 流行した州の人口（被害の前の人口）: 州ごとの、流行の直前の人口の合計。2 つ以上の記録年にまたがる流行では、始まりの年に一斉に数えた人口ではない
 
 ## 回数（3000 年）
 ${counts.length} シードで ${E.length} 回。1 シードの回数 最小 ${Math.min(...counts.map((c) => c.list.length))}・中央 ${middleMean(counts.map((c) => c.list.length))}・最大 ${Math.max(...counts.map((c) => c.list.length))}。大流行（死者が世界の人口の ${EPI.major * 100}% 以上）は ${big.length} 回、1 シードで 最小 ${Math.min(...counts.map((c) => c.list.filter((x) => x.major).length))}・中央 ${middleMean(counts.map((c) => c.list.filter((x) => x.major).length))}・最大 ${Math.max(...counts.map((c) => c.list.filter((x) => x.major).length))}。大流行から次の大流行の始まりまで 中央 / 上位 1 割 / 最大 ${tri(gaps, String)} 年。最初の疫病の年 ${counts.map((c) => `${c.seed} ${c.list[0]?.year ?? 'なし'}`).join('・')}
@@ -102,17 +104,17 @@ ${bins(WORLD, (x) => x.world, (a, b) => (b === 1 ? `${pct(a)} 以上` : `${pct(a
 | 最も重い州で減った割合 | ${tri(E.map((x) => x.worst), pct)} | ${tri(big.map((x) => x.worst), pct)} |
 | 最も重い国で減った割合（4 州以上の国） | ${tri(E.map((x) => x.nation), pct)} | ${tri(big.map((x) => x.nation), pct)} |
 | 最も重い 10 年の、世界の人口増減率の低下（ポイント） | ${tri(E.map((x) => x.decade), (v) => (v * 100).toFixed(2))} | ${tri(big.map((x) => x.decade), (v) => (v * 100).toFixed(2))} |
-| 始まりから最後の州に届いた 10 年までの年数 | ${tri(E.map((x) => x.last - x.year), String)} | ${tri(big.map((x) => x.last - x.year), String)} |
+| 始まりの年から最終到達の記録年までの年数 | ${tri(E.map((x) => x.last - x.year), String)} | ${tri(big.map((x) => x.last - x.year), String)} |
 
 ## 回復
 - 式の見込み（目標より少ない州で、減った分が戻るまで）: 半分 ${recoveryYears(0.5)} 年・9 割 ${recoveryYears(0.1)} 年
-- 記録（流行した州の人口の合計が、流行の前の数に戻った年。人の移動・戦争・農法の伸びを含むので、疫病だけの回復ではない）: 全部は ${back(E)}。大流行は ${back(big)}。戻っていないのは ${E.filter((x) => x.back === null).map((x) => x.year).sort((a, b) => a - b).join('・') || 'なし'} 年に始まったもの
+- 記録（流行した州の人口の合計が、流行の前の数（州ごとの直前の人口の合計）に戻るまで、最後に被害を計上した記録年から数えた年数。人の移動・戦争・農法の伸びを含むので、疫病だけの回復ではない）: 全部は ${back(E)}。大流行は ${back(big)}。戻っていないのは ${E.filter((x) => x.back === null).map((x) => x.year).sort((a, b) => a - b).join('・') || 'なし'} 年に始まったもの
 - 交易: 大流行の州が世界の通行量に占める割合は、流行の前 中央 ${pct(quantile(big.map((x) => x.traffic[0]).filter(Number.isFinite), 0.5))} → 終わった後の最初の引き直し 中央 ${pct(quantile(big.map((x) => x.traffic[1]).filter(Number.isFinite), 0.5))}。下がったのは ${big.filter((x) => x.traffic[1] < x.traffic[0]).length}/${big.filter((x) => Number.isFinite(x.traffic[0] + x.traffic[1])).length} 回（間に起きたほかの変化も含む）
 
 ## 大流行の一覧（${counts.length} シード）
-| シード | 始まり→最後の州 | 広がりやすさ | 死ぬ割合 | 州 | 届いた道 | 死者（百万人） | 世界の人口比 | 流行した州の人口比 | 最も重い州 | 元の数に戻るまで |
-|---|---|---|---|---|---|---|---|---|---|---|
-${counts.flatMap((c) => c.list.filter((x) => x.major).map((x) => `| ${c.seed} | ${x.year}→${x.last} | ${x.spread.toFixed(1)} | ${pct(x.fatal, 0)} | ${x.places} | ${paths(x)} | ${mil(x.lost)} | ${pct(x.world, 2)} | ${pct(x.rate)} | ${pct(x.worst)} | ${x.back === null ? '3000 年までに戻らない' : `${x.back} 年`} |`)).join('\n')}
+| シード | 開始年→最終到達の記録年 | 最後の州の到達年 | 広がりやすさ | 死ぬ割合 | 州 | 届いた道 | 死者（百万人） | 世界の人口比 | 流行した州の人口比 | 最も重い州 | 元の数に戻るまで（最後に被害を計上した記録年から） |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+${counts.flatMap((c) => c.list.filter((x) => x.major).map((x) => `| ${c.seed} | ${x.year}→${x.last} | ${x.reached} | ${x.spread.toFixed(1)} | ${pct(x.fatal, 0)} | ${x.places} | ${paths(x)} | ${mil(x.lost)} | ${pct(x.world, 2)} | ${pct(x.rate)} | ${pct(x.worst)} | ${x.back === null ? '3000 年までに戻らない' : `${x.back} 年`} |`)).join('\n')}
 
 ## 疫病なしとの比較（「なし」「あり」はシードの中央 2 つの値の平均）
 歴史は小さな違いからも大きく分かれる。疫病がほとんど効かない歴史（右端の列）でも同じくらい動く項目は、疫病の効果とは読めない。

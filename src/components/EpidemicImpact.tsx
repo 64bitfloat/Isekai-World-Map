@@ -1,9 +1,9 @@
 // 疫病の影響（次の作業 53 周目。値と文は engine/epidemicView.ts の結果をそのまま出す）: 国の欄（特色）・地点の欄（区画）・統計の欄（世界）
 import { useMemo, useState } from 'react';
-import type { History } from '../engine/history';
+import type { HistEvent, History } from '../engine/history';
 import { fmtPopQ } from '../engine/claims';
 import { placeLabel } from '../engine/placeLabel';
-import { EPIDEMIC_RULES, isMajor, landEpidemicText, listNote, nationEpidemicText, nationEpidemics, provinceEpidemic, provinceEpidemicText, spanText, worldEpidemics, type LandEpidemic } from '../engine/epidemicView';
+import { EPIDEMIC_RULES, NATION_SCOPE_NOTE, epidemicEventNote, isMajor, isOngoing, landEpidemicText, listNote, majorCountText, nationEpidemicText, nationEpidemics, provinceEpidemic, provinceEpidemicText, spanText, worldEpidemics, type LandEpidemic } from '../engine/epidemicView';
 import { useWorldStore } from '../store/useWorldStore';
 import { cityNameOf } from './names';
 import { term } from './terms';
@@ -30,7 +30,7 @@ function EpidemicTable({ h, list, year, world }: { h: History; list: readonly La
           {shown.map((x) => (
             <tr key={x.epidemic.year} className="border-b border-slate-800/70 align-top">
               <th scope="row" className="break-words py-1 text-left font-normal text-slate-200">
-                {spanText(x)}{world && isMajor(x.epidemic, x.lost) ? '・大流行' : ''}
+                {spanText(x)}{world && isMajor(x.epidemic, x.lost) ? '・大流行' : ''}{world && isOngoing(x.epidemic, year) ? '・流行中' : ''}
                 <div className="text-[10px] text-slate-400">始まり: {x.epidemic.year} 年、{placeLabel(h, x.epidemic.province, x.epidemic.year, cityNameOf)}</div>
                 <div className="text-[10px] text-slate-400">{term(landEpidemicText(x, year))}</div>
               </th>
@@ -51,6 +51,7 @@ export function NationEpidemicImpact({ h, id, year }: { h: History; id: number; 
     <section className="space-y-1 text-[11px] text-slate-300" data-testid="nation-epidemics">
       <h4 className="text-xs font-semibold text-slate-300">疫病の影響</h4>
       <p>{term(nationEpidemicText(c))}。</p>
+      <p className="text-[10px] text-slate-400" data-testid="nation-epidemic-scope">{term(NATION_SCOPE_NOTE)}。</p>
       <EpidemicTable h={h} list={c.list} year={c.year} />
       <Rules />
     </section>
@@ -74,6 +75,11 @@ export function ProvinceEpidemicImpact({ i }: { i: number }) {
   );
 }
 
+/** 大流行の記事の範囲（世界全体の値と、載る国）。ほかの種類の出来事には出さない */
+export function EpidemicEventNote({ e }: { e: HistEvent }) {
+  return e.kind === 'epidemic' ? <p className="mt-1 text-[10px] text-slate-400" data-testid="epidemic-event-scope">{term(epidemicEventNote(e))}。</p> : null;
+}
+
 /** 統計タブ: 世界の疫病の記録（表示年まで。開いたときだけ計算する） */
 export function EpidemicStatsBody({ h, year }: { h: History; year: number }) {
   const list = useMemo(() => worldEpidemics(h, year).reverse(), [h, year, h.snapshots.length]);
@@ -81,6 +87,7 @@ export function EpidemicStatsBody({ h, year }: { h: History; year: number }) {
   return (
     <div className="space-y-1 text-[11px] text-slate-300" data-testid="epidemic-stats">
       <p>{list.length ? `${year} 年までに ${list.length} 回。うち大流行（死者が世界の人口の 1% 以上）${major} 回${listNote(list, year)}。` : `${year} 年までに、疫病の記録はない。`}</p>
+      {list.length > 0 && <p className="text-[10px] text-slate-400" data-testid="epidemic-major-note">{term(majorCountText(list, year))}。</p>}
       <EpidemicTable h={h} list={list} year={year} world />
       <Rules />
     </div>
