@@ -25,7 +25,7 @@ import { generateWorld } from '../world';
 
 let cached: History | undefined, still: History | undefined;
 const isekai = () => (cached ??= simulateHistory(generateWorld({ seed: 'isekai' })));
-const calm = () => (still ??= simulateHistory(generateWorld({ seed: 'isekai' }), { eruption: false }));
+const calm = () => (still ??= simulateHistory(generateWorld({ seed: 'isekai' }), { eruption: false, epidemic: false }));
 const sum = (xs: ArrayLike<number>) => Array.from(xs).reduce((a, b) => a + b, 0);
 const alive = (h: History, y: number) => [...snapshotAt(h, y).capital].flatMap((c, i) => (c >= 0 ? [i] : []));
 const BAD = /繁栄|衰退|荒廃|崩壊|滅|内戦|独立|NaN|Infinity|undefined|null/;
@@ -33,12 +33,12 @@ const BAD = /繁栄|衰退|荒廃|崩壊|滅|内戦|独立|NaN|Infinity|undefine
 const tills = (h: History, i: number, y: number) => h.agricultureYear[i] < y || (h.agricultureYear[i] === y && h.farmingOrigins!.find((o) => o.province === i)?.kind !== 'colony');
 
 describe('版と乱数', () => {
-  it('歴史の計算が変わったので版 34。噴火は専用の乱数の列で引くので、乱数版は 4 のまま', () => {
-    expect([HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION]).toEqual([34, 4]);
+  it('噴火の歴史は版 34 から（版 35 は次の作業 53 周目の疫病）。噴火は専用の乱数の列で引くので、乱数版は 4 のまま', () => {
+    expect(HISTORY_ENGINE_VERSION).toBeGreaterThanOrEqual(34); expect(HISTORY_RNG_VERSION).toBe(4);
     expect(readFileSync('src/engine/history.ts', 'utf8')).toContain('drawEruption(rng.fork(`eruption-y${year}`)');
     expect(readFileSync('src/engine/eruption.ts', 'utf8')).not.toMatch(/Math\.random/);
   });
-  it('噴火を切ると、版 33（51 周目のコード）で書き出した要約と、出来事も全記録も同じ', () => {
+  it('噴火（と、後の周の疫病）を切ると、版 33（51 周目のコード）で書き出した要約と、出来事も全記録も同じ', () => {
     const h = calm(), x = createHash('sha256'); x.update(JSON.stringify(h.events));
     for (const s of h.snapshots) for (const k of Object.keys(s).sort()) { const v = (s as unknown as Record<string, unknown>)[k]; x.update(k); x.update(ArrayBuffer.isView(v) ? Buffer.from(v.buffer, v.byteOffset, v.byteLength) : JSON.stringify(v)); }
     expect(x.digest('hex').slice(0, 16)).toBe('4713cb4e30e7e285');
@@ -155,9 +155,9 @@ it('保存: 噴火は保存に書かず、選択の再生で同じ噴火にな�
   s.advance({ untilYear: 900 }, { auto: true });
   const raw = JSON.stringify(s.save()), save = parseSave(JSON.parse(raw))!, again = HistorySession.restore(world, save), look = (x: HistorySession) => [x.history!.eruptions, x.history!.snapshots.map((q) => [...q.population])];
   expect(raw).not.toContain('eruption'); expect(s.history!.eruptions!.length).toBeGreaterThan(0);
-  expect([saveMismatch(save), save.engine]).toEqual([null, 34]);
+  expect([saveMismatch(save), save.engine]).toEqual([null, HISTORY_ENGINE_VERSION]);
   expect(look(again)).toEqual(look(s));
-  expect(saveMismatch(parseSave({ ...save, engine: 33 })!)).toContain('保存時 33 → 今 34');
+  expect(saveMismatch(parseSave({ ...save, engine: 33 })!)).toContain(`保存時 33 → 今 ${HISTORY_ENGINE_VERSION}`);
 });
 
 describe('「噴火」の語は、計算した噴火に結べる所だけ', () => {

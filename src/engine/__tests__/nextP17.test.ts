@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { generateWorld } from '../world';
 import { HISTORY_ENGINE_VERSION, HISTORY_RNG_VERSION, HISTORY_STEP, simulateHistory, snapshotAt, type History } from '../history';
-import { CONTACT_DISEASE_TERMS, UNMODELED_TERMS, UNMODELED_RECORD_TERMS, expectedTitle, verifyEventRecord } from '../claimAudit';
+import { CONTACT_DISEASE_TERMS, EPIDEMIC_TERMS, UNMODELED_TERMS, UNMODELED_RECORD_TERMS, expectedTitle, verifyEventRecord } from '../claimAudit';
 import { UNMODELED_IN_TEXT, checkNarrative, checkReply } from '../../ai/common';
 import { buildPointContext } from '../../ai/context';
 import { SEA_ERA, linkOpenAt, seaLinkCells, seaLinkYear } from '../provinces';
@@ -235,8 +235,10 @@ describe('実施後の条件（6 シード）', () => {
 });
 
 describe('病気の語の扱い（AI の物語・返答・年代記の検査）', () => {
-  it('疫病・病名・疾病・感染は計算していない語（記録・AI の両方の一覧）。マラリアは生態の風土病の例として根拠に出るので入れない', () => {
-    for (const w of ['疫病で人口が半減した', '伝染病が港から広がった', '流行病で国が衰えた', '天然痘が流行した', '疾病が広がった', '感染症で衰えた', '麻疹が広がった']) {
+  it('病名・疾病・感染は計算していない語（記録・AI の両方の一覧）。「疫病」は次の作業 53 周目から計算しているので別の一覧で、疫病の記録に結べる所でだけ許す（試験は nextP53）。マラリアは生態の風土病の例として根拠に出るので入れない', () => {
+    expect([UNMODELED_TERMS.test('疫病で人口が半減した'), EPIDEMIC_TERMS.test('疫病で人口が半減した')]).toEqual([false, true]);
+    expect(checkReply('疫病で人口が半減した。').unmodeled).toEqual(['疫病']);
+    for (const w of ['伝染病が港から広がった', '流行病で国が衰えた', '天然痘が流行した', '疾病が広がった', '感染症で衰えた', '麻疹が広がった']) {
       expect(UNMODELED_TERMS.test(w), w).toBe(true);
       expect(UNMODELED_RECORD_TERMS.test(w), w).toBe(true);
       expect(UNMODELED_IN_TEXT.test(w), w).toBe(true);

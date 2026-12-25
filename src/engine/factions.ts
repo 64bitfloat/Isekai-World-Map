@@ -43,11 +43,11 @@ export const FA_STRIFE = { mid: 0.3, high: 0.6 } as const;
 /** 記録された分立・独立、危機を数える期間 [年] */
 export const FA_WINDOW = 100;
 
-export type CrisisKind = 'famine' | 'defeat' | 'wealth' | 'contact';
-export const CRISIS_NAME: Record<CrisisKind, string> = { famine: '凶作', defeat: '敗戦', wealth: '富の落ち込み', contact: '初接触の人口減少' };
+export type CrisisKind = 'famine' | 'defeat' | 'wealth' | 'contact' | 'epidemic';
+export const CRISIS_NAME: Record<CrisisKind, string> = { famine: '凶作', defeat: '敗戦', wealth: '富の落ち込み', contact: '初接触の人口減少', epidemic: '疫病' };
 export type Crisis = Record<CrisisKind, number>;
-const NONE: Crisis = { famine: 0, defeat: 0, wealth: 0, contact: 0 };
-export const crisisSize = (c: Crisis) => 1 - (1 - c.famine) * (1 - c.defeat) * (1 - c.wealth) * (1 - c.contact);
+const NONE: Crisis = { famine: 0, defeat: 0, wealth: 0, contact: 0, epidemic: 0 };
+export const crisisSize = (c: Crisis) => 1 - (1 - c.famine) * (1 - c.defeat) * (1 - c.wealth) * (1 - c.contact) * (1 - c.epidemic);
 
 export interface FactionState { level: number; surge: number }
 export const acceptOf = (s: FactionState) => s.level - s.surge;
@@ -83,7 +83,7 @@ export interface FactionTurn {
   contactYears: Float64Array;
   /** 州に効いた危機の大きさ */
   crisis: Float64Array;
-  /** 国（前のターンの持ち主）ごとの危機。初接触は州ごとなので含めない */
+  /** 国（前のターンの持ち主）ごとの危機。初接触と疫病は州ごとなので含めない */
   nations: Map<number, Crisis>;
 }
 
@@ -156,12 +156,15 @@ export function factionTurns(h: History, p = FA): FactionTurn[] {
     const contact = new Float64Array(n), crisis = new Float64Array(n), level = new Float64Array(n), surge = new Float64Array(n);
     years = years.slice();
     const now = shocks.filter((c) => c.year === s.year);
+    // 疫病（次の作業 53 周目）: 大きさは、その 10 年に州の人口が減った割合
+    const alive = new Map<number, number>();
+    for (const e of h.epidemics ?? []) for (const x of e.hits) if (x.turn === s.year) alive.set(x.province, (alive.get(x.province) ?? 1) * (1 - x.loss));
     for (let i = 0; i < n; i++) {
       contact[i] = s.culture[i] >= 0 && s.population[i] > 0 ? Math.min(1, livingTogether(share[i]) + p.tradeW * Math.min(1, meet[i] / COEXIST_SHARE)) : 0;
       years[i] += contact[i] * HISTORY_STEP;
       const o = k > 0 ? h.snapshots[k - 1].owner[i] : -1;
       const shock = 1 - now.reduce((a, c) => (h.landGroup?.[i] === c.group ? a * (1 - c.rate) : a), 1);
-      crisis[i] = crisisSize({ ...(nations.get(o) ?? NONE), contact: shock });
+      crisis[i] = crisisSize({ ...(nations.get(o) ?? NONE), contact: shock, epidemic: 1 - (alive.get(i) ?? 1) });
       state[i] = factionStep(state[i], share[i], contact[i], crisis[i], p);
       level[i] = state[i].level; surge[i] = state[i].surge;
     }
@@ -327,7 +330,7 @@ export function factionText(h: History, f: NationFaction, realms = demonRealms(h
         `迎合派 ${a} = 平時の水準 ${sharePct(f.level, [])} − 危機の後の排斥の高まり ${sharePct(f.surge, [])}。接触の年数は平均 ${Math.round(f.contactYears).toLocaleString()} 年分（共住と交易の強さで重みをつけた年数）`,
         `対立の強さ ${f.strife.toFixed(2)}（0〜1）= 勢力の近さ × 少ない側の種族の多さ。${FA_STRIFE.mid} 以上で中くらい、${FA_STRIFE.high} 以上で強い（仮置き）`,
       ]),
-      '迎合派は、共住と交易の年数に比例してゆっくり増える。危機（凶作・敗戦・富の落ち込み・初接触の人口減少）では、大きさに比例して排斥派が一気に増える。鎮まった後の迎合派は危機の前より少し低く、そこからまた増える。魔族の割合が高いほど、鎮まるのは早く、危機の反動は大きい。富の落ち込みは、交易網を引き直す年（50 年ごと）には数えない',
+      '迎合派は、共住と交易の年数に比例してゆっくり増える。危機（凶作・敗戦・富の落ち込み・初接触の人口減少・疫病）では、大きさに比例して排斥派が一気に増える。鎮まった後の迎合派は危機の前より少し低く、そこからまた増える。魔族の割合が高いほど、鎮まるのは早く、危機の反動は大きい。富の落ち込みは、交易網を引き直す年（50 年ごと）には数えない',
       `どの国の領土でもなく、推定で魔族が人より多い土地のうち、国にあたる規模（魔族 ${STATE_POP / 1e4} 万人以上）は世界に ${big.length} か所。人が 1 割以下（魔族 ${pc(FT.only)} 以上）のはそのうち ${big.filter((r) => r.only).length} か所。どれも歴史の国としては成立していない`,
       ...near.slice(0, 2).map((r) => `この国と陸で接する魔族の土地（推定）: ${regionLabelOf(h, r.core)}のあたりの ${r.provinces.length} 州。魔族 ${people(r.demons)}・人 ${people(r.human)}。中心の州は ${r.since} 年から続けて、無主で魔族が人より多い`),
       `係数（仮置き）: ${FA_ASSUMPTIONS}。魔族の人口は 1 km² あたり ${DL_PER_KM2} 人を基準にした推定`,

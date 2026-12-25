@@ -295,7 +295,7 @@ export const COMPOSITE_SPECIALTY_CLAIMS: readonly { id: string; claims: readonly
  */
 export const MEDIEVAL_IMPLEMENTATION_SCOPE =
   '中世上限の確認範囲（語句の探索とは別）: (実装) 監査表は、特産・政体・選択肢・動機の登録元（auditRegistries）をすべて行にし（auditCoverage で登録元との漏れを照合）、ほかに手で加えた行（技術の時代・魔石など）とあわせて解禁の年・前提・計算上の効果・最大値を一覧にする。登録元のない計算（戦争の兵力・人口の式など）は監査表の行に含まれず、語句の探索だけが対象。' +
-  '解禁の年は、鉄器・磁器・絹など中世以前の地球の技術に対応づけたもの（対応づけは手書き）。歴史の計算の出来事の種類は年代記の種類（建国・戦争・服属・内戦・独立・中央崩壊・遷都・滅亡・農耕・民族・宗教・改宗・飢饉・枯渇・衰退・外洋の航路（発見・交易・植民・初接触の人口減少・漂着）・大噴火）に限り、それ以外の種類の出来事は計算していない（題と段の検査で UNMODELED_RECORD_TERMS を外す）。' +
+  '解禁の年は、鉄器・磁器・絹など中世以前の地球の技術に対応づけたもの（対応づけは手書き）。歴史の計算の出来事の種類は年代記の種類（建国・戦争・服属・内戦・独立・中央崩壊・遷都・滅亡・農耕・民族・宗教・改宗・飢饉・枯渇・衰退・外洋の航路（発見・交易・植民・初接触の人口減少・漂着）・大噴火・疫病の大流行）に限り、それ以外の種類の出来事は計算していない（題と段の検査で UNMODELED_RECORD_TERMS を外す）。' +
   '(表示) 年代記の題・段・計算値のラベル、人物、地名、首都、遺跡の文を監査で生成して語を探す。AI の物語・返答は禁止語の検査（ai/common.ts）で別に扱い、創作の欄として表示する。' +
   '確認していないもの: 画面の部品が実行時に組み立てる文の全件、語を使わずに近代的な制度・技術を表す文（言い換え）、選択ありの歴史の全分岐、指定のシード以外の世界。登録元にない効果（係数の組み合わせが結果として近代的な規模の国家・人口を生む）は、分布の統計（distributionStats）で国の数・規模を見るだけで、中世の水準との定量的な照合はしていない。';
 /**
@@ -363,7 +363,7 @@ export function groundsOf(r: AuditRow): Grounds {
 export const IMPLEMENTATION_ALLOW: { re: RegExp; path?: RegExp; reason: string }[] = [
   { re: /計算していない|計算に入れていない|含まない|入れない|書かない|未実装|中世上限|中世の上限|中世まで|技術は中世|ではない|EXCLUDED|UNMODELED|禁止/, reason: '否定・除外の文脈（含まないものの宣言・禁止語の一覧・注記）' },
   { re: /^\s*'[^']+': \/.*\/,?\s*$/, path: /medievalAudit\.ts$/, reason: '含まないものの探索語の定義（EXCLUDED_TERMS）' },
-  { re: /id: '(E04|E07)'/, path: /factorCatalog\.ts$/, reason: '要因の目録（docs/factors-100.md の候補の一覧）の未実装の候補。計算・分岐点のカードでは使っていない（災害・疫病は未実装）' },
+  { re: /id: 'E04'/, path: /factorCatalog\.ts$/, reason: '要因の目録（docs/factors-100.md の候補の一覧）の未実装の候補。計算・分岐点のカードでは使っていない（噴出孔の移動・地震は未実装）' },
   { re: /木版印刷/, reason: '木版印刷は中世（8 世紀頃）に存在した技術で、中世上限の内側' },
 ];
 export function implementationTechScan(files: readonly { path: string; text: string }[], display: readonly { where: string; text: string }[] = []): {
@@ -371,7 +371,7 @@ export function implementationTechScan(files: readonly { path: string; text: str
   hits: { term: string; where: string; text: string }[];
   allowed: { term: string; where: string; reason: string }[];
 } {
-  const terms: { term: string; re: RegExp }[] = [...EXCLUDED_TECH.map((t) => ({ term: t, re: EXCLUDED_TERMS[t] })), { term: '計算していない出来事（疫病・災害）', re: /疫病|伝染病|黒死病|ペスト|天然痘|地震|津波|隕石/ }];
+  const terms: { term: string; re: RegExp }[] = [...EXCLUDED_TECH.map((t) => ({ term: t, re: EXCLUDED_TERMS[t] })), { term: '計算していない出来事（病名・災害）', re: /伝染病|黒死病|ペスト|天然痘|地震|津波|隕石/ }];
   const hits: { term: string; where: string; text: string }[] = [];
   const allowed: { term: string; where: string; reason: string }[] = [];
   let lines = 0;

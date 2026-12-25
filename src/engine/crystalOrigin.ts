@@ -9,7 +9,7 @@
 // が成り立ち、採掘のないターンの終わりの備蓄はターンの初めの備蓄 + そのターンに奪った分を超えない。この 2 つを記録で確かめたものだけを
 // 「出どころを記録で確かめた」（confirmed）とする。奪った量の記録がない出来事（24 周目より前の記録）があれば照合できない。
 // 歴史・乱数・判定には使わない（表示と監査のための読み取り）。
-import { CRYSTAL_DEMAND, HISTORY_STEP, MIL_DEMAND, type HistEvent, type History } from './history';
+import { CRYSTAL_DEMAND, HISTORY_STEP, MIL_DEMAND, RESERVE_YEARS, WAR_MULT, type HistEvent, type History } from './history';
 
 export interface ReserveCapture {
   year: number;
@@ -156,9 +156,10 @@ export function crystalReserveOrigin(h: History, polity: number, year: number): 
 //  - reserveOnly: 鉱床がなく、貯めた・奪った備蓄で配分が続く（24 周目の crystalReserveOrigin の形）。足りない分を買ったターンも含む（備蓄と輸入の両方を文に書く）
 //  - imported: 鉱床も初めの備蓄もなく、このターンに国の外から買った魔石で配分する（版 31、次の作業 49 周目）
 //  - neverHad: 成立から一度も鉱床を持たず、奪った備蓄もない（今は輸入もない）
+//  - noDemand: 鉱床がなく備蓄は残っているが、領内に住む人がいない（需要が人口に比例して 0 なので、配分も 0。次の作業 53 周目。戦争で州を失い、人の住めない州だけが残った国）
 // 「次のターンから採掘の対象になる」は規則で（採掘能力は州の人口に比例するので、人口 0 の鉱床の州は対象でも掘れない）、次のターンの記録（採掘・配分の充足率）があればそれで確かめる。最後の年など次のターンの記録がなければ
 // 確かめられないと書き、掘り始めたとは書かない。歴史・乱数・判定には使わない（表示と監査のための読み取り）。
-export type CrystalTimingKind = 'foundedThisTurn' | 'acquiredThisTurn' | 'lostDeposits' | 'reserveOnly' | 'imported' | 'neverHad';
+export type CrystalTimingKind = 'foundedThisTurn' | 'acquiredThisTurn' | 'lostDeposits' | 'reserveOnly' | 'imported' | 'neverHad' | 'noDemand';
 
 export interface CrystalTiming {
   polity: number;
@@ -196,6 +197,7 @@ export const CRYSTAL_TIMING_LABEL: Record<CrystalTimingKind, string> = {
   reserveOnly: '鉱床がなく、前のターンからの備蓄で配分（輸入と合わせて配るターンも含む）',
   imported: '鉱床も備蓄もなく、国の外から買った魔石で配分',
   neverHad: '成立以来、鉱床も、ほかの国から移った備蓄もない',
+  noDemand: '領内に住む人がなく需要が 0（備蓄は残るが配分は 0）',
 };
 
 const pctOf = (v: number) => `${Math.round(v * 100)}%`;
@@ -245,8 +247,14 @@ export function crystalTiming(h: History, polity: number, year: number): Crystal
     if (next.mined > 0) return { started: true, text: `。記録では次のターン（${next.year} 年）に採掘が始まり（年 ${next.mined.toExponential(2)} マナ）、産業への配分は需要の ${pctOf(next.use)}、軍事は ${pctOf(next.milUse)}` };
     // 採掘能力は鉱床の州の人口に比例する（MINE_CAPACITY × 人口）。このターンの終わりと次のターンの終わりの記録で人口が 0 なら、掘る人がいない
     const empty = deps.every((i) => s.population[i] === 0 && nx!.population[i] === 0);
+    // 備蓄が上限（平時の需要の RESERVE_YEARS 年分）以上なら、掘った分はすべて鉱床へ戻る（crystalStep）。次のターンの初めの備蓄（このターンの終わりの記録）から
+    // そのターンの需要（多めに見て戦時の軍事）を配っても上限以上のときだけ、そう書く（次の作業 53 周目。戦争で人が減る前を見るため、人口は 2 つの記録の多い方）
+    const people = (q: typeof s) => q.population.reduce((a, v, i) => a + (s.owner[i] === polity ? v : 0), 0);
+    const pop = Math.max(people(s), people(nx!)), peace = (CRYSTAL_DEMAND + MIL_DEMAND) * pop;
+    const full = !empty && pop > 0 && reserveEnd - (CRYSTAL_DEMAND + MIL_DEMAND * WAR_MULT) * pop * HISTORY_STEP >= RESERVE_YEARS * peace;
     return { started: false, text: empty
       ? `。記録では次のターン（${next.year} 年）も採掘は 0。鉱床の州の人口は ${s.year} 年・${next.year} 年の記録とも 0 で、採掘能力（州の人口に比例）が 0`
+      : full ? `。記録では次のターン（${next.year} 年）も採掘は 0。ターンの初めの備蓄が年間需要の ${(reserveEnd / peace).toFixed(0)} 年分あり、需要を配っても上限（平時の需要の ${RESERVE_YEARS} 年分）を超えるので、掘らずに鉱床へ残す`
       : `。記録では次のターン（${next.year} 年）も採掘は 0（理由はこの文では区別していない）` };
   };
 
@@ -320,6 +328,10 @@ export function crystalTiming(h: History, polity: number, year: number): Crystal
       ? `魔石の記録を確かめられない: ${issue}`
       : `成立（${pol.founded} 年）から ${s.year} 年まで、記録のどのターンにも領内に魔石の鉱床がなく、滅ぼした国・服属した国から移った備蓄もない。${buyText}ので、${buys ? 'このターンの' : '成立以来、'}配分はない`;
     return { ...base, kind: 'neverHad', confirmed: issue === null, issue, text };
+  }
+  // 需要は人口に比例する。ターンの初めの領土にも今の領土にも住む人がいなければ、備蓄が残っていても配分は 0（次の作業 53 周目）
+  if (reserveBefore > 0 && s.population.every((v, i) => v === 0 || (prev!.owner[i] !== polity && s.owner[i] !== polity))) {
+    return { ...base, kind: 'noDemand', confirmed: true, issue: null, text: `${s.year} 年の記録で領内に住む人がいないので、魔石の需要が 0 で、配分もない。前のターンの終わりの備蓄（${reserveBefore.toExponential(2)} マナ）は使われずに残る` };
   }
   let lost: CrystalTiming['lost'] = null;
   if (lastDepK >= 0 && lastDepK + 1 <= k) {

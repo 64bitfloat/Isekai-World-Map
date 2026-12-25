@@ -10,6 +10,7 @@ import { WarStatsSection } from './WarStatsSection';
 import { CrystalSpreadSection } from './CrystalBalance';
 import { ProvinceSoilSalt } from './SoilSalt';
 import { EruptionStatsSection, ProvinceEruptionImpact } from './EruptionImpact';
+import { EpidemicStatsSection, ProvinceEpidemicImpact } from './EpidemicImpact';
 import { InfoTip, KeepScroll, SectionTitle, useNarrow } from './ui';
 import { aridWater, aridWaterText, provinceWater, provinceWaterText } from '../engine/water';
 import { provinceLandformText } from '../engine/landforms';
@@ -100,6 +101,7 @@ function PointTab() {
       <ProvinceWaterSection i={i} />
       <ProvinceSoilSalt i={i} />
       <ProvinceEruptionImpact i={i} />
+      <ProvinceEpidemicImpact i={i} />
       <ProvinceWaterwaySection i={i} />
       <ProvinceLandformSection i={i} />
       <ExplainSection i={i} />
@@ -157,6 +159,7 @@ export function SideDrawer() {
       <div
         className={`paper sheet absolute bottom-2 right-full top-2 mr-2 w-[min(20rem,calc(100vw-4.5rem))] flex-col overflow-hidden rounded-2xl text-slate-200 ${tab ? 'flex' : 'hidden'}`}
         role="region"
+        data-drawer-panel=""
         aria-label={cur?.label}
       >
         <div className="flex items-center gap-2 border-b border-slate-700/70 px-3 py-2">
@@ -184,6 +187,7 @@ export function SideDrawer() {
           {phase === 2 && <WarStatsSection />}
           {phase === 2 && <CrystalSpreadSection />}
           {phase === 2 && <EruptionStatsSection />}
+          {phase === 2 && <EpidemicStatsSection />}
           <PlanetStats />
         </KeepScroll>
         <KeepScroll show={tab === 'history'} className="min-h-0 flex-1 overflow-y-auto p-3">

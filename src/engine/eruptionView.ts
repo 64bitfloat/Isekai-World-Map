@@ -87,17 +87,20 @@ export function provinceEruption(h: History, i: number, year: number): ProvinceE
 export const coolSpan = (e: Eruption): string => { const n = coolingYears(e.size).length; return n > 1 ? `${e.year}〜${e.year + n - 1} 年` : `${e.year} 年`; };
 export const sourceName = (e: Eruption): string => (e.source === 'arc' ? '沈み込み帯の活火山' : 'ホットスポット火山');
 const deg = (v: number): string => (v < 0.05 ? '0.1℃ 未満' : `${v.toFixed(1)}℃`);
+/** 火口（噴火したマス）での、year 年のマナの増し分 */
+export const craterMana = (e: Eruption, year: number): number => manaSurge([e], e.cell, year);
 export const landColdText = (x: LandCold): string =>
   `${coolSpan(x.eruption)}に冷え込み（噴火の年に陸で ${deg(x.cool)} 低下）。${x.farms ? `最も冷えた年に人口収容力が ${saltPct(x.loss)} 減。凶作の強さを超えた州 ${x.hard}、うち凶作 ${x.famine}` : '農耕の始まっている州がなく、収容力の低下は数えない'}`;
 export function nationEruptionText(c: NationEruptions): string {
-  const mana = c.manaPlaces ? `。${c.year} 年の領土では、噴火の後のマナの増し分が ${c.manaPlaces} 州に残る（最大で元のマナ指数の ${saltPct(c.manaTop)}）` : '';
+  const mana = c.manaPlaces ? `。${c.year} 年の領土では、噴火の後のマナの増し分が ${c.manaPlaces} 州に残る（州の中心で計算し、最大で元のマナ指数の ${saltPct(c.manaTop)}）` : '';
   return `${c.list.length ? `建国（${c.founded} 年）から ${c.year} 年までに、世界で大噴火が ${c.list.length} 回あった` : `建国（${c.founded} 年）から ${c.year} 年までに、大噴火の記録はない`}${mana}`;
 }
 export function provinceEruptionText(x: ProvinceEruption): string {
   const loss = x.farming ? `人口収容力は最も冷えた年に ${saltPct(x.loss)} 減${x.famine ? 'り、凶作になった' : ''}` : '農耕が始まる前で、収容力の低下は数えない';
   return `最後の大噴火は ${x.eruption.year} 年（${sourceName(x.eruption)}）。ここでは噴火の年に ${deg(x.cool)} 下がり、${loss}`;
 }
-export const provinceManaText = (x: ProvinceEruption): string => (x.mana > 0 ? `噴火の後のマナの増し分は ${x.year} 年に元のマナ指数の ${saltPct(x.mana)}` : `${x.year} 年に、噴火の後のマナの増し分は残っていない`);
+/** 州に使う値は州の中心で計算し、火口から離れた分だけ小さい。最後の噴火の火口の値も並べて、違いが分かるようにする（次の作業 53 周目） */
+export const provinceManaText = (x: ProvinceEruption): string => (x.mana > 0 ? `噴火の後のマナの増し分は ${x.year} 年に元のマナ指数の ${saltPct(x.mana)}（州の中心で計算した値で、選んだ地点のマスの値ではない。最後の噴火の火口では ${saltPct(craterMana(x.eruption, x.year))}）` : `${x.year} 年に、噴火の後のマナの増し分は残っていない`);
 
 export const ERUPTION_RULES: readonly string[] = [
   '大噴火が起きるのは、沈み込み帯の活火山の前線と、現役のホットスポット火山のある陸だけ。どちらもない世界では起きない',
@@ -105,6 +108,6 @@ export const ERUPTION_RULES: readonly string[] = [
   `規模は 1〜${ER.sizeMax} で、大きいほどまれ。噴火の年に陸の気温が ${ER.cool.toFixed(1)}〜${coolingYears(ER.sizeMax)[0].toFixed(1)}℃ 下がり、${coolingYears(1).length}〜${coolingYears(ER.sizeMax).length} 年で終わる。緯度の高い所の噴火は、反対の半球には届きにくい`,
   `冷え込みで下がるのは農耕と牧畜の収容力で、1 つの州で最大 ${ER.lossMax * 100}%。漁労は減らさない。もともと寒い土地ほど大きく下がり、暖かい土地ではほとんど下がらない`,
   '干ばつとは別の計算。冷え込みでは降水と川の水を動かさない。人口の目標が下がるのは噴火の後の 10 年だけで、その後は残らない',
-  `噴火した場所の近くでは、マナが元の値の ${manaRise(1) * 100}〜${manaRise(ER.sizeMax) * 100}% 増し、約 ${ER.manaYears} 年ごとに 3 分の 1 ほどに減る。早まるのは魔族の体内エネルギーの補充だけで、魔石・魔物・魔族の人口は変えない`,
+  `マナは火口で元の値の ${manaRise(1) * 100}〜${manaRise(ER.sizeMax) * 100}% 増し、火口から離れるほど小さい。州の値は州の中心で計算する。約 ${ER.manaYears} 年ごとに 3 分の 1 ほどに減る。早まるのは魔族の体内エネルギーの補充だけで、魔石・魔物・魔族の人口は変えない`,
   '係数はすべて仮置き。火山の近くの降灰の被害と、国の成立や滅亡との結びつきは計算していない',
 ];

@@ -85,9 +85,12 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
             expect(t.nextStarted, where).not.toBeNull();
             if (t.nextStarted) expect(S[k + 1].crystalMined[id]).toBeGreaterThan(0);
             else {
-              // 次のターンも掘れないのは、鉱床の州の人口 0（採掘能力は人口に比例）と記録で確かめられたときだけ
+              // 次のターンも掘らないのは、鉱床の州の人口 0（採掘能力は人口に比例）か、備蓄が上限（平時の需要の 30 年分）を超えていると記録で確かめられたときだけ。
+              // 後の方は次の作業 53 周目から（delta 1640 年 ウタ。人口が減っても残った備蓄が需要の 137 年分）
               expect(S[k + 1].crystalMined[id] ?? 0).toBe(0);
-              for (const i of t.depositsEnd) expect(s.population[i] + S[k + 1].population[i]).toBe(0);
+              const people = s.owner.reduce((x, o, i) => x + (o === id ? S[k + 1].population[i] : 0), 0);
+              if (t.text.includes('掘らずに鉱床へ残す')) expect(S[k + 1].crystalReserve[id], where).toBeGreaterThan(30 * 1.5 * 3.5e-12 * people);
+              else for (const i of t.depositsEnd) expect(s.population[i] + S[k + 1].population[i]).toBe(0);
               expect(t.text).not.toContain('区別していない');
             }
           } else {
@@ -102,6 +105,11 @@ describe('次の作業 25 周目: 魔石の採掘の時期の形', () => {
           expect(s.crystalMilUse[id]).toBe(0);
           expect(k > 0 ? S[k - 1].crystalReserve[id] ?? 0 : 0).toBe(0);
           if (t.kind === 'neverHad') for (let j = 0; j <= k; j++) if (S[j].year >= pol.founded) for (let i = 0; i < S[j].owner.length; i++) if (S[j].owner[i] === id) expect(isDep(h, i)).toBe(false);
+        }
+        // 住む人のいない国（次の作業 53 周目。delta 2450 年 ウデバイ）: 需要が 0 なので、備蓄が残っていても配分は 0
+        if (t.kind === 'noDemand') {
+          expect([s.crystalUse[id], s.crystalMilUse[id], s.owner.reduce((x, o, i) => x + (o === id ? s.population[i] : 0), 0)], where).toEqual([0, 0, 0]);
+          expect(S[k - 1].crystalReserve[id], where).toBeGreaterThan(0);
         }
         // 富の説明: 魔導適性のある国・魔導国・鉱床のある成立／取得のターンには文が出る
         const w = explainWealth(h, id, s.year)!;

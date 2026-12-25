@@ -92,6 +92,7 @@ export const FACTOR_CATALOG: CatalogEntry[] = [
   { id: 'E04', name: "火山噴火・地震によるマナ噴出孔の移動", priority: 'A', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E05', name: "森林伐採・塩害による土地の砂漠化", priority: 'A', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E06', name: "高マナ地帯での魔物大発生（スタンピード）", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },
+  // 次の作業 53 周目: 都市の密集と交易網を通じた広がりは歴史の計算に入れた（epidemic.ts）。候補の一覧の分岐点のカードにはしていない
   { id: 'E07', name: "都市化・交易網を通じた疫病パンデミック", priority: 'S', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E08', name: "魔石大量消費による局所的マナ過密（マナ汚染）", priority: 'A', group: '災害・環境・生態系', source: 'factors-100' },
   { id: 'E09', name: "海岸線の変化（土砂堆積による港湾閉塞）", priority: 'B', group: '災害・環境・生態系', source: 'factors-100' },

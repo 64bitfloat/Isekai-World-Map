@@ -89,13 +89,14 @@ describe('歴史の中の費用', () => {
     }
     for (const n of [atk, def, spent]) expect(n).toBeGreaterThan(0);
   });
-  it('人口: 移動の後の合計 − 初接触の減少 − 戦争の損失 = 記録の人口の合計', () => {
+  it('人口: 移動の後の合計 − 初接触の減少 − 疫病の死者（53 周目） − 戦争の損失 = 記録の人口の合計', () => {
     const h = isekai(); let seen = 0;
     for (const t of h.migrationTurns!) {
       const s = snapshotAt(h, t.year), sick = (h.oceanRoutes ?? []).flatMap((r) => r.contacts ?? []).filter((c) => c.year === t.year).reduce((a, c) => a + c.before - c.after, 0);
       const war = wars(h).filter((e) => e.year === t.year).reduce((a, e) => a + e.warCost!.people + e.warCost!.field + e.warCost!.beaten, 0);
+      const plague = (h.epidemics ?? []).flatMap((e) => e.hits).filter((x) => x.turn === t.year).reduce((a, x) => a + x.lost, 0);
       if (war > 0) seen++;
-      expect(Math.abs(t.popAfter - sick - war - total(s.population))).toBeLessThanOrEqual(1e-7 * t.popAfter + 1);
+      expect(Math.abs(t.popAfter - sick - plague - war - total(s.population))).toBeLessThanOrEqual(1e-7 * t.popAfter + 1);
     }
     expect(seen).toBeGreaterThan(10);
   });

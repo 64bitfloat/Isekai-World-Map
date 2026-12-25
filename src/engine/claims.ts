@@ -88,7 +88,7 @@ export interface ClaimQuantity {
   about?: string;
 }
 
-const fmtPopQ = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万` : `${Math.round(v / 1e4)}万`);
+export const fmtPopQ = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(1)}百万` : `${Math.round(v / 1e4)}万`);
 const fmtManaQ = (v: number) => (v >= 100 ? Math.round(v).toLocaleString('en-US') : v.toPrecision(3));
 
 /** 数量の表示（生成と監査で共通） */

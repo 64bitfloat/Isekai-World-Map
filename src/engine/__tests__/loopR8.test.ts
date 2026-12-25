@@ -479,8 +479,8 @@ describe('R8 P1-5 架空要素の範囲・地球の知見と仮定の区別・�
     expect(scan.hits).toEqual([]);
     expect(scan.allowed.length).toBeGreaterThan(0);
     for (const a of scan.allowed) expect(a.reason.length).toBeGreaterThan(0);
-    // 反例: 否定の文脈のない「大砲」「印刷機」「疫病」は検出する
-    const neg = implementationTechScan([{ path: 'x.ts', text: "const a = '城壁を大砲で崩した';\nconst b = '印刷機で布告を刷った';\nconst c = '疫病が広がった';" }]);
+    // 反例: 否定の文脈のない「大砲」「印刷機」「伝染病」は検出する（「疫病」は次の作業 53 周目から計算しているので、実装の文の探索から外れた。出来事・物語での検査は nextP53）
+    const neg = implementationTechScan([{ path: 'x.ts', text: "const a = '城壁を大砲で崩した';\nconst b = '印刷機で布告を刷った';\nconst c = '伝染病が広がった';" }]);
     expect(neg.hits.map((x) => x.where)).toEqual(['x.ts:1', 'x.ts:2', 'x.ts:3']);
   });
 });

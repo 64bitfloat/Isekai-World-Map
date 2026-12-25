@@ -26,6 +26,7 @@ import { NationCrystalBalance } from './CrystalBalance';
 import { NationFoodLand } from './NationFoodLand';
 import { NationSoilSalt } from './SoilSalt';
 import { NationEruptionImpact } from './EruptionImpact';
+import { NationEpidemicImpact } from './EpidemicImpact';
 import { CultureRemains } from './CultureRemains';
 import { landNeighbors } from '../engine/nationDeps';
 import { minusTerms } from '../engine/wealth';
@@ -42,6 +43,13 @@ const RIGHT_KEEP = 4;
  * ドラッグした位置を地図（幅 pw・高さ ph）の中で掴める範囲に収める。左へは掴める幅だけ残して出せるが、
  * 右辺は地図の中に止める（×は右上にあるので、右へ寄せても常に見えて押せる）
  */
+/** 地図のうち、右の引き出しに覆われていない幅（次の作業 53 周目）。閉じていれば地図の幅。狭い画面では引き出しと詳細を同時に開かない */
+export function visibleWidth(mapLeft: number, mapWidth: number, panel: { left: number; width: number } | null): number {
+  return panel && panel.width > 0 ? Math.max(0, Math.min(mapWidth, panel.left - mapLeft)) : mapWidth;
+}
+const freeWidth = (parent: HTMLElement): number =>
+  visibleWidth(parent.getBoundingClientRect().left, parent.clientWidth, document.querySelector('[data-drawer-panel]')?.getBoundingClientRect() ?? null);
+
 export function clampPopupPos(left: number, top: number, pw: number, ph: number, w: number): { left: number; top: number } {
   const maxLeft = Math.max(0, pw - w - RIGHT_KEEP);
   const minLeft = Math.min(GRAB_KEEP_X - w, maxLeft);
@@ -123,6 +131,7 @@ export function NationPopup() {
   const detailFrom = useWorldStore((s) => s.detailFrom);
   const detailRev = useWorldStore((s) => s.detailRev);
   const setDrawer = useWorldStore((s) => s.setDrawer);
+  const drawer = useWorldStore((s) => s.drawer);
   const [tab, setTab] = useState<PopTab>('overview');
   // 狭い画面で一覧から移ってきたら、前に開いていたタブではなく概要から見せる
   const [seenRev, setSeenRev] = useState(detailRev);
@@ -148,7 +157,7 @@ export function NationPopup() {
     const el = ref.current;
     const parent = el?.offsetParent as HTMLElement | null;
     if (!el || !parent) return { left, top };
-    return clampPopupPos(left, top, parent.clientWidth, parent.clientHeight, el.offsetWidth);
+    return clampPopupPos(left, top, freeWidth(parent), parent.clientHeight, el.offsetWidth);
   };
   // ドラッグで動かした位置があればそこ（閉じて開き直しても保つ）。なければ押した点の右下に置き、はみ出すなら左側へ。
   // 上下は操作バーの上に収める。押した点そのものは隠さない。高さは固定なので、タブを切り替えても位置は変わらない
@@ -165,7 +174,7 @@ export function NationPopup() {
       if (popupPos) {
         ({ left, top } = clampDragged(popupPos.left, popupPos.top));
       } else {
-        const pw = parent.clientWidth, ph = parent.clientHeight;
+        const pw = freeWidth(parent), ph = parent.clientHeight;
         const barH = parseFloat(getComputedStyle(parent).getPropertyValue('--bar-h')) || 0;
         const w = el.offsetWidth, h = el.offsetHeight;
         const gap = 16, margin = 8;
@@ -179,9 +188,12 @@ export function NationPopup() {
     place();
     const ro = new ResizeObserver(place);
     if (el.offsetParent) ro.observe(el.offsetParent);
+    // 引き出しの開閉でも置き直す（次の作業 53 周目）。閉じれば、ドラッグした元の位置に戻る
+    const panel = document.querySelector('[data-drawer-panel]');
+    if (panel) ro.observe(panel);
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, popupAt, popupPos, polity]);
+  }, [open, popupAt, popupPos, polity, drawer]);
   if (!open) return null;
   // 狭い画面で教科書から移ってきた間は、地図を見せるために詳細を出さない（BookPlaceBar の「国の詳細」で開く）
   if (narrow && detailMini && highlight?.kind === 'book') return null;
@@ -412,6 +424,7 @@ export function NationPopup() {
             <NationFoodLand key={`food-${polity}`} h={history} id={polity} year={year} />
             <NationSoilSalt key={`salt-${polity}`} h={history} id={polity} year={year} />
             <NationEruptionImpact key={`eruption-${polity}`} h={history} id={polity} year={year} />
+            <NationEpidemicImpact key={`epidemic-${polity}`} h={history} id={polity} year={year} />
             {snap.culture[snap.capital[polity]] >= 0 && (
               <div>
                 <h4 className="text-xs font-semibold text-slate-300">言語（首都の民族）</h4>

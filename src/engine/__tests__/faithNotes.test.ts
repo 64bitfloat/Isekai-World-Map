@@ -191,7 +191,8 @@ describe('実生成の歴史: 監査の該当例すべてに説明が出て、�
 
   it('同じ州で宗教が 2 つ生まれていても、成立の時に奉じていた方を聖都の宗教とする（次の作業 51 周目で見つかった不具合）', () => {
     // 記録に、同じ州で先に生まれた別の宗教を作って確かめる（実例: 版 33 の charlie（版 2）650 年 ラソン）
-    const h = hist('delta');
+    // 次の作業 53 周目: 疫病（版 35）で delta に聖都から生まれた教国がなくなったので、同じ条件の該当がある bravo（970 年 トラペア）に替えた
+    const h = hist('bravo');
     const p = h.polities.find((x) => x.kind === 'theocracy' && x.basis?.includes('holyCity') && snapshotAt(h, x.founded).religion[x.originProvince] > 0)!;
     const k = snapshotAt(h, p.founded).religion[p.originProvince];
     expect(h.religions[k].origin).toBe(p.originProvince);

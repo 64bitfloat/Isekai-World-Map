@@ -68,24 +68,25 @@ describe('魔物・魔族との関係の分類', () => {
 // 次の作業 50 周目（版 32）: 勝った側の戦争の費用と、取った土地の統合の時間で歴史が変わり（国の興亡・領土・人口・備蓄）、版 32 の実測に固定し直した。
 // 次の作業 51 周目（版 33）: 灌漑地の塩分で歴史が変わり、版 33 の実測に固定し直した。
 // 次の作業 52 周目（版 34）: 大噴火で歴史が変わり、版 34 の実測に固定し直した。
+// 次の作業 53 周目（版 35）: 疫病で歴史が変わり、版 35 の実測に固定し直した。
 // 分類の条件・境目・不変条件（魔族の多い国が無関心にならない等）は変えていない
 const REL: Record<string, Record<string, number>> = {
-  isekai: { conflict: 24, wary: 31, coexist: 78, partial: 45, indifferent: 141 },
-  alpha: { conflict: 10, wary: 3, coexist: 13, partial: 47, indifferent: 239 },
-  bravo: { conflict: 60, wary: 45, coexist: 65, partial: 28, indifferent: 120 },
-  charlie: { conflict: 28, wary: 9, coexist: 18, partial: 44, indifferent: 181 },
-  delta: { conflict: 52, wary: 16, coexist: 63, partial: 56, indifferent: 137 },
-  echo: { conflict: 9, wary: 14, coexist: 42, partial: 42, indifferent: 157 },
+  isekai: { conflict: 26, wary: 33, coexist: 72, partial: 34, indifferent: 134 },
+  alpha: { conflict: 9, wary: 3, coexist: 19, partial: 43, indifferent: 244 },
+  bravo: { conflict: 64, wary: 53, coexist: 51, partial: 31, indifferent: 109 },
+  charlie: { conflict: 33, wary: 17, coexist: 23, partial: 41, indifferent: 201 },
+  delta: { conflict: 62, wary: 21, coexist: 66, partial: 50, indifferent: 158 },
+  echo: { conflict: 9, wary: 17, coexist: 37, partial: 38, indifferent: 169 },
 };
 const CRY: Record<string, Record<string, number>> = {
-  isekai: { none: 161, lasting: 78, some: 22, half: 36, depleted: 18, idle: 4 },
-  alpha: { none: 198, lasting: 54, some: 22, half: 28, depleted: 8, idle: 2 },
-  bravo: { none: 190, lasting: 65, some: 25, half: 23, depleted: 14, idle: 1 },
-  charlie: { none: 132, lasting: 75, some: 23, half: 35, depleted: 13, idle: 2 },
-  delta: { none: 168, lasting: 64, some: 22, half: 43, depleted: 25, reserve: 1, idle: 1 },
-  echo: { none: 143, lasting: 57, some: 20, half: 32, depleted: 11, reserve: 1 },
+  isekai: { none: 148, lasting: 79, some: 23, half: 33, depleted: 13, idle: 3 },
+  alpha: { none: 190, lasting: 67, some: 18, half: 32, depleted: 11 },
+  bravo: { none: 191, lasting: 53, some: 23, half: 25, depleted: 16 },
+  charlie: { none: 142, lasting: 83, some: 27, half: 41, depleted: 20, reserve: 1, idle: 1 },
+  delta: { none: 181, lasting: 76, some: 23, half: 46, depleted: 28, reserve: 2, idle: 1 },
+  echo: { none: 144, lasting: 57, some: 16, half: 38, depleted: 14, reserve: 1 },
 };
-const MAJ: Record<string, number> = { isekai: 19, alpha: 42, bravo: 41, charlie: 45, delta: 34, echo: 55 };
+const MAJ: Record<string, number> = { isekai: 19, alpha: 43, bravo: 40, charlie: 45, delta: 35, echo: 55 };
 
 const clean = (all: string) => {
   expect(all).not.toMatch(/NaN|Infinity|undefined|null/);
@@ -136,7 +137,7 @@ describe.each(Object.keys(REL))('6 シード: %s', (seed) => {
     const supply = crystalSupplyOf(h).reduce((a, b) => a + b, 0);
     expect((supply * CRYSTAL_ACCUM_YEARS) / L.initial).toBeCloseTo(1, 6);
     expect((supply * 10 * h.snapshots.length) / L.supplied).toBeCloseTo(1, 6);
-    const count: Record<string, number> = {};
+    const count: Record<string, number> = {}, empty: string[] = [];
     for (const y of YEARS) for (const id of alive(h, y)) {
       const c = nationCrystal(h, id, y)!;
       count[c.state] = (count[c.state] ?? 0) + 1;
@@ -147,10 +148,14 @@ describe.each(Object.keys(REL))('6 シード: %s', (seed) => {
       expect(t.text).toContain('推定');
       expect(t.computed[0]).toContain('歴史の計算（計算済み）');
       const all = [t.label, t.text, ...t.computed, ...t.notes].join(' ');
-      for (const w of [CD_NOTE, CD_ASSUMPTIONS, CD_TRADE_NOTE]) expect(all).toContain(w);
+      for (const w of [CD_NOTE, CD_ASSUMPTIONS]) expect(all).toContain(w);
+      // 代替の内訳と輸入の注記は一緒に出る。内訳がないのは需要 0 = 住む人のいない国だけ（次の作業 53 周目: bravo 1500 年 マリク。戦争で首都を失い、人の住めない 1 州だけが残った国）
+      expect(all.includes(CD_TRADE_NOTE)).toBe(c.cover !== null);
+      if (!c.cover) { expect(nationPopulation(h, id, y).total).toBe(0); empty.push(`${y} ${h.polities[id].name}`); }
       clean(all);
     }
     expect(count).toEqual(CRY[seed]);
+    expect(empty).toEqual(seed === 'bravo' ? ['1500 マリク'] : []);
   }, 120_000);
 
   it('答え合わせ: 枯渇した鉱床は 100 年前の見通しでも減り続けていて、残存年数は実際の 0.4〜2 倍', () => {

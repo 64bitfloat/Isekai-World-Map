@@ -1,7 +1,7 @@
 // 全体の履歴の絞り込み（次の作業 42 周目）: 種類・戦争の結果・期間で、記録した出来事を選ぶだけ（新しい分類や判定はしない）
 import type { EventKind, HistEvent } from '../engine/history';
 
-export type EventGroup = 'war' | 'state' | 'inner' | 'capital' | 'faith' | 'culture' | 'food' | 'mana' | 'voyage' | 'eruption';
+export type EventGroup = 'war' | 'state' | 'inner' | 'capital' | 'faith' | 'culture' | 'food' | 'mana' | 'voyage' | 'eruption' | 'epidemic';
 /** 絞り込みの項目と名前（並びは画面の順） */
 export const EVENT_GROUPS: readonly (readonly [EventGroup, string])[] = [
   ['war', '戦争'],
@@ -14,6 +14,7 @@ export const EVENT_GROUPS: readonly (readonly [EventGroup, string])[] = [
   ['mana', '魔石・魔導産業'],
   ['voyage', '外洋の航路'],
   ['eruption', '大噴火'],
+  ['epidemic', '疫病の大流行'],
 ];
 /** 記録の種類 → 項目（どの種類も、ちょうど 1 つの項目に入る） */
 export const GROUP_OF: Record<EventKind, EventGroup> = {
@@ -27,6 +28,7 @@ export const GROUP_OF: Record<EventKind, EventGroup> = {
   deplete: 'mana', decline: 'mana',
   voyage: 'voyage',
   eruption: 'eruption',
+  epidemic: 'epidemic',
 };
 
 export interface EventFilter {

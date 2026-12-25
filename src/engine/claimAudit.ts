@@ -4,6 +4,7 @@
 // ループ 4 から、計算値の段の数は「数量の根拠」（ClaimQuantity）で 1 つずつ計算値に結ぶ。監査は
 // 文中の位置・計算値の値（か閾値）からの再表示・意味 ID・単位・対象・時点・主体（直前の国名）を照合する。
 // 照合するのは数値と対象の対応までで、因果・大小関係・解釈の正しさは照合しない（AUDIT_SCOPE_NOTE）
+import type { Epidemic } from './epidemic';
 import type { Eruption } from './eruption';
 import { eventClaims, renderQuantity, type Claim, type ClaimNature, type ClaimQuantity, type ClaimSlot, type SlotKind } from './claims';
 import { BASIS_LABEL, BORDER_NAME, BRONZE_END, HISTORY_STEP, IRON_START, KIND_NAME, MOTIVE_INFO, NO_CULTURE_NAMES, NO_RELIGION_NAMES, RELIGION_KIND, REGION_LABEL_RE, regionLabelOf, snapshotAt, tradeAt, type FaithOriginRecord, type FarmingOriginRecord, type Fact, type HistEvent, type History, type KindBasis, type MotiveKind, type PolityKind, type ReligionKind } from './history';
@@ -1086,6 +1087,8 @@ export function expectedTitle(h: History, e: HistEvent, nameOf: (p: number) => s
     case 'agriculture': return region(e.province) && `${region(e.province)}で農耕が始まる`;
     // 大噴火（次の作業 52 周目）: 噴火の記録（年・場所・規模）と一致するものだけ
     case 'eruption': return eruptionOf(h, e) && region(e.province) && `${region(e.province)}で大噴火`;
+    // 疫病の大流行（次の作業 53 周目）: 疫病の記録（始まりの州・終わったターン・減った人数）と一致するものだけ
+    case 'epidemic': return epidemicOf(h, e) && region(e.province) && `${region(e.province)}から疫病の大流行`;
     case 'deplete': return region(e.province) && `${region(e.province)}の魔石鉱山が枯渇`;
     case 'culture': return C(a.culture) && C(a.fromCulture) ? `${C(a.culture)}の成立（${C(a.fromCulture)}から分化）` : null;
     case 'religion': return R(a.religion) ? (a.variant === 'militant' ? `${R(a.religion)}が聖戦を説くようになる` : a.variant ? null : `${R(a.religion)}の成立`) : null;
@@ -1538,13 +1541,13 @@ function structuredSlotCheck(h: History, e: HistEvent, x: ClaimSlot, f: Fact): s
 
 // ------------------------------------------------------------------ 計算済みの歴史として表示する記録の照合（ループ 8 の P1-2）
 /**
- * この世界のシミュレーションで計算していない種類の出来事（疫病・地震など）と、中世の上限を超える技術の語。
+ * この世界のシミュレーションで計算していない種類の出来事（地震・津波など）と病名、中世の上限を超える技術の語。
  * 物語・返答の検査（ai/common.ts）と、計算済みの歴史として表示する題の検査で共有する。
  * 次の作業 17 周目: 初接触の人口減少（外洋の初接触の後の人口の一度の減少）はモデルにしたが、病気そのもの（種類・症状・広がり方）は計算していないので、
- * 疫病・固有の病名と、病気の一般語のうち「疾病」「感染（症）」は計算していない語として引き続き UNMODELED_TERMS で弾く（「病気」「流行」は CONTACT_DISEASE_TERMS で、初接触の人口減少の出来事を引いた AI の物語の文だけ許す）。
+ * 固有の病名と、病気の一般語のうち「疾病」「感染（症）」は計算していない語として引き続き UNMODELED_TERMS で弾く（「病気」「流行」は CONTACT_DISEASE_TERMS で、初接触の人口減少の出来事を引いた AI の物語の文だけ許す）。
  * マラリアは入れない: 生態の収容力の「健康」の項（ecology.ts・explain.ts の「高温多湿の低地ではマラリアなどの風土病が人口を抑える」）で既に計算している風土病の例として根拠に出るため
  */
-export const UNMODELED_TERMS = /疫病|伝染病|流行病|黒死病|ペスト|天然痘|はやり病|疾病|感染|麻疹|はしか|コレラ|チフス|赤痢|結核|梅毒|インフルエンザ|地震|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
+export const UNMODELED_TERMS = /伝染病|流行病|黒死病|ペスト|天然痘|はやり病|疾病|感染|麻疹|はしか|コレラ|チフス|赤痢|結核|梅毒|インフルエンザ|地震|津波|大洪水|隕石|火薬|鉄砲|銃|大砲|蒸気/;
 /**
  * 病気の一般語（次の作業 17 周目）: AI の物語の文では、初接触の人口減少の出来事（年代記の外洋の contact の段）かその計算値を根拠に引いた文に限って許し、
  * それ以外（根拠なし・別の出来事の根拠）の文は採用しない。返答（根拠の照合をしない）では警告する。年代記の題・計算値の段には出さない（生成側も使わない）
@@ -1565,9 +1568,19 @@ export function eruptionOf(h: Pick<History, 'eruptions' | 'map'>, e: HistEvent):
   const r = e.kind === 'eruption' && e.eruption !== undefined ? h.eruptions?.[e.eruption] : undefined;
   return r && r.year === e.year && r.province === e.province && h.map.cellProvince[r.cell] === r.province && e.facts?.find((f) => f.label === '噴火の規模')?.value === r.size ? r : null;
 }
+/**
+ * 疫病の語（次の作業 53 周目、版 35）: 疫病は計算するようになったので、噴火と同じく、疫病の記録（History.epidemics）に結べる出来事の題・段でだけ許す。
+ * 病名・症状は計算していないので、UNMODELED_TERMS の語のまま外す
+ */
+export const EPIDEMIC_TERMS = /疫病/;
+/** 出来事が指す疫病の記録。始まりの州・終わったターン・減った人数の計算値が記録と合わなければ null */
+export function epidemicOf(h: Pick<History, 'epidemics'>, e: HistEvent): Epidemic | null {
+  const r = e.kind === 'epidemic' && e.epidemic !== undefined ? h.epidemics?.[e.epidemic] : undefined;
+  return r && r.province === e.province && r.end !== null && r.end > e.year && r.end <= e.year + HISTORY_STEP && e.facts?.find((f) => f.label === '疫病で減った人口')?.value === r.hits.reduce((a, x) => a + x.lost, 0) ? r : null;
+}
 /** 題・段の文の、計算していない出来事・技術の語（なければ null） */
-export const unmodeledWord = (h: Pick<History, 'eruptions' | 'map'>, e: HistEvent, text: string): string | null =>
-  text.match(UNMODELED_RECORD_TERMS)?.[0] ?? (eruptionOf(h, e) ? null : text.match(ERUPTION_TERMS)?.[0] ?? null);
+export const unmodeledWord = (h: Pick<History, 'eruptions' | 'epidemics' | 'map'>, e: HistEvent, text: string): string | null =>
+  text.match(UNMODELED_RECORD_TERMS)?.[0] ?? (eruptionOf(h, e) ? null : text.match(ERUPTION_TERMS)?.[0]) ?? (epidemicOf(h, e) ? null : text.match(EPIDEMIC_TERMS)?.[0]) ?? null;
 /** 計算値の段に書かれていても、因果・解釈の語を含む文は計算済みの歴史に入れない（モデル・解釈の欄へ分ける） */
 export const INTERPRETIVE_TERMS = /解釈|推測|考えられ|と思われ|のだろう|に違いない/;
 /**

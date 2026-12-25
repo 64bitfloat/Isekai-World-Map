@@ -145,7 +145,9 @@ describe('1-2. 根拠の追加と反例', () => {
 
   it('(b) 遷都先を次に首都を失わせた出来事の記録で照合した遷都は、分岐の結果がすべて照合され、その記録・移転を書き換えると照合できない側に戻る', () => {
     let found: { h: History; c: ReturnType<typeof confirmedRelocations>[number] } | null = null;
-    for (const seed of SEEDS) {
+    // 次の作業 53 周目（版 35）: 疫病で歴史が変わり、元の 3 シードに例がなくなったので、2 件ある echo を足した（検査は同じ）
+    const seeds = [...SEEDS, 'echo'];
+    for (const seed of seeds) {
       const h = hist(seed);
       const cs = confirmedRelocations(h);
       console.info(`[nextP22b] ${seed}: 遷都先を次の首都の喪失の記録で照合した遷都 ${cs.length} 件`);
@@ -158,7 +160,7 @@ describe('1-2. 根拠の追加と反例', () => {
       }
       if (!found && cs.length) found = { h, c: cs[0] };
     }
-    expect(found, `${SEEDS.join('・')} のどの歴史にも、遷都先を次の首都の喪失の記録で照合した遷都がない`).toBeTruthy();
+    expect(found, `${seeds.join('・')} のどの歴史にも、遷都先を次の首都の喪失の記録で照合した遷都がない`).toBeTruthy();
     const { h, c } = found!;
     const e = h.events[c.k];
     const nx = h.events[c.next.k];

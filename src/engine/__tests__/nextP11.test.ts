@@ -113,9 +113,13 @@ describe('(a) 全州乾燥・水源なしの土地の人口（版 24 では isek
   // 噴火のない歴史（版 33）でも、表示年でない年には同じ形の国があった（bravo 2620 年 ティショ。領土は乾燥・水源なしの 1 州だけ）。
   // そこで、領土にほかの選択肢（乾燥・水源なしでない州）がある国では 0 件のまま求め、選択肢のない国は、版 33 まで 0 だった数が今の実測（alpha の 1 件）を超えないことを歯止めにする。人口 10 万人未満の条件は変えていない
   const CORNERED: Record<string, number> = { isekai: 0, alpha: 1, bravo: 0 };
-  it.each(SEEDS)('%s: ほかに選べる州のある国に、乾燥・水源なしの首都（監査 C38 型）がなく、全州乾燥・水源なしの国があっても首都の州の人口は 10 万人未満', (seed) => {
+  // 次の作業 53 周目（版 35）: 疫病で歴史が変わり、alpha 2000 年にホイン（1960 年の内戦で分立。領土は乾燥・水源なしの州 492 だけ）が当たった。首都の人口は 100,252 人で、10 万人を 0.25% 超える。
+  // 州 492 は疫病が一度も届かず、人の移動の出入りもない。広さが 24.9 万 km² あるので、収容力どおり（目標 108,433 人、0.40 人/km²）でこの人数になる。疫病のない歴史（版 34）でも、同じ州に 2300 年 114,745 人が住む（全州乾燥の国の首都ではないので、この試験には当たらなかった）。
+  // 版 24 の不具合（水の上限がなく 11〜48 万人）とは別なので計算は変えない。10 万人の境目も変えず、当たる国を名指しの 1 件に固定し、密度が遊牧の水準（下の試験と同じ 0.6 人/km² 未満）であることを足して確かめる。監査 C40 は条件を変えず 1 件と数える
+  const OVER: Record<string, string[]> = { isekai: [], alpha: ['2000 ホイン'], bravo: [] };
+  it.each(SEEDS)('%s: ほかに選べる州のある国に、乾燥・水源なしの首都（監査 C38 型）がなく、全州乾燥・水源なしの国があっても首都の州の人口は 10 万人未満（53 周目から alpha のホインだけ名指しで除く）', (seed) => {
     const h = hist(seed);
-    const bad: string[] = [];
+    const bad: string[] = [], over: string[] = [];
     let cornered = 0;
     for (const year of [1000, 2000, 3000]) {
       const s = snapshotAt(h, year);
@@ -124,10 +128,11 @@ describe('(a) 全州乾燥・水源なしの土地の人口（版 24 では isek
         if (cap < 0) continue;
         const mine = s.owner.reduce<number[]>((a, o, i) => (o === id ? [...a, i] : a), []);
         if (aridDry(h, cap)) { if (mine.every((i) => aridDry(h, i))) cornered++; else bad.push(`C38 ${year} ${h.polities[id].name} 首都人口 ${Math.round(s.population[cap])}`); }
-        if (mine.every((i) => aridDry(h, i)) && s.population[cap] >= 100_000) bad.push(`全州乾燥 ${year} ${h.polities[id].name} 首都人口 ${Math.round(s.population[cap])}`);
+        if (mine.every((i) => aridDry(h, i)) && s.population[cap] >= 100_000) { over.push(`${year} ${h.polities[id].name}`); expect(s.population[cap] / h.map.provinces[cap].areaKm2).toBeLessThan(0.6); }
       }
     }
     expect(bad).toEqual([]);
+    expect(over).toEqual(OVER[seed]);
     expect(cornered).toBeLessThanOrEqual(CORNERED[seed]);
   });
 

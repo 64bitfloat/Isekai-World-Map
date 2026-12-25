@@ -97,7 +97,7 @@ describe('勢力比の動き', () => {
   });
 
   it('危機の合わせ方: なければ 0、1 つが 1 なら 1、和は超えない', () => {
-    const c = { famine: 0, defeat: 0, wealth: 0, contact: 0 };
+    const c = { famine: 0, defeat: 0, wealth: 0, contact: 0, epidemic: 0 };
     expect(crisisSize(c)).toBe(0);
     expect(crisisSize({ ...c, defeat: 1 })).toBe(1);
     expect(crisisSize({ ...c, famine: 0.5, wealth: 0.5 })).toBe(0.75);

@@ -326,6 +326,8 @@ describe('4. 版 29（22 周目追補）: 既定で移動を計算し、移動�
     const hs = readFileSync(new URL('../history.ts', import.meta.url), 'utf8');
     const at = hs.indexOf('// ---- 2b. 陸の人の移動');
     expect(at).toBeGreaterThan(0);
-    expect(hs.slice(at, hs.indexOf('// ---- 魔石: 採掘', at))).not.toMatch(/trng|rng\.|Math\.random|demon/i);
+    // 次の作業 53 周目: 移動の後に疫病の段（2c。専用の乱数の列）が入ったので、移動の段だけを見る
+    expect(hs.indexOf('// ---- 2c. 疫病', at)).toBeGreaterThan(at);
+    expect(hs.slice(at, hs.indexOf('// ---- 2c. 疫病', at))).not.toMatch(/trng|rng\.|Math\.random|demon/i);
   });
 });

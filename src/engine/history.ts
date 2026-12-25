@@ -16,6 +16,7 @@ import { Rng } from './random';
 import { CAUSE_NAME, FACTOR_BY_ID, WAR_LOGISTIC, causePressure, groupByCause, leadMotive, logistic, motiveSubject, otherMotives, type Decision, type DecisionOption, type DecisionReply, type DecisionView } from './factors';
 import { getGrid, smoothstep } from './sphere';
 import { DEMON_MAGIC_CAP, demonMagicWith, demonOrigin } from './demons';
+import { EPI, epidemicStep, type Epidemic } from './epidemic';
 import { ER, drawEruption, eruptionCold, eruptionSites, manaRise, manaSurge, type Eruption, type EruptionCold } from './eruption';
 import { ARID_NO_WATER, NUCLEUS_POP, RELOCATE_EVERY, STAY_BONUS, STAY_MIN_YEARS, HOLD_FULL_YEARS, HOLD_MIN, MOVE_COST_BASE, MOVE_COST_KM, aridWithoutWater, bestOf, realmSuitability, relocationBalance, staticCityScore, staticSuitability } from './citySuitability';
 import { claim, eventTarget, q, qcat, qt, sl, toClaimQuantity, toClaimSlot, type Claim, type ClaimNature, type ClaimRegion, type ClaimSubject, type QuantityText, type SlotToken } from './claims';
@@ -406,7 +407,7 @@ export const kindText = (c: KindCandidate) => `${KIND_NAME[c.kind === 'irrigatio
 /** 遊牧民との境の辺境伯領が、境の州で砦と常備の騎兵を防衛に使える強さ（魔物の辺境伯領の尚武に相当。仮置き） */
 export const FRONTIER_FORT = 0.5;
 
-export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate' | 'voyage' | 'eruption';
+export type EventKind = 'agriculture' | 'found' | 'war' | 'secession' | 'fall' | 'famine' | 'annex' | 'religion' | 'convert' | 'culture' | 'deplete' | 'decline' | 'civilwar' | 'collapse' | 'relocate' | 'voyage' | 'eruption' | 'epidemic';
 
 export interface HistEvent {
   /**
@@ -438,6 +439,8 @@ export interface HistEvent {
   voyage?: { stage: VoyageStage; route: number; from: number; to: number; drift?: number };
   /** 大噴火（次の作業 52 周目、版 34 以降）: 噴火の記録の番号（History.eruptions） */
   eruption?: number;
+  /** 疫病の大流行（次の作業 53 周目、版 35 以降）: 疫病の記録の番号（History.epidemics） */
+  epidemic?: number;
   year: number;
   kind: EventKind;
   title: string;
@@ -765,13 +768,15 @@ export interface HistoryOptions {
   crystalTrade?: boolean;
   /** 勝った側の戦争の費用と連戦の疲弊（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用） */
   warCost?: boolean;
-  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost・salinity・eruption も false なら版 31 と同じ歴史） */
+  /** 力で取った土地の統合の時間（次の作業 50 周目、warCost.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。warCost・salinity・eruption・epidemic も false なら版 31 と同じ歴史） */
   integration?: boolean;
-  /** 灌漑地の塩分（次の作業 51 周目、salinity.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。eruption も false なら版 32 と同じ歴史） */
+  /** 灌漑地の塩分（次の作業 51 周目、salinity.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。eruption・epidemic も false なら版 32 と同じ歴史） */
   salinity?: boolean;
-  /** 大噴火（次の作業 52 周目、eruption.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。版 33 と同じ歴史） */
+  /** 大噴火（次の作業 52 周目、eruption.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。epidemic も false なら版 33 と同じ歴史） */
   eruption?: boolean;
-  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）・灌漑地の塩分（版 33）・大噴火（版 34）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
+  /** 疫病（次の作業 53 周目、epidemic.ts）を計算するか。明示的に false のときだけ計算しない（比較・試験用。版 34 と同じ歴史） */
+  epidemic?: boolean;
+  /** true のときだけ、版 30 の魔石の計算（売買なし・服属した国の備蓄は帳簿に残る・生成は今の 100 倍）で歴史を解く。戦費と統合（版 32）・灌漑地の塩分（版 33）・大噴火（版 34）・疫病（版 35）も止める。歴史の結果は版 30 と同じ。比較・試験用で、画面・保存からは使わない */
   crystalV30?: boolean;
 }
 
@@ -792,6 +797,8 @@ export interface History {
   engineVersion?: number;
   /** 大噴火の記録（年の順。次の作業 52 周目、版 34 以降。計算しない歴史では空、版 33 以前の写しにはない）。州ごとの冷え込みとマナの増し分は eruption.ts で作り直す */
   eruptions?: Eruption[];
+  /** 疫病の記録（始まった年の順。次の作業 53 周目、版 35 以降。計算しない歴史では空、版 34 以前の写しにはない）。流行した州・届いた年・減った人数を持つ */
+  epidemics?: Epidemic[];
   /** 実際に使った歴史用シード（指定がなければ世界のシード。effectiveHistorySeed） */
   historySeed: string;
   trade: TradeEpoch[];
@@ -1237,8 +1244,12 @@ export function secessionRuleText(b: SecessionBasis): string | null {
  *   （その 10 年の人口の目標）が下がり、噴火した場所の近くではマナが数十年増して魔族の補充率が上がる。人口・稼働度・凶作を通じて歴史の結果が変わるので版を上げた。
  *   噴火の有無・場所・規模は、噴火だけの乱数の列（年ごとの fork('eruption-y' + 年)）で引く。ほかの判定の列（fork('y' + 年)）は、引く順・候補の集合の決め方とも変わらないので、
  *   乱数版は 4 のまま。HistoryOptions.eruption を false にすると版 33 と同じ歴史になる（版 32 より前と同じにするには、上の各項目と合わせて false にする）
+ * 35（次の作業 53 周目）: 疫病を入れた（epidemic.ts）。人の多く込み合う州でまれに起き、交易網の区間と陸の人の移動のつながりだけをたどって数年で広がり、流行した州の人口が減る。
+ *   人口の目標は動かさず、減った後は今までの人口の式と人の移動で戻る。人口を通じて歴史の結果が変わるので版を上げた。
+ *   疫病の有無・場所・性質は、疫病だけの乱数の列（年ごとの fork('epidemic-y' + 年)）で引き、広がり方は乱数を使わない。ほかの判定の列（fork('y' + 年)）は、引く順・候補の集合の決め方とも変わらないので、
+ *   乱数版は 4 のまま。HistoryOptions.epidemic を false にすると版 34 と同じ歴史になる（版 33 より前と同じにするには、上の各項目と合わせて false にする）
  */
-export const HISTORY_ENGINE_VERSION = 34;
+export const HISTORY_ENGINE_VERSION = 35;
 /** 乱数の使い方の版（年ごとに rng.fork('y' + 年) し、各判定で順に引く）。引く順番・引く候補の集合の決め方を変えたら上げる */
 export const HISTORY_RNG_VERSION = 4;
 /** 交易網: 対象とする大都市の数、到達日数の上限、更新間隔 [年] */
@@ -1459,7 +1470,7 @@ const cache = new WeakMap<World, History>();
 
 export function simulateHistory(world: World, options: HistoryOptions = {}): History {
   // 既定の設定（塩の交易あり・歴史用シード = 世界のシード）だけをキャッシュする
-  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && options.salinity !== false && options.eruption !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
+  const plain = (options.saltTrade === undefined || options.saltTrade) && options.migration !== false && options.crystalTrade !== false && options.warCost !== false && options.integration !== false && options.salinity !== false && options.eruption !== false && options.epidemic !== false && !options.crystalV30 && effectiveHistorySeed(world, options.historySeed) === String(world.params.seed);
   const hit = plain ? cache.get(world) : undefined;
   if (hit) return hit;
   const h = runHistory(world, options);
@@ -1596,6 +1607,10 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
   /** 大噴火の起きうる場所（世界だけで決まる）と、起きた噴火の記録（次の作業 52 周目、版 34。eruption.ts） */
   const vents = options.eruption !== false && !options.crystalV30 ? eruptionSites(world, P) : [];
   const eruptions: Eruption[] = [];
+  /** 疫病の記録と、州 → 免疫のある人の割合（次の作業 53 周目、版 35。epidemic.ts） */
+  const useEpidemic = options.epidemic !== false && !options.crystalV30;
+  const epidemics: Epidemic[] = [];
+  const immune = new Float64Array(n);
   /** 国 → このターンの戦費（ターンの終わりの富から引く割合と、備蓄から使った魔石 [マナ]） */
   const warSpendShare = new Map<number, number>(), warCrystalOf = new Map<number, number>();
   /** 州 → 戦争の講和で奪われ人口が減った年（陸の人の移動の避難・入植の主因。判定には使わない。なければ −∞） */
@@ -2192,7 +2207,7 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     }
     return seats;
   };
-  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins, eruptions };
+  const history: History = { world, engineVersion: HISTORY_ENGINE_VERSION, historySeed, map, polities, snapshots, events, expansions, agricultureYear: agri, trade, cultures, religions, diag, oceanRoutes, landGroup, independentCradles, drifts, faithOrigins, farmingOrigins, eruptions, epidemics };
   // 陸の人の移動（次の作業 22 周目）: 計算するときだけ項目を付ける（計算しない歴史の形は 21 周目と同じ）。
   // 版 29（22 周目追補）から既定で計算する。明示的に false のときだけ計算しない
   const useMigration = options.migration !== false;
@@ -3072,7 +3087,8 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
     const fHard = withMeta(fact('最も冷えた年の低下が凶作の強さを超えた州', hard.length, undefined, undefined, '州'), { ...world1, members: hard.map(provinceRef) });
     const fFam = withMeta(fact('そのうち凶作になった州', hard.filter((i) => famineUntil[i] > e.year).length, undefined, undefined, '州'), world1);
     const fPeople = withMeta(fact('凶作の強さを超えた州に住む人 / 世界の人口', sum(hard, (i) => before[i]) / Math.max(1, sum(Array.from({ length: n }, (_, i) => i), (i) => before[i]))), world1);
-    const fMana = withMeta(ffact('噴火した場所のマナ指数の増し分（元のマナ指数に対する割合）', manaRise(e.size)), { ...at, formula: `min(${ER.manaMax}, ${ER.mana} × 規模)` });
+    const fMana = withMeta(ffact('火口のマナ指数の増し分（元のマナ指数に対する割合。最大の所）', manaRise(e.size)), { ...at, formula: `min(${ER.manaMax}, ${ER.mana} × 規模)` });
+    const fManaHere = withMeta(ffact('火口のある州の中心のマナ指数の増し分（元のマナ指数に対する割合。州の計算に使う値）', manaSurge([e], P[e.province].center, e.year)), { ...at, formula: `火口の増し分 × exp(−(火口から州の中心までの km / ${ER.manaKm})²)` });
     record({
       year: e.year, kind: 'eruption', eruption: eruptions.length - 1, title: `${regionName(e.province)}で大噴火`, polities: owner[e.province] >= 0 ? [owner[e.province]] : [], province: e.province,
       chain: [
@@ -3080,12 +3096,43 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
         cE(qt`→ 噴火の規模 ${q(fSize, 'fixed', 1)}（大噴火として数える基準 ${q(fSize, 'int', 0, { role: 'threshold' })} 以上）`),
         cE(qt`→ 陸の生育期の気温が、噴火の年に ${q(fCool, 'fixed', 1)}℃ 下がる。冷え込みは ${q(fYears, 'int')} 年続く`),
         cE(qt`→ 最も冷えた年に、農耕の始まっている州の収容力は合わせて ${q(fWorld, 'pct', 1)} 下がる。凶作の強さを超えたのは ${q(fHard, 'int')} 州（世界の人口の ${q(fPeople, 'pct', 1)} が住む）、そのうち凶作になったのは ${q(fFam, 'int')} 州`),
-        cF(qt`→ 噴火した場所のマナ指数が ${q(fMana, 'pct', 0)} 増す`),
+        cF(qt`→ マナ指数は火口で最大 ${q(fMana, 'pct', 0)} 増す。火口のある州の計算に使うのは州の中心の値で、${q(fManaHere, 'pct', 1)} 増す`),
         mE(`→ モデルの規則: 冷え込みは人口の目標をこの ${HISTORY_STEP} 年だけ下げる（州の低下は最大 ${ER.lossMax * 100}%）。噴火の緯度が高いほど反対の半球には届きにくい。冷えて下がるのは農耕と牧畜の収容力で、漁労と降水は動かさない（仮置き）`),
         mF(`→ モデルの規則: マナの増し分は、噴火した場所から離れるほど小さく（約 ${ER.manaKm} km で 1/e）、約 ${ER.manaYears} 年ごとに 1/e になる。魔族の体内エネルギーの補充だけを早め、魔石の結晶化・魔物・魔族の人口は動かさない（仮置き）`),
         mE('→ モデルの仮定: 成層圏に届いた噴出物が日射を弱め、数年だけ冷える（地球では 1257 年のサマラス、1815 年のタンボラの後の冷え込みに当たる）。近くの降灰の被害は計算していない'),
       ],
-      facts: [fSite, fSize, fCool, fYears, fWorld, fHard, fPeople, fFam, fMana],
+      facts: [fSite, fSize, fCool, fYears, fWorld, fHard, fPeople, fFam, fMana, fManaHere],
+    });
+  };
+
+  /** 疫病の大流行の出来事（版 35）。広がり終えたターンに、死者が始まる前の世界の人口の EPI.major 以上だったものだけを記録する */
+  const recordEpidemic = (e: Epidemic, year: number) => {
+    const H = e.hits, lost = H.reduce((a, x) => a + x.lost, 0), there = H.reduce((a, x) => a + x.lost / x.loss, 0), first = H[0];
+    if (lost < EPI.major * e.people) return;
+    const at = { target: provinceRef(e.province) }, all = { target: 'world' }, by = (f: (x: Epidemic['hits'][number]) => boolean) => H.filter(f).length;
+    const fSpread = withMeta(fact('疫病の広がりやすさ', e.spread), { ...at, formula: `${EPI.spreadMin}〜${EPI.spreadMax}。大きいほどまれ` });
+    const fFatal = withMeta(fact('かかった人のうち死ぬ割合', e.fatal), { ...at, formula: `${EPI.fatalMin}〜${EPI.fatalMax}` });
+    const fAttack = withMeta(fact('始まりの州でかかった人の割合', first.attack, `≥ ${EPI.takeHold}`, true), { ...at, threshold: EPI.takeHold, formula: 'かかりうる人の割合 − 1 / (広がりやすさ × 込み具合)' });
+    const fStart = withMeta(fact('疫病が始まった年', e.year, undefined, undefined, '年'), at);
+    const fLast = withMeta(fact('最後の州に届いた年', Math.floor(Math.max(...H.map((x) => x.at))), undefined, undefined, '年'), all);
+    const fHits = withMeta(fact('流行した州', H.length, undefined, undefined, '州'), { ...all, members: H.map((x) => provinceRef(x.province)) });
+    const fSea = withMeta(fact('そのうち海の交易路で届いた州', by((x) => x.by === 'sea' || x.by === 'ocean'), undefined, undefined, '州'), all);
+    const fLand = withMeta(fact('そのうち陸の交易路で届いた州', by((x) => x.by === 'land'), undefined, undefined, '州'), all);
+    const fMove = withMeta(fact('そのうち陸の人の移動で届いた州', by((x) => x.by === 'migration'), undefined, undefined, '州'), all);
+    const fLost = withMeta(fact('疫病で減った人口', lost, undefined, undefined, '人'), all);
+    const fHere = withMeta(fact('疫病で減った人口 / 流行した州の人口', lost / there), all);
+    const fWorld = withMeta(fact('疫病で減った人口 / 始まる前の世界の人口', lost / e.people, `≥ ${EPI.major}`, true), { ...all, threshold: EPI.major });
+    record({
+      year, kind: 'epidemic', epidemic: epidemics.indexOf(e), title: `${regionName(e.province)}から疫病の大流行`, polities: owner[e.province] >= 0 ? [owner[e.province]] : [], province: e.province,
+      chain: [
+        cE(qt`始まりの州では住民の ${q(fAttack, 'pct', 0)} がかかった（疫病の広がりやすさ ${q(fSpread, 'fixed', 1)}、かかった人のうち死ぬ割合 ${q(fFatal, 'pct', 0)}）`),
+        cE(qt`→ ${q(fStart, 'int')} 年に始まり、${q(fLast, 'int')} 年までに ${q(fHits, 'int')} 州で流行した。始まりの州のほかは、陸の交易路で ${q(fLand, 'int')} 州、海の交易路で ${q(fSea, 'int')} 州、陸の人の移動で ${q(fMove, 'int')} 州に届いた`),
+        cE(qt`→ 流行した州の人口は合わせて ${q(fLost, 'pop')} 減った（流行した州の人口の ${q(fHere, 'pct', 1)}、始まる前の世界の人口の ${q(fWorld, 'pct', 1)}）`),
+        mE(`→ モデルの規則: 疫病は交易網の区間と陸の人の移動だけをたどり、1 つの州で ${EPI.stay} 年続く間に隣へ届かなければ止まる。込み合わない州と、免疫のある人の多い州には根付かない。記録の年から ${HISTORY_STEP} 年の間に届いた流行は、その年の記録の人口にまとめて入れる（仮置き）`),
+        mE(`→ モデルの規則: 減るのは人口だけで、土地の収容力は変わらない。目標までの差は ${HISTORY_STEP} 年ごとに ${Math.round(POP_FOLLOW.rise * 100)}% ずつ埋まる（仮置き）`),
+        mE(`→ モデルの規則: 大流行として記録するのは、死者が世界の人口の ${EPI.major * 100}% 以上の疫病だけ。病気の種類・症状は計算していない（仮置き）`),
+      ],
+      facts: [fSpread, fFatal, fAttack, fStart, fLast, fHits, fLand, fSea, fMove, fLost, fHere, fWorld],
     });
   };
 
@@ -3198,6 +3245,15 @@ export function* historyRun(world: World, options: HistoryOptions = {}): Generat
       let popAfter = 0, minAfter = Infinity;
       for (let i = 0; i < n; i++) { popAfter += pop[i]; if (pop[i] < minAfter) minAfter = pop[i]; }
       migrationTurns.push({ year, moved, byCause, first, count: recs.length, famineDecline, faminePlaces, popBefore, popAfter, minAfter });
+    }
+
+    // ---- 2c. 疫病（版 35）: 疫病だけの乱数の列で引く（trng には触れない）。このターンの人の移動と、前の更新の交易網をたどる。人口の目標は動かさない
+    if (useEpidemic && year > 0) {
+      const net = trade.at(-1), moves = useMigration ? migrations.slice(migrationTurns.at(-1)!.first) : [];
+      const over = epidemicStep({
+        year, step: HISTORY_STEP, pop, areaKm2: (i) => P[i].areaKm2, traffic, edges: net?.edges ?? [], moves, km: kmBetween, rng: rng.fork(`epidemic-y${year}`),
+      }, immune, epidemics);
+      for (const e of over) recordEpidemic(e, year);
     }
 
     // ---- 魔石: 採掘（採掘能力 × 絞り込み）→ 備蓄 → 産業・軍事への配分。在庫は年間供給の分だけ増えるが、採掘に比べてごくわずか
